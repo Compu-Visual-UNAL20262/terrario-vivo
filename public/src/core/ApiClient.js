@@ -14,6 +14,7 @@
     constructor(baseUrl = '') {
       this.baseUrl = baseUrl.replace(/\/$/, '');
       this.isAvailable = false;
+      this.dbConfigured = false;
       this._checked = false;
     }
 
@@ -43,41 +44,57 @@
       try {
         const r = await this._fetch('/api/health', { timeout: 2500 });
         this.isAvailable = Boolean(r.ok && r.data && r.data.ok);
+        this.dbConfigured = Boolean(this.isAvailable && r.data.dbConfigured);
         return this.isAvailable ? r.data : null;
       } catch {
         this.isAvailable = false;
+        this.dbConfigured = false;
         return null;
       }
     }
 
     _unavailable(extra = {}) {
-      return { ok: false, unavailable: true, ...extra };
+      return { ok: false, unavailable: true, error: 'Backend no disponible (modo local).', ...extra };
     }
 
-    /** Lista la galería (opcional por bioma). */
-    async listTerrariums(biome) {
+    /** Traduce un status HTTP de error en un mensaje legible en español. */
+    _messageForStatus(status, data) {
+      if (data && typeof data.error === 'string') return data.error;
+      switch (status) {
+        case 400: return 'Datos inválidos.';
+        case 404: return 'Terrario no encontrado.';
+        case 429: return 'Demasiadas solicitudes. Espera un momento.';
+        case 503: return 'Base de datos no configurada.';
+        default: return `Error del servidor (${status}).`;
+      }
+    }
+
+    /** Lista la galería (opcional por bioma). Nunca lanza. */
+    async listTerrariums(biome = 'ALL') {
       if (!this.isAvailable) return this._unavailable({ items: [] });
       try {
-        const q = biome ? `?biome=${encodeURIComponent(biome)}` : '';
+        const q = biome && biome !== 'ALL' ? `?biome=${encodeURIComponent(biome)}` : '';
         const r = await this._fetch(`/api/terrariums${q}`);
-        return r.data ?? this._unavailable({ items: [] });
+        if (!r.ok) return { ok: false, items: [], error: this._messageForStatus(r.status, r.data) };
+        return { ok: true, items: (r.data && r.data.items) || [] };
       } catch {
         return this._unavailable({ items: [] });
       }
     }
 
-    /** Carga un terrario por ID. */
+    /** Carga un terrario por ID. Nunca lanza. */
     async getTerrarium(id) {
       if (!this.isAvailable) return this._unavailable();
       try {
         const r = await this._fetch(`/api/terrariums/${encodeURIComponent(id)}`);
-        return r.data ?? this._unavailable();
+        if (!r.ok) return { ok: false, error: this._messageForStatus(r.status, r.data), status: r.status };
+        return { ok: true, ...r.data };
       } catch {
         return this._unavailable();
       }
     }
 
-    /** Guarda un terrario. */
+    /** Guarda un terrario. Nunca lanza. */
     async saveTerrarium({ title, author, biomeId, sceneData, thumbnail }) {
       if (!this.isAvailable) return this._unavailable();
       try {
@@ -85,7 +102,15 @@
           method: 'POST',
           body: { title, author, biomeId, sceneData, thumbnail }
         });
-        return r.data ?? this._unavailable();
+        if (!r.ok) {
+          return {
+            ok: false,
+            status: r.status,
+            error: this._messageForStatus(r.status, r.data),
+            details: r.data && r.data.details
+          };
+        }
+        return { ok: true, ...r.data };
       } catch {
         return this._unavailable();
       }

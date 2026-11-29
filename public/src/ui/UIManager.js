@@ -37,6 +37,12 @@
         this._speciesSelector()
       ]));
 
+      this.root.appendChild(this._section('🧬 Gramática L-System Activa', [
+        this._grammarInspector()
+      ]));
+
+      this.root.appendChild(this._section('🧪 Experimentos', [this._experimentButtons()]));
+
       this.root.appendChild(this._section('🖌️ Pinceles', [this._toolButtons()]));
 
       this.root.appendChild(this._section('⏯️ Simulación', [
@@ -58,14 +64,15 @@
 
       // Re-render de selectores reactivos cuando cambia el estado.
       this.appState.subscribe((_s, key) => {
-        if (key === 'activeBiomeId') this._refreshSpeciesOptions();
-        if (key === 'activeSpeciesId') this._syncSpeciesSelect();
+        if (key === 'activeBiomeId') { this._refreshSpeciesOptions(); this._refreshGrammar(); }
+        if (key === 'activeSpeciesId') { this._syncSpeciesSelect(); this._refreshGrammar(); }
         if (key === 'activeTool') this._syncToolButtons();
       });
 
       this._built = true;
       this._refreshSpeciesOptions();
       this._syncToolButtons();
+      this._refreshGrammar();
     }
 
     // --- Builders ---
@@ -134,6 +141,109 @@
     _syncSpeciesSelect() {
       const sel = this.refs.speciesSelect;
       if (sel && this.appState.activeSpeciesId) sel.value = this.appState.activeSpeciesId;
+    }
+
+    // --- Inspector de Gramática L-System en vivo (Actividad 1) ---
+    _grammarInspector() {
+      const wrap = document.createElement('div');
+      wrap.className = 'hud-grammar';
+
+      const specs = document.createElement('div');
+      specs.className = 'grammar-specs';
+      this.refs.grammarSpecs = specs;
+
+      const rulesTitle = document.createElement('div');
+      rulesTitle.className = 'grammar-subtitle';
+      rulesTitle.textContent = 'Reglas de producción';
+
+      const rules = document.createElement('pre');
+      rules.className = 'grammar-rules';
+      this.refs.grammarRules = rules;
+
+      const teleTitle = document.createElement('div');
+      teleTitle.className = 'grammar-subtitle';
+      teleTitle.textContent = 'Telemetría del último tick';
+
+      const badges = document.createElement('div');
+      badges.className = 'grammar-badges';
+      this.refs.grammarBadges = badges;
+
+      wrap.append(specs, rulesTitle, rules, teleTitle, badges);
+      return wrap;
+    }
+
+    /** Mapea el preset a una descripción legible del tropismo dominante. */
+    _dominantTropism(sp) {
+      if (!sp) return '—';
+      if (sp.flowAlignment === 'perpendicular') return 'Corriente perpendicular';
+      if (sp.flowAlignment === 'oblique') return 'Corriente oblicua';
+      if ((sp.rootDepth || 0) >= 3) return 'Quimiotropismo (raíz)';
+      return 'Fototropismo';
+    }
+
+    /** Redibuja el bloque de gramática al cambiar de especie. */
+    _refreshGrammar() {
+      const sp = global.Ecosystems?.getSpecies?.(this.appState.activeSpeciesId);
+      const specs = this.refs.grammarSpecs;
+      const rules = this.refs.grammarRules;
+      if (!specs || !rules) return;
+
+      if (!sp) {
+        specs.innerHTML = '';
+        rules.textContent = '—';
+        return;
+      }
+      const row = (k, v) =>
+        `<div class="g-row"><span>${k}</span><b>${v}</b></div>`;
+      const maxDepth = sp.maxDepth ?? sp.branchDepth ?? '—';
+      specs.innerHTML =
+        row('Especie', sp.label || sp.id) +
+        row('Axioma', `<code>${sp.axiom}</code>`) +
+        row('Ángulo θ', `${sp.angle}°`) +
+        row('Prof. máx. (Tallo / Raíz)', `${maxDepth} / ${sp.rootDepth ?? 0}`) +
+        row('Tropismo dominante', this._dominantTropism(sp));
+
+      // Reglas formateadas tipo código: X → F[+X][-X]FX
+      const lines = Object.entries(sp.rules || {}).map(([k, v]) => `${k} → ${v}`);
+      rules.textContent = lines.length ? lines.join('\n') : '(sin reglas)';
+      // Refresca badges aunque no haya ticks nuevos todavía.
+      this._refreshTelemetry();
+    }
+
+    /** Actualiza los badges de telemetría desde lastTickStats. */
+    _refreshTelemetry() {
+      const host = this.refs.grammarBadges;
+      if (!host) return;
+      const stats = (this.simEngine.getMetrics().lastTickStats) || {};
+      const badge = (cls, label, val) =>
+        `<span class="g-badge ${cls}">${label}: <b>${val || 0}</b></span>`;
+      host.innerHTML =
+        badge('g-grow', 'Crecidos', stats.grown) +
+        badge('g-grow', 'Bifurcados', stats.branched) +
+        badge('g-shade', 'Dormantes (sombra)', stats.dormantShade) +
+        badge('g-coral', 'Sin nutrientes', stats.dormantNutrients) +
+        badge('g-coral', 'Bloqueados', stats.blocked);
+    }
+
+    // --- Experimentos prearmados (Actividad 2) ---
+    _experimentButtons() {
+      const wrap = document.createElement('div');
+      wrap.className = 'hud-tools hud-experiments';
+      const list = (global.SimulationEngine && global.SimulationEngine.EXPERIMENTS) || [];
+      list.forEach((exp) => {
+        const b = document.createElement('button');
+        b.className = 'hud-btn';
+        b.textContent = exp.label;
+        b.addEventListener('click', () => {
+          this.simEngine.loadExperiment(exp.id);
+          // El bioma del experimento se refleja en los selectores.
+          this.appState.activeBiomeId = exp.biomeId;
+          this._refreshSpeciesOptions();
+          this._refreshGrammar();
+        });
+        wrap.appendChild(b);
+      });
+      return wrap;
     }
 
     _toolButtons() {
@@ -267,8 +377,380 @@
         }
       });
 
-      wrap.append(status, btn);
+      // Compartir por URL: copia la escena actual al portapapeles en #scene=...
+      const shareBtn = document.createElement('button');
+      shareBtn.className = 'hud-btn positive';
+      shareBtn.textContent = '🔗 Copiar enlace de escena';
+      shareBtn.addEventListener('click', () => {
+        const scene = this.simEngine.exportScene();
+        const encoded = UIManager.encodeScene(scene);
+        const base = (window.location.origin || '') + (window.location.pathname || '');
+        const url = `${base}#scene=${encoded}`;
+        this._copyToClipboard(url, shareBtn);
+      });
+
+      // --- Galería Comunitaria (Opción A) ---
+      const exploreBtn = document.createElement('button');
+      exploreBtn.className = 'hud-btn';
+      exploreBtn.textContent = '🌍 Explorar Galería';
+      exploreBtn.addEventListener('click', () => this._openGalleryModal('explore'));
+      this.refs.exploreBtn = exploreBtn;
+
+      const publishBtn = document.createElement('button');
+      publishBtn.className = 'hud-btn';
+      publishBtn.textContent = '☁️ Publicar en Galería';
+      publishBtn.addEventListener('click', () => this._openGalleryModal('publish'));
+      this.refs.publishBtn = publishBtn;
+
+      const onlineNote = document.createElement('p');
+      onlineNote.className = 'hud-note gallery-online-note';
+      onlineNote.textContent = 'Conecta Vercel + Neon para publicar en línea.';
+      this.refs.galleryOnlineNote = onlineNote;
+
+      wrap.append(status, btn, shareBtn, exploreBtn, publishBtn, onlineNote);
+      // Estado inicial (se re-evalúa tras checkHealth()).
+      this.refreshGalleryAvailability();
       return wrap;
+    }
+
+    /** Habilita/inhabilita los botones de galería según backend + DB. */
+    refreshGalleryAvailability() {
+      const online = Boolean(this.apiClient && this.apiClient.isAvailable && this.apiClient.dbConfigured);
+      const { exploreBtn, publishBtn, galleryOnlineNote, galleryStatus } = this.refs;
+      if (exploreBtn) {
+        exploreBtn.disabled = !online;
+        exploreBtn.classList.toggle('active', online);
+        exploreBtn.title = online ? '' : 'Requiere backend + base de datos';
+      }
+      if (publishBtn) {
+        publishBtn.disabled = !online;
+        publishBtn.classList.toggle('positive', online);
+        publishBtn.title = online ? '' : 'Requiere backend + base de datos';
+      }
+      if (galleryOnlineNote) {
+        galleryOnlineNote.style.display = online ? 'none' : '';
+      }
+      if (galleryStatus) {
+        galleryStatus.textContent = online
+          ? 'Galería en línea conectada.'
+          : (this.apiClient && this.apiClient.isAvailable
+            ? 'Backend activo, base de datos no configurada.'
+            : 'Backend no disponible (modo local). La simulación funciona igual.');
+      }
+    }
+
+    /** Copia texto al portapapeles con confirmación visual "¡Copiado!". */
+    _copyToClipboard(text, btn) {
+      const original = btn.textContent;
+      const done = () => {
+        btn.textContent = '✅ ¡Copiado!';
+        btn.classList.add('active');
+        setTimeout(() => { btn.textContent = original; btn.classList.remove('active'); }, 1400);
+      };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(() => this._fallbackCopy(text, done));
+        } else {
+          this._fallbackCopy(text, done);
+        }
+      } catch {
+        this._fallbackCopy(text, done);
+      }
+    }
+
+    _fallbackCopy(text, done) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        done();
+      } catch (e) {
+        console.warn('No se pudo copiar el enlace:', e, text);
+      }
+    }
+
+    // ================================================================
+    // Modal de Galería Comunitaria (Explorar / Publicar)
+    // ================================================================
+    _biomeLabel(biomeId) {
+      return { FOREST: 'Bosque', CORAL_REEF: 'Arrecife', ARID_CAVE: 'Árido' }[biomeId] || biomeId;
+    }
+
+    _biomePlaceholderColor(biomeId) {
+      return { FOREST: '#dcfce7', CORAL_REEF: '#e0f2fe', ARID_CAVE: '#fef9c3' }[biomeId] || '#f1f5f9';
+    }
+
+    /** Construye el DOM del modal una sola vez (oculto por defecto). */
+    _ensureGalleryModal() {
+      if (this.refs.galleryModal) return this.refs.galleryModal;
+
+      const overlay = document.createElement('div');
+      overlay.id = 'gallery-modal';
+      overlay.className = 'gallery-overlay';
+      overlay.style.display = 'none';
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) this._closeGalleryModal();
+      });
+
+      const modal = document.createElement('div');
+      modal.className = 'gallery-modal';
+
+      const header = document.createElement('div');
+      header.className = 'gallery-header';
+      const title = document.createElement('h2');
+      title.className = 'gallery-title';
+      title.textContent = '🌍 Galería Comunitaria';
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'gallery-close';
+      closeBtn.textContent = '✕';
+      closeBtn.setAttribute('aria-label', 'Cerrar');
+      closeBtn.addEventListener('click', () => this._closeGalleryModal());
+      header.append(title, closeBtn);
+
+      // Pestañas Explorar / Publicar.
+      const tabs = document.createElement('div');
+      tabs.className = 'gallery-tabs';
+      const exploreTab = document.createElement('button');
+      exploreTab.className = 'gallery-tab';
+      exploreTab.textContent = 'Explorar';
+      exploreTab.addEventListener('click', () => this._switchGalleryView('explore'));
+      const publishTab = document.createElement('button');
+      publishTab.className = 'gallery-tab';
+      publishTab.textContent = 'Publicar';
+      publishTab.addEventListener('click', () => this._switchGalleryView('publish'));
+      tabs.append(exploreTab, publishTab);
+      this.refs.galleryTabs = { explore: exploreTab, publish: publishTab };
+
+      const bodyEl = document.createElement('div');
+      bodyEl.className = 'gallery-body';
+      this.refs.galleryBody = bodyEl;
+
+      modal.append(header, tabs, bodyEl);
+      overlay.appendChild(modal);
+      document.body.appendChild(overlay);
+      this.refs.galleryModal = overlay;
+      return overlay;
+    }
+
+    _openGalleryModal(view = 'explore') {
+      if (!this.apiClient || !this.apiClient.isAvailable || !this.apiClient.dbConfigured) {
+        // Degradación: no abrir si no hay backend/DB.
+        return;
+      }
+      this._ensureGalleryModal().style.display = 'flex';
+      this._switchGalleryView(view);
+    }
+
+    _closeGalleryModal() {
+      if (this.refs.galleryModal) this.refs.galleryModal.style.display = 'none';
+    }
+
+    _switchGalleryView(view) {
+      const tabs = this.refs.galleryTabs || {};
+      Object.entries(tabs).forEach(([k, el]) => el.classList.toggle('active', k === view));
+      if (view === 'publish') this._renderPublishView();
+      else this._renderExploreView();
+    }
+
+    // --- Vista Explorar ---
+    _renderExploreView() {
+      const host = this.refs.galleryBody;
+      if (!host) return;
+      host.innerHTML = '';
+
+      const filters = document.createElement('div');
+      filters.className = 'gallery-filters';
+      const biomes = [['ALL', 'Todos'], ['FOREST', 'Bosque'], ['CORAL_REEF', 'Arrecife'], ['ARID_CAVE', 'Árido']];
+      this._exploreBiome = this._exploreBiome || 'ALL';
+      biomes.forEach(([id, label]) => {
+        const f = document.createElement('button');
+        f.className = 'gallery-filter' + (id === this._exploreBiome ? ' active' : '');
+        f.textContent = label;
+        f.addEventListener('click', () => { this._exploreBiome = id; this._renderExploreView(); });
+        filters.appendChild(f);
+      });
+
+      const grid = document.createElement('div');
+      grid.className = 'gallery-grid';
+      const statusEl = document.createElement('p');
+      statusEl.className = 'gallery-state';
+      statusEl.textContent = 'Cargando…';
+
+      host.append(filters, statusEl, grid);
+
+      this.apiClient.listTerrariums(this._exploreBiome).then((res) => {
+        if (!res || res.ok === false) {
+          statusEl.textContent = (res && res.error) || 'No se pudo cargar la galería.';
+          return;
+        }
+        const items = res.items || [];
+        if (!items.length) {
+          statusEl.textContent = 'Aún no hay terrarios publicados en este bioma.';
+          return;
+        }
+        statusEl.style.display = 'none';
+        items.forEach((it) => grid.appendChild(this._galleryCard(it)));
+      });
+    }
+
+    _galleryCard(item) {
+      const card = document.createElement('div');
+      card.className = 'gallery-card';
+
+      const thumb = document.createElement('div');
+      thumb.className = 'gallery-thumb';
+      if (item.thumbnail) {
+        const img = document.createElement('img');
+        img.src = item.thumbnail;
+        img.alt = item.title;
+        thumb.appendChild(img);
+      } else {
+        thumb.style.background = this._biomePlaceholderColor(item.biomeId);
+        thumb.textContent = this._biomeLabel(item.biomeId);
+        thumb.classList.add('placeholder');
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'gallery-meta';
+      const h = document.createElement('div');
+      h.className = 'gallery-card-title';
+      h.textContent = item.title;
+      const author = document.createElement('div');
+      author.className = 'gallery-card-author';
+      author.textContent = `por ${item.author || 'Anónimo'}`;
+      const tag = document.createElement('span');
+      tag.className = 'gallery-card-biome';
+      tag.textContent = this._biomeLabel(item.biomeId);
+      meta.append(h, author, tag);
+
+      const loadBtn = document.createElement('button');
+      loadBtn.className = 'hud-btn positive gallery-load';
+      loadBtn.textContent = '▶ Cargar';
+      loadBtn.addEventListener('click', () => this._loadFromGallery(item.id, loadBtn));
+
+      card.append(thumb, meta, loadBtn);
+      return card;
+    }
+
+    _loadFromGallery(id, btn) {
+      const original = btn ? btn.textContent : '';
+      if (btn) { btn.textContent = 'Cargando…'; btn.disabled = true; }
+      this.apiClient.getTerrarium(id).then((data) => {
+        if (data && data.ok && data.sceneData) {
+          this.simEngine.importScene(data.sceneData);
+          this._refreshSpeciesOptions();
+          this._refreshGrammar();
+          // Actualiza la URL con ?id=<id> sin recargar la página.
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('id', id);
+            url.hash = '';
+            window.history.replaceState(null, '', url.toString());
+          } catch { /* entorno sin history: ignorar */ }
+          this._closeGalleryModal();
+        } else if (btn) {
+          btn.textContent = (data && data.error) || 'Error';
+          setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 1600);
+        }
+      });
+    }
+
+    // --- Vista Publicar ---
+    _renderPublishView() {
+      const host = this.refs.galleryBody;
+      if (!host) return;
+      host.innerHTML = '';
+
+      const form = document.createElement('div');
+      form.className = 'gallery-publish';
+
+      const preview = document.createElement('div');
+      preview.className = 'gallery-preview';
+      const thumbData = this.simEngine.captureThumbnail ? this.simEngine.captureThumbnail() : null;
+      if (thumbData) {
+        const img = document.createElement('img');
+        img.src = thumbData;
+        img.alt = 'Miniatura capturada';
+        preview.appendChild(img);
+      } else {
+        preview.classList.add('placeholder');
+        preview.textContent = 'Sin vista previa disponible';
+      }
+
+      const titleField = this._textField('Título (obligatorio)', 60, 'Ej: Bosque de la mañana');
+      const authorField = this._textField('Autor (opcional)', 40, 'Anónimo');
+
+      const publishBtn = document.createElement('button');
+      publishBtn.className = 'hud-btn positive';
+      publishBtn.textContent = 'Publicar ahora';
+
+      const msg = document.createElement('p');
+      msg.className = 'gallery-state';
+
+      publishBtn.addEventListener('click', () => {
+        const title = titleField.input.value.trim();
+        if (!title) { msg.textContent = 'El título es obligatorio.'; return; }
+        const author = authorField.input.value.trim();
+        publishBtn.disabled = true;
+        publishBtn.textContent = 'Publicando…';
+        msg.textContent = '';
+        const scene = this.simEngine.exportScene();
+        this.apiClient.saveTerrarium({
+          title,
+          author: author || 'Anónimo',
+          biomeId: scene.biomeId,
+          sceneData: scene,
+          thumbnail: thumbData || undefined
+        }).then((res) => {
+          publishBtn.disabled = false;
+          publishBtn.textContent = 'Publicar ahora';
+          if (res && res.ok && res.id) {
+            msg.innerHTML = '';
+            msg.appendChild(this._publishedLink(res.id));
+          } else {
+            const detail = res && res.details ? ` (${[].concat(res.details).join('; ')})` : '';
+            msg.textContent = ((res && res.error) || 'No se pudo publicar.') + detail;
+          }
+        });
+      });
+
+      form.append(preview, titleField.wrap, authorField.wrap, publishBtn, msg);
+      host.appendChild(form);
+    }
+
+    _publishedLink(id) {
+      const box = document.createElement('div');
+      box.className = 'gallery-published';
+      const label = document.createElement('div');
+      label.className = 'gallery-card-author';
+      label.textContent = '✅ ¡Publicado! Enlace directo:';
+      const base = (window.location.origin || '') + (window.location.pathname || '');
+      const link = `${base}?id=${id}`;
+      const copyBtn = document.createElement('button');
+      copyBtn.className = 'hud-btn';
+      copyBtn.textContent = `🔗 ${link}`;
+      copyBtn.addEventListener('click', () => this._copyToClipboard(link, copyBtn));
+      box.append(label, copyBtn);
+      return box;
+    }
+
+    _textField(labelText, maxLen, placeholder) {
+      const wrap = document.createElement('div');
+      wrap.className = 'hud-field';
+      const label = document.createElement('label');
+      label.textContent = labelText;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = maxLen;
+      input.placeholder = placeholder || '';
+      input.className = 'gallery-input';
+      wrap.append(label, input);
+      return { wrap, input };
     }
 
     /** Sincroniza valores en vivo (se llama cada frame desde sketch). */
@@ -286,6 +768,45 @@
       }
       if (this.refs.playBtn) {
         this.refs.playBtn.textContent = this.appState.isPaused ? '▶️ Play' : '⏸️ Pause';
+      }
+      // Telemetría del inspector de gramática (badges del último tick).
+      this._refreshTelemetry();
+    }
+
+    // --- Códec de escena para compartir por hash URL (#scene=...) ---
+    /** Serializa una escena a base64 url-safe. */
+    static encodeScene(scene) {
+      const json = JSON.stringify(scene);
+      let b64;
+      if (typeof btoa === 'function') {
+        // Codifica UTF-8 de forma segura antes de btoa.
+        b64 = btoa(unescape(encodeURIComponent(json)));
+      } else if (typeof Buffer !== 'undefined') {
+        b64 = Buffer.from(json, 'utf8').toString('base64');
+      } else {
+        return '';
+      }
+      return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    /** Decodifica una escena desde base64 url-safe (o null si es inválida). */
+    static decodeScene(encoded) {
+      try {
+        let b64 = String(encoded).replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        let json;
+        if (typeof atob === 'function') {
+          json = decodeURIComponent(escape(atob(b64)));
+        } else if (typeof Buffer !== 'undefined') {
+          json = Buffer.from(b64, 'base64').toString('utf8');
+        } else {
+          return null;
+        }
+        const scene = JSON.parse(json);
+        return (scene && scene.version === 1) ? scene : null;
+      } catch (e) {
+        console.warn('[UIManager] hash de escena inválido:', e);
+        return null;
       }
     }
   }

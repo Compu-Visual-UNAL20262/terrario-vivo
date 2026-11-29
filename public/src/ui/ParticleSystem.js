@@ -1,30 +1,55 @@
 // @owner Ariadna
 // ParticleSystem — efectos ambientales/feedback ligero. Expone `window.ParticleSystem`.
 //
-// STUB FUNCIONAL v3.1. Respeta CONFIG.MAX_PARTICLES (descarta las más viejas).
+// Partículas Neo-Brutalista / Pixel-Art. Respeta CONFIG.MAX_PARTICLES (300):
+// nunca supera la cuota (descarta las más viejas) y recicla sin fugas.
 //
-// Contrato: emitSeedPlant(x,y,color?)  emitAmbient(biomeId)
-//           update(dt)  draw()  reset()
+// Contrato:
+//   emitSeedPlant(x, y, biomeOrColor?)   emitAmbient(biomeId)
+//   emitBrushEffect(x, y, tool)          update(dt)  draw()  reset()
 
 (function (global) {
   'use strict';
+
+  const B = () => CONFIG.BIOMES;
+  const T = () => CONFIG.TOOLS;
 
   class ParticleSystem {
     constructor() {
       /** @type {Array<object>} */
       this.particles = [];
-      this.max = CONFIG.MAX_PARTICLES;
+      this.max = CONFIG.MAX_PARTICLES; // 300
     }
 
     _push(p) {
+      // Cuota estricta: si está llena, recicla la más vieja (sin crear basura).
+      if (this.particles.length >= this.max) this.particles.shift();
       this.particles.push(p);
-      if (this.particles.length > this.max) {
-        this.particles.splice(0, this.particles.length - this.max);
-      }
     }
 
-    /** Estallido al plantar una semilla. */
-    emitSeedPlant(x, y, col = [120, 220, 120]) {
+    /** ¿Cuántas partículas puedo emitir sin pasarme de la cuota? */
+    _budget() {
+      return Math.max(0, this.max - this.particles.length);
+    }
+
+    /**
+     * Estallido al plantar una semilla. El 3er argumento admite:
+     *   - un string de bioma (CONFIG.BIOMES.*) => estilo por bioma
+     *   - un array rgb [r,g,b]                  => color explícito (compat v3.1)
+     */
+    emitSeedPlant(x, y, biomeOrColor) {
+      const Bi = B();
+      let col;
+      let bubbly = false;
+      if (Array.isArray(biomeOrColor)) {
+        col = biomeOrColor; // compatibilidad: SimulationEngine pasa rgb de hoja
+      } else if (biomeOrColor === Bi.CORAL_REEF) {
+        col = [255, 255, 255]; bubbly = true;      // burbujas marinas
+      } else if (biomeOrColor === Bi.ARID_CAVE) {
+        col = [234, 179, 8];                        // polvo/arena dorada
+      } else {
+        col = [120, 220, 120];                      // tierra/brote verde
+      }
       const n = 14;
       for (let i = 0; i < n; i++) {
         const ang = (Math.PI * 2 * i) / n + Math.random() * 0.5;
@@ -32,52 +57,145 @@
         this._push({
           x, y,
           vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 20,
+          vy: Math.sin(ang) * spd - (bubbly ? 30 : 20),
           life: 1.0,
           decay: 0.8 + Math.random() * 0.6,
           size: 2 + Math.random() * 3,
-          col
+          col,
+          shape: bubbly ? 'bubble' : 'pixel',
+          buoyant: bubbly
+        });
+      }
+    }
+
+    /**
+     * Destellos al usar un pincel (FERTILIZER / OBSTACLE).
+     * @param {number} x @param {number} y @param {string} tool CONFIG.TOOLS.*
+     */
+    emitBrushEffect(x, y, tool) {
+      const Tl = T();
+      let col = [250, 204, 21];
+      let shape = 'pixel';
+      if (tool === Tl.FERTILIZER) col = Math.random() < 0.5 ? [74, 222, 128] : [250, 204, 21];
+      else if (tool === Tl.OBSTACLE) { col = [120, 116, 110]; shape = 'shard'; }
+      else return; // SEED/VECTOR no emiten esquirlas
+
+      const n = 8;
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 15 + Math.random() * 35;
+        this._push({
+          x: x + (Math.random() - 0.5) * 6,
+          y: y + (Math.random() - 0.5) * 6,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 10,
+          life: 1.0,
+          decay: 1.0 + Math.random() * 0.8,
+          size: shape === 'shard' ? 2 + Math.random() * 2 : 2 + Math.random() * 2.5,
+          col,
+          shape
         });
       }
     }
 
     /** Partículas ambientales lentas según el bioma (polen, burbujas, polvo). */
     emitAmbient(biomeId) {
-      if (this.particles.length >= this.max) return;
-      const B = CONFIG.BIOMES;
-      let col = [200, 200, 160];
-      let vy = -4;
-      if (biomeId === B.CORAL_REEF) { col = [160, 210, 240]; vy = -18; }   // burbujas suben
-      else if (biomeId === B.ARID_CAVE) { col = [150, 140, 110]; vy = 6; } // polvo cae
-      this._push({
-        x: Math.random() * CONFIG.CANVAS_WIDTH,
-        y: biomeId === B.CORAL_REEF ? CONFIG.CANVAS_HEIGHT : Math.random() * CONFIG.CANVAS_HEIGHT,
-        vx: (Math.random() - 0.5) * 6,
-        vy,
-        life: 1.0,
-        decay: 0.15 + Math.random() * 0.2,
-        size: 1.5 + Math.random() * 2,
-        col
-      });
+      if (this._budget() <= 0) return;
+      const Bi = B();
+      const W = CONFIG.CANVAS_WIDTH;
+      const H = CONFIG.CANVAS_HEIGHT;
+
+      if (biomeId === Bi.CORAL_REEF) {
+        // Burbujas pixeladas blancas con borde azul que ascienden.
+        this._push({
+          x: Math.random() * W,
+          y: H - Math.random() * 40,
+          vx: (Math.random() - 0.5) * 6,
+          vy: -(14 + Math.random() * 16),
+          life: 1.0,
+          decay: 0.18 + Math.random() * 0.18,
+          size: 2 + Math.random() * 3,
+          col: [255, 255, 255],
+          edge: [2, 132, 199],   // #0284c7
+          shape: 'bubble',
+          sway: Math.random() * Math.PI * 2,
+          followFlow: true
+        });
+      } else if (biomeId === Bi.ARID_CAVE) {
+        // Polvo dorado suspendido en la luz.
+        this._push({
+          x: Math.random() * W,
+          y: Math.random() * (H * 0.7),
+          vx: (Math.random() - 0.5) * 4,
+          vy: 3 + Math.random() * 4,
+          life: 1.0,
+          decay: 0.12 + Math.random() * 0.16,
+          size: 1.5 + Math.random() * 2,
+          col: Math.random() < 0.5 ? [234, 179, 8] : [254, 240, 138], // #eab308 / #fef08a
+          shape: 'pixel'
+        });
+      } else {
+        // FOREST: motas de polen/hojas con deriva sinusoidal.
+        this._push({
+          x: Math.random() * W,
+          y: Math.random() * (H * 0.65),
+          vx: (Math.random() - 0.5) * 8,
+          vy: -3 + Math.random() * 6,
+          life: 1.0,
+          decay: 0.14 + Math.random() * 0.16,
+          size: 3, // 3x3 px pixel-art
+          col: Math.random() < 0.5 ? [250, 204, 21] : [74, 222, 128], // #facc15 / #4ade80
+          shape: 'pixel',
+          sway: Math.random() * Math.PI * 2
+        });
+      }
     }
 
     update(dt) {
       const g = CONFIG.GRAVITY_Y * 40;
       for (const p of this.particles) {
-        p.vy += g * dt * 0.2;
+        // Deriva sinusoidal lateral para motas/burbujas.
+        if (p.sway !== undefined) {
+          p.sway += dt * 2.2;
+          p.x += Math.sin(p.sway) * 10 * dt;
+        }
+        if (p.buoyant) p.vy += 8 * dt;          // burbujas de siembra: flotan
+        else if (!p.followFlow && !p.sway) p.vy += g * dt * 0.2; // caída leve
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.life -= p.decay * dt;
       }
-      this.particles = this.particles.filter((p) => p.life > 0);
+      // Filtrado in-place sin generar un arreglo nuevo cada frame.
+      let w = 0;
+      for (let r = 0; r < this.particles.length; r++) {
+        const p = this.particles[r];
+        if (p.life > 0 && p.y > -20 && p.y < CONFIG.CANVAS_HEIGHT + 20) {
+          this.particles[w++] = p;
+        }
+      }
+      this.particles.length = w;
     }
 
     draw() {
-      noStroke();
       for (const p of this.particles) {
         const a = Math.max(0, Math.min(1, p.life)) * 255;
-        fill(p.col[0], p.col[1], p.col[2], a);
-        circle(p.x, p.y, p.size);
+        if (p.shape === 'bubble') {
+          if (p.edge) {
+            stroke(p.edge[0], p.edge[1], p.edge[2], a);
+            strokeWeight(1);
+          } else {
+            noStroke();
+          }
+          fill(p.col[0], p.col[1], p.col[2], a * 0.65);
+          circle(p.x, p.y, p.size);
+          noStroke();
+        } else {
+          // Pixel-art: cuadraditos nítidos (motas, polvo, esquirlas).
+          noStroke();
+          fill(p.col[0], p.col[1], p.col[2], a);
+          const s = Math.max(2, Math.round(p.size));
+          rect(Math.round(p.x), Math.round(p.y), s, s);
+        }
       }
     }
 

@@ -1,9 +1,11 @@
 // @owner Ángel
-// GET /api/terrariums/:id -> carga un terrario por ID.
+// GET /api/terrariums/:id -> carga un terrario completo por ID.
 //
-// Estado: STUB 501. Documenta el contrato y valida el formato del ID.
+// Persistencia en Neon (api/_lib/db.js). Sin DATABASE_URL -> 503 controlado.
 
-import { isDbConfigured } from '../_lib/db.js';
+import { getSql, ensureSchema } from '../_lib/db.js';
+
+const ID_RE = /^[A-Za-z0-9_-]{6,16}$/;
 
 function json(res, status, body) {
   res.statusCode = status;
@@ -11,29 +13,49 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+function handleDbError(res, err) {
+  if (err && err.code === 'DB_NOT_CONFIGURED') {
+    return json(res, 503, { error: 'Base de datos no configurada' });
+  }
+  console.error('[terrariums/:id] error de base de datos:', err?.message || err);
+  return json(res, 500, { error: 'Error interno del servidor' });
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET');
-    return json(res, 405, { ok: false, error: 'Method Not Allowed' });
+    return json(res, 405, { error: 'Method Not Allowed' });
   }
 
-  // Vercel inyecta el param dinámico en req.query.id.
   const id = req.query?.id ?? extractIdFromUrl(req.url);
-  if (!id || typeof id !== 'string' || id.length > 48 || !/^[A-Za-z0-9_-]+$/.test(id)) {
-    return json(res, 400, { ok: false, error: 'Invalid id' });
+  if (!id || typeof id !== 'string' || !ID_RE.test(id)) {
+    return json(res, 400, { error: 'ID inválido' });
   }
 
-  // CONTRATO GET (cuando se implemente):
-  //   200 -> { ok: true, item: { id, title, author, biomeId, sceneData, thumbnail, createdAt } }
-  //   404 -> { ok: false, error: 'Not Found' }
-  return json(res, 501, {
-    ok: false,
-    notImplemented: true,
-    requestedId: id,
-    contract: 'GET /api/terrariums/:id -> { ok, item }',
-    dbConfigured: isDbConfigured(),
-    hint: 'Implementar SELECT ... WHERE id = $1 en api/_lib/db.js.'
-  });
+  try {
+    const sql = await getSql();
+    await ensureSchema();
+    const rows = await sql`
+      SELECT id, title, author, biome_id, scene_data, thumbnail, created_at
+      FROM terrariums
+      WHERE id = ${id}
+      LIMIT 1
+    `;
+    const row = rows && rows[0];
+    if (!row) return json(res, 404, { error: 'Terrario no encontrado' });
+
+    return json(res, 200, {
+      id: row.id,
+      title: row.title,
+      author: row.author,
+      biomeId: row.biome_id,
+      sceneData: row.scene_data,
+      thumbnail: row.thumbnail,
+      createdAt: row.created_at
+    });
+  } catch (err) {
+    return handleDbError(res, err);
+  }
 }
 
 function extractIdFromUrl(url = '') {

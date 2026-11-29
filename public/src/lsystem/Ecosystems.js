@@ -6,9 +6,23 @@
 // presets. Toda la lógica (crecimiento, tropismos) vive en LSystemEngine.
 //
 // Cada especie es un SpeciesPreset con el contrato que consumen
-// LSystemEngine (reglas L-System) y TurtleRenderer (colores).
-//   { id, label, biomeId, axiom, rules, angle, segmentLength,
-//     branchDepth, rootDepth, colorStem, colorLeaf, colorRoot?, flowAlignment? }
+// LSystemEngine (reglas L-System) y TurtleRenderer (colores):
+//   {
+//     id, label, biomeId,
+//     axiom, rules, angle, segmentLength,
+//     maxDepth, rootDepth, branchProb,
+//     minLight, energyCost, rootCost, growthIntervalTicks,
+//     segmentOpacity, flowAlignment, anchorSubstrates, terminal,
+//     colorStem, colorLeaf, colorRoot, colorTerminal
+//   }
+//
+// Notas de contrato:
+//   - `maxDepth`   : profundidad máxima del ápice AÉREO/marino.
+//   - `branchDepth`: alias de compatibilidad = maxDepth (lo lee el engine v3.1).
+//   - `rootDepth`  : profundidad máxima del ápice RADICULAR (0 => sin raíces).
+//   - `flowAlignment`: 'none' | 'perpendicular' | 'oblique' (solo corales).
+//   - `anchorSubstrates`: sustratos válidos de anclaje para esta especie.
+//   - `terminal`   : forma de la estructura terminal: 'leaf'|'polyp'|'flower'.
 
 (function (global) {
   'use strict';
@@ -28,12 +42,22 @@
           rules: { F: 'FF+[+F-F-F]-[-F+F+F]' },
           angle: 22,
           segmentLength: 8,
+          maxDepth: 4,
           branchDepth: 4,
-          rootDepth: 1,
-          colorStem: '#3b7a2a',
-          colorLeaf: '#6fd14a',
-          colorRoot: '#6b4a2b',
-          flowAlignment: 'none'
+          rootDepth: 2,
+          branchProb: 0.55,
+          minLight: 0.22,
+          energyCost: 0.015,
+          rootCost: 0.02,
+          growthIntervalTicks: 1,
+          segmentOpacity: 0.18,
+          flowAlignment: 'none',
+          anchorSubstrates: ['SOIL'],
+          terminal: 'leaf',
+          colorStem: '#22c55e',
+          colorLeaf: '#4ade80',
+          colorRoot: '#f59e0b',
+          colorTerminal: '#86efac'
         },
         forest_canopy: {
           id: 'forest_canopy',
@@ -43,12 +67,22 @@
           rules: { X: 'F[+X][-X]FX', F: 'FF' },
           angle: 25,
           segmentLength: 10,
+          maxDepth: 7,
           branchDepth: 7,
-          rootDepth: 3,
-          colorStem: '#5a3b20',
-          colorLeaf: '#2f9e3f',
-          colorRoot: '#4a3119',
-          flowAlignment: 'none'
+          rootDepth: 4,
+          branchProb: 0.7,
+          minLight: 0.18,
+          energyCost: 0.03,
+          rootCost: 0.025,
+          growthIntervalTicks: 1,
+          segmentOpacity: 0.42,
+          flowAlignment: 'none',
+          anchorSubstrates: ['SOIL'],
+          terminal: 'leaf',
+          colorStem: '#166534',
+          colorLeaf: '#22c55e',
+          colorRoot: '#f59e0b',
+          colorTerminal: '#4ade80'
         }
       }
     },
@@ -65,14 +99,24 @@
           biomeId: 'CORAL_REEF',
           axiom: 'F',
           rules: { F: 'F[+F][-F]' },
-          angle: 30,
-          segmentLength: 9,
+          angle: 32,
+          segmentLength: 8,
+          maxDepth: 6,
           branchDepth: 6,
-          rootDepth: 1,
-          colorStem: '#c85a9c',
-          colorLeaf: '#ff9ed2',
-          colorRoot: '#8a3f6e',
-          flowAlignment: 'perpendicular'
+          rootDepth: 0,
+          branchProb: 0.75,
+          minLight: 0.12,
+          energyCost: 0.018,
+          rootCost: 0.0,
+          growthIntervalTicks: 1,
+          segmentOpacity: 0.14,
+          flowAlignment: 'perpendicular',
+          anchorSubstrates: ['REEF', 'ROCK'],
+          terminal: 'polyp',
+          colorStem: '#f43f5e',
+          colorLeaf: '#fb7185',
+          colorRoot: '#be185d',
+          colorTerminal: '#fda4af'
         },
         coral_branch: {
           id: 'coral_branch',
@@ -80,14 +124,24 @@
           biomeId: 'CORAL_REEF',
           axiom: 'X',
           rules: { X: 'F[+X]F[-X]+X', F: 'FF' },
-          angle: 20,
+          angle: 22,
           segmentLength: 8,
+          maxDepth: 6,
           branchDepth: 6,
-          rootDepth: 1,
-          colorStem: '#d98032',
-          colorLeaf: '#ffd27f',
-          colorRoot: '#9c5a1f',
-          flowAlignment: 'oblique'
+          rootDepth: 0,
+          branchProb: 0.6,
+          minLight: 0.1,
+          energyCost: 0.02,
+          rootCost: 0.0,
+          growthIntervalTicks: 1,
+          segmentOpacity: 0.2,
+          flowAlignment: 'oblique',
+          anchorSubstrates: ['REEF', 'ROCK'],
+          terminal: 'polyp',
+          colorStem: '#f59e0b',
+          colorLeaf: '#fbbf24',
+          colorRoot: '#b45309',
+          colorTerminal: '#fcd34d'
         }
       }
     },
@@ -106,12 +160,22 @@
           rules: { F: 'FF[+F][-F]' },
           angle: 12,
           segmentLength: 10,
-          branchDepth: 3,
+          maxDepth: 5,
+          branchDepth: 5,
           rootDepth: 4,
-          colorStem: '#4e7a38',
-          colorLeaf: '#88c05a',
-          colorRoot: '#6b4a2b',
-          flowAlignment: 'none'
+          branchProb: 0.22,
+          minLight: 0.16,
+          energyCost: 0.022,
+          rootCost: 0.03,
+          growthIntervalTicks: 2,
+          segmentOpacity: 0.3,
+          flowAlignment: 'none',
+          anchorSubstrates: ['SAND'],
+          terminal: 'flower',
+          colorStem: '#15803d',
+          colorLeaf: '#22c55e',
+          colorRoot: '#f59e0b',
+          colorTerminal: '#fda4af'
         },
         arid_lichen: {
           id: 'arid_lichen',
@@ -119,14 +183,25 @@
           biomeId: 'ARID_CAVE',
           axiom: 'F',
           rules: { F: 'F[+F][-F][&F]' },
-          angle: 40,
+          angle: 42,
           segmentLength: 5,
+          maxDepth: 4,
           branchDepth: 4,
           rootDepth: 0,
-          colorStem: '#9aa35c',
-          colorLeaf: '#cfd98a',
-          colorRoot: '#7a7540',
-          flowAlignment: 'none'
+          branchProb: 0.8,
+          minLight: 0.08,
+          energyCost: 0.01,
+          rootCost: 0.0,
+          growthIntervalTicks: 1,
+          segmentOpacity: 0.1,
+          flowAlignment: 'none',
+          anchorSubstrates: ['ROCK'],
+          isAnchorable: true,
+          terminal: 'polyp',
+          colorStem: '#14b8a6',
+          colorLeaf: '#a3e635',
+          colorRoot: '#0f766e',
+          colorTerminal: '#bef264'
         }
       }
     }

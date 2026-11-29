@@ -2,9 +2,11 @@
 // EnvironmentGrid — física ambiental en grilla 2D (96 x 60).
 // Script clásico: expone `window.EnvironmentGrid`.
 //
-// STUB FUNCIONAL v3.1 — ejecutable el Día 1. La lógica avanzada de difusión de
-// luz/nutrientes y campos de flujo se refinará luego; aquí se entrega el
-// contrato completo con comportamiento mínimo coherente.
+// MOTOR AMBIENTAL v3.1 — física real:
+//   - Difusión de nutrientes con doble buffer (sin sesgo de esquina).
+//   - Regeneración por sustrato (SOIL moderado, SAND muy lento, WATER por flujo).
+//   - Barrido direccional de luz siguiendo (lightDirX, lightDirY): las sombras
+//     de árboles y rocas giran en tiempo real al cambiar el vector del sol.
 //
 // Celda: { light, nutrients, opacity, lightDirX, lightDirY,
 //          flowX, flowY, isObstacle, isAnchorable, substrateType }
@@ -32,12 +34,28 @@
       /** @type {Array<object>} grilla lineal row-major (index = y*cols + x). */
       this.cells = [];
       this._dirtyLight = false;
+      // Vector global del sol (normalizado, componente descendente > 0.15).
+      this.lightDirX = 0.0;
+      this.lightDirY = 1.0;
+      // Buffer auxiliar para la difusión con doble buffer.
+      this._nutrientBuffer = null;
       this.reset(this.biomeId);
     }
 
     // --- Helpers de indexado ---
     _idx(cx, cy) { return cy * this.cols + cx; }
     inBounds(cx, cy) { return cx >= 0 && cx < this.cols && cy >= 0 && cy < this.rows; }
+
+    /**
+     * Hash determinista en [0,1) por celda. Estable entre frames (no usa
+     * random()), para texturas pixel-art sin parpadeo.
+     */
+    _cellHash(cx, cy, salt = 0) {
+      let h = (cx * 374761393 + cy * 668265263 + salt * 2246822519) >>> 0;
+      h = (h ^ (h >>> 13)) >>> 0;
+      h = (h * 1274126177) >>> 0;
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    }
 
     _blankCell(substrateType) {
       return {
@@ -65,12 +83,15 @@
       // Franja inferior = sustrato (últimas ~12 filas), resto = medio superior.
       const soilStartRow = this.rows - 12;
       this.cells = new Array(this.cols * this.rows);
+      this._nutrientBuffer = new Float32Array(this.cols * this.rows);
 
       for (let y = 0; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
           const isSubstrate = y >= soilStartRow;
           const substrateType = isSubstrate ? bottom : top;
           const c = this._blankCell(substrateType);
+          c.lightDirX = this.lightDirX;
+          c.lightDirY = this.lightDirY;
 
           if (isSubstrate) {
             // El sustrato es anclable y contiene nutrientes; más profundo = más.
@@ -87,6 +108,7 @@
           if (substrateType === S.WATER) {
             c.flowX = 0.4;
             c.flowY = 0.0;
+            c.nutrients = 0.2; // plancton/nutrientes disueltos iniciales
           }
 
           this.cells[this._idx(x, y)] = c;
@@ -157,13 +179,25 @@
       c.nutrients = Math.min(1.0, c.nutrients + amount);
     }
 
-    /** Pinta/limpia un obstáculo en una celda. */
+    /** Fija nutrientes de forma absoluta [0..1] (usado por experimentos/import). */
+    setNutrients(cx, cy, value) {
+      if (!this.inBounds(cx, cy)) return;
+      const c = this.cells[this._idx(cx, cy)];
+      c.nutrients = Math.max(0, Math.min(1.0, value));
+    }
+
+    /** Pinta/limpia un obstáculo en una celda (roca). */
     paintObstacle(cx, cy, value = true) {
       if (!this.inBounds(cx, cy)) return;
       const c = this.cells[this._idx(cx, cy)];
       c.isObstacle = Boolean(value);
       c.opacity = value ? 1.0 : 0.0;
-      if (value) c.substrateType = CONFIG.SUBSTRATES.ROCK;
+      if (value) {
+        c.substrateType = CONFIG.SUBSTRATES.ROCK;
+        // En arrecife y cueva árida la roca es anclable (corales/líquenes).
+        const B = CONFIG.BIOMES;
+        c.isAnchorable = this.biomeId === B.CORAL_REEF || this.biomeId === B.ARID_CAVE;
+      }
       this._dirtyLight = true;
     }
 
@@ -175,15 +209,27 @@
       c.flowY = fy;
     }
 
-    /** Dirección global de la luz (afecta tropismos). */
+    /**
+     * Dirección global de la luz (sol). Normaliza el vector y fuerza una
+     * componente descendente mínima (vy > 0.15) para que la luz siempre caiga
+     * hacia el sustrato. Al cambiar el sol, recalcula las sombras.
+     */
     setLightDirection(dx, dy) {
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = dx / len;
-      const ny = dy / len;
+      let nx = dx;
+      let ny = dy;
+      // Garantiza descenso: la luz nunca sube desde abajo.
+      if (ny < 0.15) ny = 0.15;
+      const len = Math.hypot(nx, ny) || 1;
+      nx /= len;
+      ny /= len;
+      this.lightDirX = nx;
+      this.lightDirY = ny;
       for (const c of this.cells) {
         c.lightDirX = nx;
         c.lightDirY = ny;
       }
+      this._dirtyLight = true;
+      this.recomputeLight();
     }
 
     /**
@@ -201,32 +247,160 @@
     }
 
     /**
-     * Recalcula la luz por columnas: la luz entra por arriba y se atenúa según
-     * la opacidad acumulada (sombra proyectada hacia abajo). Stub coherente.
+     * Barrido direccional de luz siguiendo (lightDirX, lightDirY).
+     *
+     * La luz entra por el borde superior con intensidad 1.0 y se propaga por la
+     * grilla en la dirección del sol. Para cada celda se toma la luz de la celda
+     * "río arriba" del rayo (posición desplazada por -lightDir) y se atenúa por
+     * la opacidad acumulada en el trayecto. Un vector de sol inclinado produce
+     * sombras proyectadas en diagonal que giran al cambiar `setLightDirection`.
      */
     recomputeLight() {
-      for (let x = 0; x < this.cols; x++) {
-        let transmitted = 1.0;
-        for (let y = 0; y < this.rows; y++) {
+      const dx = this.lightDirX;
+      const dy = this.lightDirY || 1; // siempre descendente (vy >= 0.15)
+      const cols = this.cols;
+      const rows = this.rows;
+
+      // Procesamos fila por fila de arriba hacia abajo: cada celda hereda la luz
+      // de la celda anterior en el rayo (interpolación bilineal de dos vecinos
+      // superiores según la pendiente horizontal del sol).
+      // slope = cuánto se desplaza en X por cada fila hacia abajo.
+      const slope = dx / dy;
+
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
           const c = this.cells[this._idx(x, y)];
-          c.light = Math.max(0, transmitted);
-          // Atenuación por opacidad de esta celda.
-          transmitted *= 1.0 - Math.min(1.0, c.opacity);
-          // El sustrato bloquea casi toda la luz restante.
-          if (c.isAnchorable) transmitted *= 0.5;
+          if (y === 0) {
+            // Borde superior: luz plena entrando, atenuada por su propia opacidad.
+            c.light = c.isObstacle ? 0 : 1.0;
+            continue;
+          }
+          // Celda fuente: una fila arriba, desplazada -slope en X.
+          const srcXf = x - slope;
+          const x0 = Math.floor(srcXf);
+          const frac = srcXf - x0;
+          const lA = this._lightAt(x0, y - 1);
+          const lB = this._lightAt(x0 + 1, y - 1);
+          const incoming = lA * (1 - frac) + lB * frac;
+
+          // Atenuación por la opacidad de la celda fuente (sombra que proyecta
+          // la rama/roca de arriba hacia esta posición del rayo).
+          const oA = this._opacityAt(x0, y - 1);
+          const oB = this._opacityAt(x0 + 1, y - 1);
+          const occlusion = oA * (1 - frac) + oB * frac;
+
+          let transmitted = incoming * (1.0 - Math.min(1.0, occlusion));
+          // Este propio obstáculo bloquea toda la luz.
+          if (c.isObstacle) transmitted = 0;
+          // El sustrato amortigua fuertemente la luz residual.
+          else if (c.isAnchorable) transmitted *= 0.6;
+
+          c.light = Math.max(0, Math.min(1, transmitted));
         }
       }
       this._dirtyLight = false;
     }
 
-    /** Avance temporal del ambiente (difusión mínima + regeneración lenta). */
+    /** Luz de una celda con clamp de bordes (fuera => luz plena entrando). */
+    _lightAt(cx, cy) {
+      if (cx < 0) cx = 0;
+      else if (cx >= this.cols) cx = this.cols - 1;
+      if (cy < 0) return 1.0;
+      if (cy >= this.rows) cy = this.rows - 1;
+      return this.cells[this._idx(cx, cy)].light;
+    }
+
+    /** Opacidad de una celda con clamp de bordes. */
+    _opacityAt(cx, cy) {
+      if (cx < 0) cx = 0;
+      else if (cx >= this.cols) cx = this.cols - 1;
+      if (cy < 0 || cy >= this.rows) return 0;
+      const c = this.cells[this._idx(cx, cy)];
+      return c.isObstacle ? 1.0 : c.opacity;
+    }
+
+    /**
+     * Avance temporal del ambiente:
+     *   1. Difusión de nutrientes con doble buffer (lee de `cells`, escribe en
+     *      `_nutrientBuffer`, luego intercambia) para evitar sesgo direccional.
+     *   2. Regeneración hacia `appState.nutrientAvailability` según sustrato:
+     *      SOIL moderado, SAND muy lento, WATER por renovación de flujo marino.
+     */
     update(dt, appState) {
-      const regen = 0.02 * dt * (appState ? appState.nutrientAvailability : 0.7);
-      for (const c of this.cells) {
-        if (c.isAnchorable && !c.isObstacle) {
-          c.nutrients = Math.min(1.0, c.nutrients + regen);
+      const cols = this.cols;
+      const rows = this.rows;
+      const buf = this._nutrientBuffer;
+      const target = appState ? appState.nutrientAvailability : 0.7;
+      const S = CONFIG.SUBSTRATES;
+
+      // Coeficiente de difusión (fracción que se promedia con los 4 vecinos).
+      const diff = Math.min(0.5, 0.25 * dt * 4);
+
+      // (1) Difusión: leer de cells, escribir en buffer.
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const i = this._idx(x, y);
+          const c = this.cells[i];
+          // Los obstáculos no difunden nutrientes.
+          if (c.isObstacle) { buf[i] = c.nutrients; continue; }
+
+          const here = c.nutrients;
+          let sum = 0;
+          let count = 0;
+          // Vecinos von Neumann; solo difunde a través de celdas no-obstáculo
+          // del mismo "medio" (sustrato<->sustrato, agua<->agua).
+          const neigh = [
+            [x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]
+          ];
+          for (const [nx, ny] of neigh) {
+            if (!this.inBounds(nx, ny)) continue;
+            const nc = this.cells[this._idx(nx, ny)];
+            if (nc.isObstacle) continue;
+            if (this._sameMedium(c, nc)) {
+              sum += nc.nutrients;
+              count++;
+            }
+          }
+          const avg = count ? sum / count : here;
+          buf[i] = here + (avg - here) * diff;
         }
       }
+
+      // (2) Intercambio de buffers + regeneración por sustrato.
+      const regenSoil = 0.03 * dt * target;
+      const regenSand = 0.006 * dt * target;
+      const regenWater = 0.05 * dt * target; // renovación por flujo marino
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const i = this._idx(x, y);
+          const c = this.cells[i];
+          let n = buf[i];
+          if (!c.isObstacle) {
+            if (c.substrateType === S.SOIL) {
+              n += regenSoil;
+            } else if (c.substrateType === S.SAND) {
+              n += regenSand;
+            } else if (c.substrateType === S.WATER) {
+              // El flujo marino renueva nutrientes proporcional a su magnitud.
+              const flowMag = Math.min(1, Math.hypot(c.flowX, c.flowY));
+              n += regenWater * (0.3 + 0.7 * flowMag);
+            }
+          }
+          c.nutrients = Math.max(0, Math.min(1.0, n));
+        }
+      }
+    }
+
+    /** True si dos celdas pertenecen al mismo medio difusivo. */
+    _sameMedium(a, b) {
+      const S = CONFIG.SUBSTRATES;
+      const aq = a.substrateType === S.WATER;
+      const bq = b.substrateType === S.WATER;
+      if (aq || bq) return aq && bq; // el agua solo difunde con agua
+      // Sustratos terrestres difunden entre sí; el aire no acumula nutrientes.
+      const aSoil = a.isAnchorable;
+      const bSoil = b.isAnchorable;
+      return aSoil && bSoil;
     }
 
     // --- Rasterización de un segmento a celdas (Bresenham simplificado) ---
@@ -312,6 +486,37 @@
       // Tierra café cálida
       fill(141, 73, 28); // #8d491c
       rect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 12);
+      this._drawSoilDetail(surfaceY);
+    }
+
+    /**
+     * Guijarros y motas orgánicas deterministas en la tierra del bosque
+     * (bajo la capa de césped). Colores #713f12 / #a16207, estilo pixel-art.
+     */
+    _drawSoilDetail(surfaceY) {
+      const cell = this.cell;
+      const startRow = this._surfaceRow() + 2; // debajo del césped
+      noStroke();
+      for (let y = startRow; y < this.rows; y++) {
+        for (let x = 0; x < this.cols; x++) {
+          const c = this.cells[this._idx(x, y)];
+          if (!c || c.isObstacle) continue;
+          const h = this._cellHash(x, y, 11);
+          if (h < 0.14) {
+            // Guijarro oscuro.
+            fill(113, 63, 18); // #713f12
+            const px = x * cell + (h * 10 % (cell - 4));
+            const py = y * cell + ((h * 37) % (cell - 4));
+            rect(px, py, 4, 3);
+          } else if (h > 0.9) {
+            // Mota clara.
+            fill(161, 98, 7); // #a16207
+            const px = x * cell + ((h * 53) % (cell - 2));
+            const py = y * cell + ((h * 19) % (cell - 2));
+            rect(px, py, 2, 2);
+          }
+        }
+      }
     }
 
     /** Nubes blancas pixel-art que se desplazan muy lento (decorativo). */
@@ -365,8 +570,38 @@
       // Lecho de arena dorada clara
       fill(253, 230, 138); // #fde68a
       rect(0, surfaceY, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY);
+      // Textura del lecho: conchas/guijarros claros + punteado rocoso en REEF.
+      this._drawReefFloorDetail(surfaceY);
       // Formaciones de arrecife/roca delineadas
       this._reefFormations(surfaceY);
+    }
+
+    /** Conchas y guijarros en la arena marina + punteado en celdas REEF. */
+    _drawReefFloorDetail(surfaceY) {
+      const cell = this.cell;
+      const S = CONFIG.SUBSTRATES;
+      const startRow = this._surfaceRow();
+      noStroke();
+      for (let y = startRow; y < this.rows; y++) {
+        for (let x = 0; x < this.cols; x++) {
+          const c = this.cells[this._idx(x, y)];
+          if (!c || c.isObstacle) continue;
+          const h = this._cellHash(x, y, 23);
+          if (c.substrateType === S.REEF && h > 0.82) {
+            // Punteado rocoso del arrecife (gris claro).
+            fill(148, 163, 184); // #94a3b8
+            rect(x * cell + ((h * 31) % (cell - 3)), y * cell + ((h * 17) % (cell - 3)), 3, 3);
+          } else if (h < 0.1) {
+            // Concha/guijarro claro.
+            fill(255, 251, 235); // crema claro
+            rect(x * cell + ((h * 71) % (cell - 3)), y * cell + ((h * 41) % (cell - 2)), 3, 2);
+          } else if (h > 0.93) {
+            // Guijarro dorado.
+            fill(202, 138, 4); // #ca8a04
+            rect(x * cell + ((h * 53) % (cell - 2)), y * cell + ((h * 29) % (cell - 2)), 2, 2);
+          }
+        }
+      }
     }
 
     _reefFormations(surfaceY) {
@@ -411,6 +646,38 @@
       fill(214, 211, 209); // #d6d3d1
       for (const r of rocks) rect(r.x, surfaceY - r.h, r.w, r.h, 6, 6, 0, 0);
       noStroke();
+      this._drawSandStrata(surfaceY);
+    }
+
+    /**
+     * Estratos horizontales sutiles de arenisca + gravilla en la capa SAND.
+     * Determinista por fila/celda (sin parpadeo).
+     */
+    _drawSandStrata(surfaceY) {
+      const cell = this.cell;
+      const startRow = this._surfaceRow() + 2;
+      noStroke();
+      // Bandas horizontales de arenisca cada 2 filas.
+      for (let y = startRow; y < this.rows; y++) {
+        if ((y - startRow) % 2 === 0) {
+          fill(180, 120, 10, 60); // franja ocre tenue
+          rect(0, y * cell, CONFIG.CANVAS_WIDTH, 2);
+        }
+        for (let x = 0; x < this.cols; x++) {
+          const c = this.cells[this._idx(x, y)];
+          if (!c || c.isObstacle) continue;
+          const h = this._cellHash(x, y, 47);
+          if (h > 0.9) {
+            // Gravilla clara.
+            fill(254, 240, 138); // #fef08a
+            rect(x * cell + ((h * 61) % (cell - 2)), y * cell + ((h * 23) % (cell - 2)), 2, 2);
+          } else if (h < 0.08) {
+            // Gravilla oscura.
+            fill(133, 77, 14);
+            rect(x * cell + ((h * 83) % (cell - 2)), y * cell + ((h * 13) % (cell - 2)), 2, 2);
+          }
+        }
+      }
     }
 
     drawHeatmap() {
@@ -514,9 +781,23 @@
           const c = this.cells[this._idx(x, y)];
           if (c.isObstacle) obstacles.push([x, y]);
           if (c.flowX !== 0 || c.flowY !== 0) flows.push([x, y, c.flowX, c.flowY]);
+          // Bolsas de fertilizante saturadas (overrides deliberados del usuario
+          // o de un experimento). Se redondea para compactar el hash de URL.
+          if (c.nutrients >= 0.9 && !c.isObstacle) {
+            nutrients.push([x, y, Math.round(c.nutrients * 100) / 100]);
+          }
         }
       }
-      return { biomeId: this.biomeId, obstacles, nutrients, flows };
+      return {
+        biomeId: this.biomeId,
+        obstacles,
+        nutrients,
+        flows,
+        lightDir: [
+          Math.round(this.lightDirX * 1000) / 1000,
+          Math.round(this.lightDirY * 1000) / 1000
+        ]
+      };
     }
 
     importOverrides(data) {
@@ -524,8 +805,12 @@
       if (data.biomeId && data.biomeId !== this.biomeId) this.reset(data.biomeId);
       (data.obstacles || []).forEach(([x, y]) => this.paintObstacle(x, y, true));
       (data.flows || []).forEach(([x, y, fx, fy]) => this.setFlowVector(x, y, fx, fy));
-      (data.nutrients || []).forEach(([x, y, n]) => this.addNutrients(x, y, n));
-      this.recomputeLight();
+      (data.nutrients || []).forEach(([x, y, n]) => this.setNutrients(x, y, n));
+      if (Array.isArray(data.lightDir) && data.lightDir.length === 2) {
+        this.setLightDirection(data.lightDir[0], data.lightDir[1]);
+      } else {
+        this.recomputeLight();
+      }
     }
   }
 

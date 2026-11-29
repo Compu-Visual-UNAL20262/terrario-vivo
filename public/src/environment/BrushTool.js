@@ -2,28 +2,32 @@
 // BrushTool — traduce la interacción del puntero en acciones sobre el mundo.
 // Script clásico: expone `window.BrushTool`.
 //
-// STUB FUNCIONAL v3.1 — los 4 pinceles operativos:
+// Los 4 pinceles operativos:
 //   SEED       -> simEngine.spawnPlant(x, y, appState.activeSpeciesId)
-//   OBSTACLE   -> envGrid.paintObstacle(cx, cy, true)   (pintado continuo)
-//   FERTILIZER -> envGrid.addNutrients(cx, cy, amount)  (pintado continuo)
-//   VECTOR     -> arrastre: define un campo de flujo (setFlowVector) / luz
+//   OBSTACLE   -> rocas circulares anclables; recalcula sombras
+//   FERTILIZER -> sube nutrients en radio suave sobre sustrato válido
+//   VECTOR     -> arrastre: gira el sol (FOREST/ARID_CAVE) o la corriente
+//                 marina (CORAL_REEF); dibuja flecha e indicador de esquina
 //
 // Contrato: onPointerDown(x,y)  onPointerMove(x,y)  onPointerUp(x,y)
 //           apply(x,y)  drawCursor(x,y)
 //
-// Construcción por DI: new BrushTool({ envGrid, appState, simEngine }).
+// Construcción por DI: new BrushTool({ envGrid, appState, simEngine, particleSystem }).
 
 (function (global) {
   'use strict';
 
   class BrushTool {
-    constructor({ envGrid, appState, simEngine }) {
+    constructor({ envGrid, appState, simEngine, particleSystem = null }) {
       this.envGrid = envGrid;
       this.appState = appState;
       this.simEngine = simEngine;
+      this.particleSystem = particleSystem;
+      // Alias corto para el feedback de pincel (si el sistema está presente).
+      this.particles = particleSystem;
       this.isDown = false;
       this.dragStart = null; // para VECTOR
-      this.radius = 1;       // radio en celdas para pinceles continuos
+      this.radius = 2;       // radio en celdas para pinceles continuos
     }
 
     onPointerDown(x, y) {
@@ -70,12 +74,21 @@
           break;
 
         case CONFIG.TOOLS.OBSTACLE:
+          // Roca circular: isObstacle, opacity 1.0, substrate ROCK, anclable
+          // en arrecife/cueva (resuelto por envGrid.paintObstacle).
           this._forEachInRadius(cx, cy, (ix, iy) => this.envGrid.paintObstacle(ix, iy, true));
           this.envGrid.recomputeLight();
+          if (this.particles) this.particles.emitBrushEffect(x, y, tool);
           break;
 
         case CONFIG.TOOLS.FERTILIZER:
-          this._forEachInRadius(cx, cy, (ix, iy) => this.envGrid.addNutrients(ix, iy, 0.25));
+          // Nutrientes en radio suave (más en el centro) sobre sustrato válido.
+          this._forEachSoftRadius(cx, cy, (ix, iy, falloff) => {
+            if (this._isFertilizable(ix, iy)) {
+              this.envGrid.addNutrients(ix, iy, 0.3 * falloff);
+            }
+          });
+          if (this.particles) this.particles.emitBrushEffect(x, y, tool);
           break;
 
         case CONFIG.TOOLS.VECTOR:
@@ -91,19 +104,39 @@
       const cell = this.envGrid.cell;
       const cx = Math.floor(x1 / cell);
       const cy = Math.floor(y1 / cell);
-      let fx = (x2 - x1) / 100;
-      let fy = (y2 - y1) / 100;
+      let vx = (x2 - x1) / 100;
+      let vy = (y2 - y1) / 100;
       // Clamp para no desbocar el campo.
-      fx = Math.max(-1, Math.min(1, fx));
-      fy = Math.max(-1, Math.min(1, fy));
-      // Aplica flujo en un vecindario y fija dirección global de luz.
-      const r = 3;
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          this.envGrid.setFlowVector(cx + dx, cy + dy, fx, fy);
+      vx = Math.max(-1, Math.min(1, vx));
+      vy = Math.max(-1, Math.min(1, vy));
+      if (Math.abs(vx) < 0.01 && Math.abs(vy) < 0.01) return; // arrastre nulo
+
+      const B = CONFIG.BIOMES;
+      if (this.envGrid.biomeId === B.CORAL_REEF) {
+        // Corriente marina: aplica (flowX, flowY) en todo el medio acuático.
+        const S = CONFIG.SUBSTRATES;
+        for (let y = 0; y < this.envGrid.rows; y++) {
+          for (let x = 0; x < this.envGrid.cols; x++) {
+            const c = this.envGrid.cells[y * this.envGrid.cols + x];
+            if (c && c.substrateType === S.WATER) {
+              this.envGrid.setFlowVector(x, y, vx, vy);
+            }
+          }
         }
+      } else {
+        // FOREST / ARID_CAVE: gira el vector del sol (luz).
+        // setLightDirection fuerza componente descendente y recalcula sombras.
+        this.envGrid.setLightDirection(vx, vy || 1);
       }
-      this.envGrid.setLightDirection(fx, fy || 1);
+    }
+
+    /** True si la celda admite fertilizante (SOIL, SAND o WATER, sin roca). */
+    _isFertilizable(cx, cy) {
+      if (!this.envGrid.inBounds(cx, cy)) return false;
+      const c = this.envGrid.cells[cy * this.envGrid.cols + cx];
+      if (!c || c.isObstacle) return false;
+      const S = CONFIG.SUBSTRATES;
+      return c.substrateType === S.SOIL || c.substrateType === S.SAND || c.substrateType === S.WATER;
     }
 
     _forEachInRadius(cx, cy, fn) {
@@ -111,6 +144,19 @@
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (dx * dx + dy * dy <= r * r + 1) fn(cx + dx, cy + dy);
+        }
+      }
+    }
+
+    /** Recorre un radio con falloff suave (1.0 centro -> 0 borde). */
+    _forEachSoftRadius(cx, cy, fn) {
+      const r = this.radius;
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          const d = Math.hypot(dx, dy);
+          if (d > r + 0.5) continue;
+          const falloff = Math.max(0, 1 - d / (r + 1));
+          fn(cx + dx, cy + dy, falloff);
         }
       }
     }
@@ -129,9 +175,8 @@
           const d = cell * (this.radius * 2 + 1);
           stroke(26, 26, 26);
           strokeWeight(2);
-          fill(251, 113, 133, 90); // coral translúcido
-          rectMode(CENTER);
-          rect(x, y, d, d, 4);
+          fill(120, 116, 110, 120); // roca translúcida
+          circle(x, y, d);
           break;
         }
 
@@ -146,6 +191,7 @@
 
         case CONFIG.TOOLS.VECTOR:
           this._drawVectorGuide(x, y);
+          this._drawVectorIndicator();
           break;
 
         default:
@@ -223,6 +269,69 @@
         fill(250, 204, 21, 160);
         circle(x, y, 10);
       }
+    }
+
+    /** Indicador sutil del vector activo (sol o corriente) en la esquina. */
+    _drawVectorIndicator() {
+      const B = CONFIG.BIOMES;
+      const isReef = this.envGrid.biomeId === B.CORAL_REEF;
+      // Vector a mostrar: corriente del agua o dirección del sol.
+      let vx, vy, labelTxt;
+      if (isReef) {
+        const S = CONFIG.SUBSTRATES;
+        // Promedia el flujo de las celdas de agua.
+        let sx = 0, sy = 0, n = 0;
+        for (const c of this.envGrid.cells) {
+          if (c.substrateType === S.WATER) { sx += c.flowX; sy += c.flowY; n++; }
+        }
+        vx = n ? sx / n : 0.4;
+        vy = n ? sy / n : 0;
+        labelTxt = 'Corriente';
+      } else {
+        vx = this.envGrid.lightDirX;
+        vy = this.envGrid.lightDirY;
+        labelTxt = 'Sol';
+      }
+      const len = Math.hypot(vx, vy) || 1;
+      const ux = vx / len;
+      const uy = vy / len;
+
+      const cx = CONFIG.CANVAS_WIDTH - 60;
+      const cy = 46;
+      push();
+      // Panel con borde negro neo-brutalista.
+      stroke(26, 26, 26);
+      strokeWeight(2);
+      fill(255, 255, 255, 220);
+      rectMode(CENTER);
+      rect(cx, cy, 92, 56, 4);
+      noStroke();
+      fill(26, 26, 26);
+      textSize(10);
+      textAlign(CENTER, TOP);
+      text(labelTxt, cx, cy - 24);
+      // Flecha del vector.
+      const ex = cx + ux * 20;
+      const ey = cy + 6 + uy * 20;
+      const bx = cx - ux * 20;
+      const by = cy + 6 - uy * 20;
+      stroke(26, 26, 26);
+      strokeWeight(4);
+      line(bx, by, ex, ey);
+      stroke(250, 204, 21);
+      strokeWeight(2);
+      line(bx, by, ex, ey);
+      const ang = Math.atan2(ey - by, ex - bx);
+      const ah = 9;
+      stroke(26, 26, 26);
+      strokeWeight(1.5);
+      fill(250, 204, 21);
+      triangle(
+        ex, ey,
+        ex - ah * Math.cos(ang - 0.4), ey - ah * Math.sin(ang - 0.4),
+        ex - ah * Math.cos(ang + 0.4), ey - ah * Math.sin(ang + 0.4)
+      );
+      pop();
     }
   }
 

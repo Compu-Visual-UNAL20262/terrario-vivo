@@ -1,65 +1,109 @@
 // @owner Ángel
-// Stub de acceso a datos para Neon PostgreSQL (serverless).
+// Acceso a datos para Neon PostgreSQL (serverless) con degradación elegante.
 //
-// Uso previsto (cuando DATABASE_URL esté configurada):
+// Uso en producción (cuando DATABASE_URL esté configurada):
 //
-//   import { neon } from '@neondatabase/serverless';
-//   const sql = neon(process.env.DATABASE_URL);
+//   import { getSql, ensureSchema } from '../_lib/db.js';
+//   const sql = await getSql();
+//   await ensureSchema();
 //   const rows = await sql`SELECT * FROM terrariums WHERE id = ${id}`;
 //
-// Mientras el equipo no tenga base de datos, `getSql()` devuelve null y las
-// rutas que lo usen deben responder 501 / degradar con elegancia.
+// Si no hay DATABASE_URL, `getSql()` lanza un error controlado con
+// `err.code = 'DB_NOT_CONFIGURED'` para que los endpoints respondan HTTP 503.
 //
-// ------------------------------------------------------------------
-// ESQUEMA SQL DE REFERENCIA — tabla `terrariums`
-// ------------------------------------------------------------------
-// Ejecutar una sola vez en Neon para habilitar la Galería (Opción A):
-//
-//   CREATE TABLE IF NOT EXISTS terrariums (
-//     id          TEXT PRIMARY KEY,              -- nanoid
-//     title       VARCHAR(60)  NOT NULL,
-//     author      VARCHAR(40)  NOT NULL,
-//     biome_id    VARCHAR(32)  NOT NULL,
-//     scene_data  JSONB        NOT NULL,         -- escena v1 (<= 30 KB)
-//     thumbnail   TEXT,                          -- dataURL PNG (<= 50 KB)
-//     created_at  TIMESTAMPTZ  NOT NULL DEFAULT now()
-//   );
-//
-//   CREATE INDEX IF NOT EXISTS idx_terrariums_biome
-//     ON terrariums (biome_id, created_at DESC);
-// ------------------------------------------------------------------
+// En tests, inyecta un ejecutor SQL mock con `setSqlExecutorForTest(fn)` para
+// probar los handlers sin conexión externa (y límpialo con `resetDbForTest()`).
 
-let _sql = null;
-let _initialized = false;
+let _sql = null;             // cliente neon (tagged template)
+let _initialized = false;    // ¿ya intentamos inicializar neon?
+let _schemaPromise = null;   // promesa cacheada de ensureSchema (por cold start)
+let _testExecutor = null;    // ejecutor SQL inyectado en tests
 
 /**
- * Devuelve un cliente SQL de Neon, o null si no hay DATABASE_URL.
- * La importación de `@neondatabase/serverless` es dinámica para no fallar
- * cuando la dependencia aún no está instalada en entornos de solo-frontend.
- * @returns {Promise<Function|null>}
+ * Inyecta un ejecutor SQL mock para tests. El ejecutor se invoca como una
+ * tagged template: fn(strings, ...values). Marca la DB como "configurada".
+ * @param {Function|null} fn
+ */
+export function setSqlExecutorForTest(fn) {
+  _testExecutor = typeof fn === 'function' ? fn : null;
+  // Resetea la cache de esquema para que ensureSchema vuelva a ejecutarse.
+  _schemaPromise = null;
+  _initialized = false;
+  _sql = null;
+}
+
+/** Limpia todo el estado de módulo (tests). */
+export function resetDbForTest() {
+  _testExecutor = null;
+  _schemaPromise = null;
+  _initialized = false;
+  _sql = null;
+}
+
+/** Crea el error controlado de "base de datos no configurada". */
+function dbNotConfiguredError() {
+  const err = new Error('Base de datos no configurada');
+  err.code = 'DB_NOT_CONFIGURED';
+  return err;
+}
+
+/**
+ * Devuelve un ejecutor SQL (tagged template). Prioriza el mock de tests.
+ * Lanza un error con code 'DB_NOT_CONFIGURED' si no hay DATABASE_URL ni mock.
+ * @returns {Promise<Function>}
  */
 export async function getSql() {
-  if (_initialized) return _sql;
-  _initialized = true;
+  if (_testExecutor) return _testExecutor;
 
-  const url = process.env.DATABASE_URL;
-  if (!url) {
-    _sql = null;
-    return null;
+  if (!process.env.DATABASE_URL) {
+    throw dbNotConfiguredError();
   }
+
+  if (_initialized && _sql) return _sql;
+  _initialized = true;
 
   try {
     const { neon } = await import('@neondatabase/serverless');
-    _sql = neon(url);
+    _sql = neon(process.env.DATABASE_URL);
   } catch (err) {
-    // Dependencia ausente o conexión inválida: degradar sin romper.
-    console.error('[db] No se pudo inicializar Neon:', err?.message || err);
-    _sql = null;
+    // La dependencia está declarada; si falla la carga, es un fallo de entorno.
+    const e = new Error('No se pudo inicializar el cliente de base de datos');
+    e.code = 'DB_INIT_FAILED';
+    e.cause = err;
+    throw e;
   }
   return _sql;
 }
 
-/** @returns {boolean} true si hay base de datos configurada. */
+/**
+ * Crea el esquema de forma idempotente. La promesa se cachea a nivel de módulo
+ * para que un cold start ejecute el DDL una sola vez por instancia.
+ * @returns {Promise<void>}
+ */
+export function ensureSchema() {
+  if (_schemaPromise) return _schemaPromise;
+  _schemaPromise = (async () => {
+    const sql = await getSql();
+    await sql`
+      CREATE TABLE IF NOT EXISTS terrariums (
+        id VARCHAR(16) PRIMARY KEY,
+        title VARCHAR(60) NOT NULL,
+        author VARCHAR(40) NOT NULL DEFAULT 'Anónimo',
+        biome_id VARCHAR(20) NOT NULL,
+        scene_data JSONB NOT NULL,
+        thumbnail TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+    await sql`CREATE INDEX IF NOT EXISTS idx_terrariums_created_at ON terrariums (created_at DESC)`;
+    await sql`CREATE INDEX IF NOT EXISTS idx_terrariums_biome_id ON terrariums (biome_id)`;
+  })();
+  // Si falla, no cachear el rechazo (permite reintentar en la próxima llamada).
+  _schemaPromise.catch(() => { _schemaPromise = null; });
+  return _schemaPromise;
+}
+
+/** @returns {boolean} true si hay base de datos configurada (o mock de test). */
 export function isDbConfigured() {
-  return Boolean(process.env.DATABASE_URL);
+  return Boolean(_testExecutor) || Boolean(process.env.DATABASE_URL);
 }

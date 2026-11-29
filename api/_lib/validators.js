@@ -11,12 +11,15 @@ import { z } from 'zod';
 export const LIMITS = Object.freeze({
   TITLE_MAX: 60,
   AUTHOR_MAX: 40,
-  SCENE_BYTES_MAX: 30 * 1024, // 30 KB
-  THUMBNAIL_BYTES_MAX: 50 * 1024, // 50 KB
+  SCENE_BYTES_MAX: 35 * 1024, // 35 KB
+  THUMBNAIL_BYTES_MAX: 60 * 1024, // 60 KB
   PROMPT_MAX: 400
 });
 
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+// Data URL de imagen admitida para miniaturas (webp/jpeg/png en base64).
+const THUMBNAIL_DATA_URL = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 
 // Alfabeto L-System válido (símbolos de tortuga + control de ramas/raíces).
 // F/G avanzan, +/- giran, &/^ inclinan, [ ] push/pop, R raíz, A apex, X/Y aux.
@@ -44,7 +47,12 @@ export const SceneDataSchema = z
 export const CreateTerrariumSchema = z
   .object({
     title: z.string().trim().min(1).max(LIMITS.TITLE_MAX),
-    author: z.string().trim().min(1).max(LIMITS.AUTHOR_MAX),
+    author: z
+      .string()
+      .trim()
+      .max(LIMITS.AUTHOR_MAX)
+      .optional()
+      .transform((v) => (v && v.length ? v : 'Anónimo')),
     biomeId: z.enum(['FOREST', 'CORAL_REEF', 'ARID_CAVE']),
     sceneData: SceneDataSchema.refine(
       (v) => byteLength(v) <= LIMITS.SCENE_BYTES_MAX,
@@ -52,7 +60,7 @@ export const CreateTerrariumSchema = z
     ),
     thumbnail: z
       .string()
-      .startsWith('data:image/')
+      .regex(THUMBNAIL_DATA_URL, 'thumbnail debe ser un Data URL data:image/(webp|jpeg|png);base64,...')
       .refine((v) => byteLength(v) <= LIMITS.THUMBNAIL_BYTES_MAX, {
         message: `thumbnail supera ${LIMITS.THUMBNAIL_BYTES_MAX} bytes`
       })

@@ -39,7 +39,7 @@ function setup() {
     particleSystem
   });
 
-  brushTool = new BrushTool({ envGrid, appState, simEngine });
+  brushTool = new BrushTool({ envGrid, appState, simEngine, particleSystem });
   uiManager = new UIManager({ appState, simEngine, apiClient });
 
   // --- Canvas 960x600 dentro de #canvas-root ---
@@ -53,12 +53,44 @@ function setup() {
   // --- HUD ---
   uiManager.build();
 
+  // --- Carga automática de escena desde el hash de la URL (#scene=...) ---
+  let loadedFromHash = false;
+  try {
+    const hash = window.location && window.location.hash ? window.location.hash : '';
+    const m = hash.match(/#scene=([^&]+)/);
+    if (m && m[1]) {
+      const scene = UIManager.decodeScene(m[1]);
+      if (scene) {
+        simEngine.importScene(scene);
+        uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
+        loadedFromHash = true;
+      }
+    }
+  } catch (e) {
+    console.warn('[sketch] no se pudo cargar la escena del hash:', e);
+  }
+
   // --- Sondeo de backend (no bloquea; degrada con elegancia) ---
   apiClient.checkHealth().then(() => {
-    if (uiManager.refs.galleryStatus) {
-      uiManager.refs.galleryStatus.textContent = apiClient.isAvailable
-        ? 'Backend conectado.'
-        : 'Backend no disponible (modo local). La simulación funciona igual.';
+    // Refresca el estado visual de los botones de Galería.
+    uiManager.refreshGalleryAvailability && uiManager.refreshGalleryAvailability();
+
+    // Carga automática por ?id= (galería): solo si hay backend disponible y no
+    // se cargó ya una escena desde el hash.
+    try {
+      const idParam = new URLSearchParams(window.location.search).get('id');
+      if (idParam && !loadedFromHash && apiClient.isAvailable) {
+        apiClient.getTerrarium(idParam).then((data) => {
+          if (data && data.ok && data.sceneData) {
+            simEngine.importScene(data.sceneData);
+            uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
+          } else if (data && data.error) {
+            console.warn('[sketch] no se pudo cargar el terrario:', data.error);
+          }
+        });
+      }
+    } catch (e) {
+      console.warn('[sketch] ?id= inválido:', e);
     }
   });
 

@@ -25,10 +25,10 @@ export default function handler(req, res) {
     JSON.stringify({
       ok: true,
       service: 'terrario-vivo',
+      dbConfigured: hasDatabase,
       features: {
-        gallery: hasDatabase,
-        aiSpecies: aiEnabled,
-        database: hasDatabase ? 'configured' : 'not-configured'
+        gallery: true,
+        aiSpecies: aiEnabled
       },
       time: new Date().toISOString()
     })

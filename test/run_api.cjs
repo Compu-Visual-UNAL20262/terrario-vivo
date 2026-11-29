@@ -1,0 +1,310 @@
+// Suite de los handlers serverless (api/) con ejecutor SQL mock.
+// Cubre: GET/POST /api/terrariums, GET /api/terrariums/[id], rate limit y 503.
+'use strict';
+
+const path = require('path');
+
+let passed = 0, failed = 0;
+const results = {};
+function assert(cond, msg) {
+  if (cond) { passed++; return true; }
+  failed++; console.error('  ✗ ' + msg); return false;
+}
+function section(id, title) { console.log(`\n[${id}] ${title}`); results[id] = true; }
+function mark(id, ok) { if (!ok) results[id] = false; }
+
+const pub = (p) => path.resolve(__dirname, '..', p);
+
+// --- Mock de req/res estilo Node http ---
+function mockReq({ method = 'GET', url = '/', query, body, headers = {} } = {}) {
+  const req = { method, url, query, body, headers, socket: { remoteAddress: '10.0.0.1' } };
+  return req;
+}
+function mockRes() {
+  return {
+    statusCode: 0,
+    _headers: {},
+    _body: null,
+    setHeader(k, v) { this._headers[k] = v; },
+    end(s) { this._body = s; this._ended = true; },
+    get json() { try { return JSON.parse(this._body); } catch { return null; } }
+  };
+}
+
+// --- Fake DB: ejecutor tagged-template con store en memoria ---
+function makeFakeDb() {
+  const store = [];
+  const exec = (strings, ...values) => {
+    const sqlText = strings.join('?').replace(/\s+/g, ' ').trim().toUpperCase();
+    // DDL: CREATE TABLE / CREATE INDEX -> no-op.
+    if (sqlText.startsWith('CREATE')) return Promise.resolve([]);
+    // INSERT INTO terrariums (...)
+    if (sqlText.startsWith('INSERT INTO TERRARIUMS')) {
+      const [id, title, author, biomeId, sceneJson, thumbnail, createdAt] = values;
+      store.push({
+        id, title, author, biome_id: biomeId,
+        scene_data: typeof sceneJson === 'string' ? JSON.parse(sceneJson) : sceneJson,
+        thumbnail: thumbnail ?? null, created_at: createdAt
+      });
+      return Promise.resolve([]);
+    }
+    // SELECT ... WHERE id = ?
+    if (sqlText.includes('WHERE ID =')) {
+      const id = values[0];
+      const row = store.find((r) => r.id === id);
+      return Promise.resolve(row ? [row] : []);
+    }
+    // SELECT ... WHERE biome_id = ? ORDER BY ... LIMIT ?
+    if (sqlText.includes('WHERE BIOME_ID =')) {
+      const biome = values[0];
+      const limit = values[1];
+      const rows = store.filter((r) => r.biome_id === biome)
+        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, limit);
+      return Promise.resolve(rows.map(stripScene));
+    }
+    // SELECT ... ORDER BY created_at DESC LIMIT ?
+    if (sqlText.startsWith('SELECT')) {
+      const limit = values[0];
+      const rows = [...store].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, limit);
+      return Promise.resolve(rows.map(stripScene));
+    }
+    return Promise.resolve([]);
+  };
+  const stripScene = (r) => ({
+    id: r.id, title: r.title, author: r.author, biome_id: r.biome_id,
+    thumbnail: r.thumbnail, created_at: r.created_at
+  });
+  return { exec, store };
+}
+
+function validScene(biomeId) {
+  return { version: 1, biomeId, environment: {}, seeds: [{ x: 1, y: 2, speciesId: 'forest_pioneer' }], customSpecies: [] };
+}
+
+(async () => {
+  const db = await import(pub('api/_lib/db.js'));
+  const idxMod = await import(pub('api/terrariums/index.js'));
+  const idMod = await import(pub('api/terrariums/[id].js'));
+  const rl = await import(pub('api/_lib/rateLimit.js'));
+  const handlerIndex = idxMod.default;
+  const handlerId = idMod.default;
+
+  // ---------------------------------------------------------------
+  // R2 — CRUD + validación Zod (con mock DB)
+  // ---------------------------------------------------------------
+  section('R2', 'Endpoints CRUD y Validación Zod');
+  {
+    const fake = makeFakeDb();
+    db.setSqlExecutorForTest(fake.exec);
+    rl.resetRateLimitForTest();
+
+    // POST válido -> 201
+    let res = mockRes();
+    await handlerIndex(
+      mockReq({ method: 'POST', body: { title: 'Mi Bosque', author: 'Ada', biomeId: 'FOREST', sceneData: validScene('FOREST') } }),
+      res
+    );
+    console.log(`  POST válido -> ${res.statusCode} ${JSON.stringify(res.json)}`);
+    mark('R2', assert(res.statusCode === 201, 'POST válido responde 201'));
+    const createdId = res.json && res.json.id;
+    mark('R2', assert(createdId && /^[A-Za-z0-9_-]{6,16}$/.test(createdId), 'POST devuelve id tipo nanoid'));
+    mark('R2', assert(res.json.author === 'Ada', 'POST conserva autor'));
+
+    // POST sin autor -> default 'Anónimo'
+    res = mockRes();
+    await handlerIndex(
+      mockReq({ method: 'POST', body: { title: 'Sin Autor', biomeId: 'ARID_CAVE', sceneData: validScene('ARID_CAVE') } }),
+      res
+    );
+    mark('R2', assert(res.statusCode === 201 && res.json.author === 'Anónimo', 'POST sin autor usa "Anónimo"'));
+
+    // POST inválido (sin título) -> 400
+    res = mockRes();
+    await handlerIndex(
+      mockReq({ method: 'POST', body: { biomeId: 'FOREST', sceneData: validScene('FOREST') } }),
+      res
+    );
+    mark('R2', assert(res.statusCode === 400, 'POST sin título responde 400'));
+    mark('R2', assert(Array.isArray(res.json.details), '400 incluye detalles de validación'));
+
+    // POST con sceneData gigante (> 35 KB) -> 400
+    const bigScene = validScene('FOREST');
+    bigScene.environment = { blob: 'x'.repeat(40 * 1024) };
+    res = mockRes();
+    await handlerIndex(
+      mockReq({ method: 'POST', body: { title: 'Gigante', biomeId: 'FOREST', sceneData: bigScene } }),
+      res
+    );
+    mark('R2', assert(res.statusCode === 400, 'POST con sceneData > 35KB responde 400'));
+
+    // POST con thumbnail mal formado -> 400
+    res = mockRes();
+    await handlerIndex(
+      mockReq({ method: 'POST', body: { title: 'ThumbMalo', biomeId: 'FOREST', sceneData: validScene('FOREST'), thumbnail: 'http://no-es-dataurl' } }),
+      res
+    );
+    mark('R2', assert(res.statusCode === 400, 'POST con thumbnail inválido responde 400'));
+
+    // Sembrar datos de varios biomas para GET.
+    for (const b of ['CORAL_REEF', 'CORAL_REEF', 'FOREST']) {
+      const r = mockRes();
+      await handlerIndex(mockReq({ method: 'POST', body: { title: `t-${b}`, author: 'x', biomeId: b, sceneData: validScene(b) } }), r);
+    }
+
+    // GET all
+    res = mockRes();
+    await handlerIndex(mockReq({ method: 'GET', url: '/api/terrariums' }), res);
+    mark('R2', assert(res.statusCode === 200 && Array.isArray(res.json.items), 'GET responde 200 con items[]'));
+    mark('R2', assert(res.json.items.every((it) => it.sceneData === undefined), 'GET no incluye scene_data (columnas ligeras)'));
+
+    // GET filtrado por bioma
+    res = mockRes();
+    await handlerIndex(mockReq({ method: 'GET', url: '/api/terrariums?biome=CORAL_REEF' }), res);
+    const allReef = res.json.items.every((it) => it.biomeId === 'CORAL_REEF');
+    console.log(`  GET ?biome=CORAL_REEF -> ${res.json.items.length} items, todos reef=${allReef}`);
+    mark('R2', assert(res.statusCode === 200 && allReef && res.json.items.length >= 2, 'GET filtra por bioma'));
+
+    // GET by id -> 200
+    res = mockRes();
+    await handlerId(mockReq({ method: 'GET', url: `/api/terrariums/${createdId}`, query: { id: createdId } }), res);
+    mark('R2', assert(res.statusCode === 200 && res.json.id === createdId, 'GET /:id devuelve 200'));
+    mark('R2', assert(res.json.sceneData && res.json.sceneData.version === 1, 'GET /:id incluye sceneData completo'));
+    mark('R2', assert(res.json.biomeId === 'FOREST', 'GET /:id mapea biome_id -> biomeId'));
+
+    // GET by id inexistente -> 404
+    res = mockRes();
+    await handlerId(mockReq({ method: 'GET', query: { id: 'noExiste01' } }), res);
+    mark('R2', assert(res.statusCode === 404, 'GET /:id inexistente responde 404'));
+
+    // GET by id con formato inválido -> 400
+    res = mockRes();
+    await handlerId(mockReq({ method: 'GET', query: { id: 'ab' } }), res);
+    mark('R2', assert(res.statusCode === 400, 'GET /:id con formato inválido responde 400'));
+
+    db.resetDbForTest();
+  }
+
+  // ---------------------------------------------------------------
+  // R3 — Resiliencia (503 sin DB) + rate limit (429)
+  // ---------------------------------------------------------------
+  section('R3', 'Resiliencia y Rate Limit');
+  {
+    // Sin mock ni DATABASE_URL -> 503 controlado, sin crash.
+    db.resetDbForTest();
+    delete process.env.DATABASE_URL;
+    rl.resetRateLimitForTest();
+
+    let res = mockRes();
+    await handlerIndex(mockReq({ method: 'GET', url: '/api/terrariums' }), res);
+    console.log(`  GET sin DB -> ${res.statusCode} ${JSON.stringify(res.json)}`);
+    mark('R3', assert(res.statusCode === 503, 'GET sin DB responde 503'));
+    mark('R3', assert(res.json && res.json.error === 'Base de datos no configurada', '503 con mensaje claro'));
+
+    res = mockRes();
+    await handlerId(mockReq({ method: 'GET', query: { id: 'abcdef12' } }), res);
+    mark('R3', assert(res.statusCode === 503, 'GET /:id sin DB responde 503'));
+
+    // Rate limit: con mock DB, el 11º POST en la ventana -> 429.
+    const fake = makeFakeDb();
+    db.setSqlExecutorForTest(fake.exec);
+    rl.resetRateLimitForTest();
+    let got429 = false;
+    let codes = [];
+    for (let i = 0; i < 12; i++) {
+      const r = mockRes();
+      await handlerIndex(
+        mockReq({ method: 'POST', headers: { 'x-forwarded-for': '203.0.113.9' }, body: { title: `rl-${i}`, biomeId: 'FOREST', sceneData: validScene('FOREST') } }),
+        r
+      );
+      codes.push(r.statusCode);
+      if (r.statusCode === 429) got429 = true;
+    }
+    console.log(`  rate limit (12 POST) -> ${codes.join(',')}`);
+    mark('R3', assert(codes.slice(0, 10).every((c) => c === 201), 'primeros 10 POST responden 201'));
+    mark('R3', assert(got429, 'al superar la cuota (10/min) responde 429'));
+
+    db.resetDbForTest();
+  }
+
+  // ---------------------------------------------------------------
+  // R4 — captureThumbnail sin DOM + ApiClient (mapeo y degradación)
+  // ---------------------------------------------------------------
+  section('R4', 'Miniaturas y ApiClient');
+  {
+    const { bootSimWorld, makeGraphics } = require('./harness.cjs');
+    const w = bootSimWorld();
+    const appState = new w.AppState();
+    const envGrid = new w.EnvironmentGrid();
+    const lsystemEngine = new w.LSystemEngine();
+    const turtleRenderer = new w.TurtleRenderer();
+    turtleRenderer.plantLayer = makeGraphics(960, 600);
+    turtleRenderer._ready = true;
+    const sim = new w.SimulationEngine({ envGrid, appState, lsystemEngine, turtleRenderer });
+
+    // El harness define un document mínimo sin '#canvas-root canvas' real.
+    const thumb = sim.captureThumbnail();
+    console.log(`  captureThumbnail (sin canvas) -> ${thumb}`);
+    mark('R4', assert(thumb === null, 'captureThumbnail devuelve null sin canvas (sin crash)'));
+
+    // ApiClient: offline (sin checkHealth) degrada sin lanzar.
+    const api = new w.ApiClient('');
+    mark('R4', assert(api.isAvailable === false && api.dbConfigured === false, 'ApiClient arranca offline'));
+    const list = await api.listTerrariums('FOREST');
+    mark('R4', assert(list && list.ok === false && Array.isArray(list.items), 'listTerrariums offline -> items[] vacío sin error'));
+    const get = await api.getTerrarium('abcdef');
+    mark('R4', assert(get && get.ok === false, 'getTerrarium offline degrada'));
+    const save = await api.saveTerrarium({ title: 'x', biomeId: 'FOREST', sceneData: {} });
+    mark('R4', assert(save && save.ok === false, 'saveTerrarium offline degrada'));
+
+    // Mapeo de mensajes por status.
+    mark('R4', assert(api._messageForStatus(404) === 'Terrario no encontrado.', 'mensaje 404 en español'));
+    mark('R4', assert(api._messageForStatus(429).includes('Demasiadas'), 'mensaje 429 en español'));
+    mark('R4', assert(api._messageForStatus(503).includes('Base de datos'), 'mensaje 503 en español'));
+    mark('R4', assert(api._messageForStatus(400) === 'Datos inválidos.', 'mensaje 400 en español'));
+  }
+
+  // ---------------------------------------------------------------
+  // R5 — Modal de galería construye sin errores
+  // ---------------------------------------------------------------
+  section('R5', 'Modal de Galería');
+  {
+    const { bootSimWorld } = require('./harness.cjs');
+    const w = bootSimWorld();
+    const appState = new w.AppState();
+    const envGrid = new w.EnvironmentGrid();
+    const lsystemEngine = new w.LSystemEngine();
+    const turtleRenderer = new w.TurtleRenderer();
+    const sim = new w.SimulationEngine({ envGrid, appState, lsystemEngine, turtleRenderer });
+    const api = new w.ApiClient('');
+    const ui = new w.UIManager({ appState, simEngine: sim, apiClient: api });
+
+    let built = true;
+    try { ui.build(); } catch (e) { built = false; console.error('  build error:', e); }
+    mark('R5', assert(built, 'UIManager.build() no lanza'));
+    mark('R5', assert(typeof ui._ensureGalleryModal === 'function', 'existe el constructor del modal'));
+
+    let modalOk = true;
+    try {
+      const overlay = ui._ensureGalleryModal();
+      mark('R5', assert(overlay && overlay.id === 'gallery-modal', 'el modal tiene id gallery-modal'));
+      ui.apiClient.isAvailable = true;
+      ui.apiClient.dbConfigured = true;
+      ui._switchGalleryView('publish'); // ejercita captureThumbnail + form
+      ui._switchGalleryView('explore'); // ejercita listTerrariums + estado vacío
+    } catch (e) { modalOk = false; console.error('  modal error:', e); }
+    mark('R5', assert(modalOk, 'construir/alternar vistas del modal no lanza'));
+
+    // refreshGalleryAvailability deshabilita botones sin backend.
+    api.isAvailable = false; api.dbConfigured = false;
+    ui.refreshGalleryAvailability();
+    mark('R5', assert(ui.refs.exploreBtn.disabled === true && ui.refs.publishBtn.disabled === true,
+      'botones de galería deshabilitados sin backend'));
+  }
+
+  // ---------------------------------------------------------------
+  console.log('\n============================');
+  console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
+  console.log('Rúbrica API:');
+  for (const id of ['R2', 'R3', 'R4', 'R5']) console.log(`  ${id}: ${results[id] ? 'PASS' : 'FAIL'}`);
+  process.exit(failed === 0 ? 0 : 1);
+})().catch((e) => { console.error('ERROR fatal en suite:', e); process.exit(1); });

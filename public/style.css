@@ -262,6 +262,353 @@ input[type="range"] {
   padding: 7px 9px;
 }
 
+/* --- Inspector de Gramática L-System --- */
+.hud-grammar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.grammar-specs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.grammar-specs .g-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.grammar-specs .g-row span {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.grammar-specs .g-row b {
+  color: var(--ink);
+  font-weight: 800;
+  text-align: right;
+}
+
+.grammar-specs code {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  background: var(--accent);
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.grammar-subtitle {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.grammar-rules {
+  margin: 0;
+  background: #0f172a;      /* bloque de código oscuro para contraste */
+  color: #e2e8f0;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  padding: 8px 10px;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+.grammar-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.g-badge {
+  font-size: 11px;
+  font-weight: 700;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  padding: 2px 7px;
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.g-badge b {
+  font-variant-numeric: tabular-nums;
+}
+
+.g-badge.g-grow { background: #dcfce7; }   /* verde suave: crecidos/bifurcados */
+.g-badge.g-shade { background: #fef9c3; }  /* amarillo: dormantes por sombra */
+.g-badge.g-coral { background: #ffe4e6; }  /* coral suave: sin nutrientes/bloqueados */
+
+/* Botones de experimentos: una columna completa cada uno */
+.hud-experiments {
+  flex-direction: column;
+}
+
+.hud-experiments .hud-btn {
+  flex: 1 1 100%;
+  text-align: left;
+}
+
+/* Nota de galería offline */
+.gallery-online-note {
+  font-style: italic;
+}
+
+.hud-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+/* ================= Modal de Galería Comunitaria ================= */
+.gallery-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(26, 26, 26, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 24px;
+}
+
+.gallery-modal {
+  background: #ffffff;
+  border: 3px solid var(--ink);
+  border-radius: 8px;
+  box-shadow: 6px 6px 0 var(--ink);
+  width: min(860px, 100%);
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.gallery-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 3px solid var(--ink);
+}
+
+.gallery-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.gallery-close {
+  background: var(--danger);
+  color: #ffffff;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 2px 2px 0 var(--ink);
+  width: 34px;
+  height: 34px;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.gallery-close:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--ink);
+}
+
+.gallery-tabs {
+  display: flex;
+  gap: 10px;
+  padding: 12px 18px 0;
+}
+
+.gallery-tab {
+  background: var(--card);
+  border: 2px solid var(--ink);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  padding: 8px 18px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 2px 0 0 var(--ink);
+}
+
+.gallery-tab.active {
+  background: var(--accent);
+}
+
+.gallery-body {
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.gallery-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.gallery-filter {
+  background: var(--card);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 2px 2px 0 var(--ink);
+  padding: 6px 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gallery-filter.active {
+  background: var(--accent);
+}
+
+.gallery-state {
+  color: var(--muted);
+  font-weight: 600;
+  padding: 12px 0;
+}
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 14px;
+}
+
+.gallery-card {
+  background: var(--card);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 4px 4px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.gallery-thumb {
+  height: 110px;
+  border-bottom: 2px solid var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.gallery-thumb.placeholder {
+  font-weight: 800;
+  color: var(--ink);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.gallery-meta {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gallery-card-title {
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.gallery-card-author {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.gallery-card-biome {
+  align-self: flex-start;
+  margin-top: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--metric-bg);
+  border: 1.5px solid var(--ink);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.gallery-load {
+  margin: 0 10px 10px;
+}
+
+/* Vista Publicar */
+.gallery-publish {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 420px;
+}
+
+.gallery-preview {
+  width: 240px;
+  height: 150px;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 4px 4px 0 var(--ink);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--metric-bg);
+}
+
+.gallery-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+
+.gallery-preview.placeholder {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.gallery-input {
+  background: var(--card);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-btn);
+  width: 100%;
+}
+
+.gallery-published {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gallery-published .hud-btn {
+  text-align: left;
+  word-break: break-all;
+  font-size: 11px;
+}
+
 /* Responsive: apila el HUD debajo del canvas en pantallas estrechas. */
 @media (max-width: 1340px) {
   #app-layout {

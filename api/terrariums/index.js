@@ -1,18 +1,17 @@
 // @owner Ángel
 // /api/terrariums
-//   GET  -> lista la galería (opcional ?biome=FOREST)
-//   POST -> guarda un terrario nuevo
+//   GET  -> lista la galería (query: ?biome=ALL|FOREST|CORAL_REEF|ARID_CAVE, ?limit=1..50)
+//   POST -> guarda un terrario nuevo (rate-limited + validación Zod)
 //
-// Estado: STUB 501. La lógica de persistencia queda documentada y lista para
-// conectarse a Neon (ver api/_lib/db.js). Mientras no haya DATABASE_URL, o
-// mientras el equipo no implemente las queries, responde 501 Not Implemented
-// con el contrato esperado para que el frontend degrade con elegancia.
+// Persistencia en Neon PostgreSQL (api/_lib/db.js). Si no hay DATABASE_URL,
+// responde 503 controlado ({ error: 'Base de datos no configurada' }).
 
-import { isDbConfigured } from '../_lib/db.js';
+import { nanoid } from 'nanoid';
+import { getSql, ensureSchema } from '../_lib/db.js';
 import { CreateTerrariumSchema, safeValidate } from '../_lib/validators.js';
-import { createRateLimiter } from '../_lib/rateLimit.js';
+import { checkRateLimit } from '../_lib/rateLimit.js';
 
-const limiter = createRateLimiter({ windowMs: 60_000, max: 20 });
+const BIOMES = new Set(['FOREST', 'CORAL_REEF', 'ARID_CAVE']);
 
 function json(res, status, body) {
   res.statusCode = status;
@@ -20,46 +19,104 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-export default async function handler(req, res) {
-  const limit = limiter(req);
-  if (!limit.allowed) {
-    return json(res, 429, { ok: false, error: 'Too Many Requests', resetAt: limit.resetAt });
+/** Traduce un error de DB en una respuesta HTTP controlada. */
+function handleDbError(res, err) {
+  if (err && err.code === 'DB_NOT_CONFIGURED') {
+    return json(res, 503, { error: 'Base de datos no configurada' });
   }
-
-  if (req.method === 'GET') {
-    // CONTRATO GET (cuando se implemente):
-    //   200 -> { ok: true, items: [{ id, title, author, biomeId, thumbnail, createdAt }] }
-    return json(res, 501, {
-      ok: false,
-      notImplemented: true,
-      contract: 'GET /api/terrariums[?biome=FOREST] -> { ok, items[] }',
-      dbConfigured: isDbConfigured(),
-      hint: 'Implementar SELECT en api/_lib/db.js (tabla terrariums).'
-    });
-  }
-
-  if (req.method === 'POST') {
-    // Validamos el body aunque todavía no persistamos, para probar el contrato.
-    const body = await readJson(req);
-    const check = safeValidate(CreateTerrariumSchema, body);
-    if (!check.success) {
-      return json(res, 400, { ok: false, error: 'ValidationError', details: check.error });
-    }
-    // CONTRATO POST (cuando se implemente):
-    //   201 -> { ok: true, id }
-    return json(res, 501, {
-      ok: false,
-      notImplemented: true,
-      contract: 'POST /api/terrariums { title, author, biomeId, sceneData, thumbnail? } -> { ok, id }',
-      dbConfigured: isDbConfigured(),
-      validated: true,
-      hint: 'Implementar INSERT con nanoid() en api/_lib/db.js.'
-    });
-  }
-
-  res.setHeader('Allow', 'GET, POST');
-  return json(res, 405, { ok: false, error: 'Method Not Allowed' });
+  console.error('[terrariums] error de base de datos:', err?.message || err);
+  return json(res, 500, { error: 'Error interno del servidor' });
 }
+
+export default async function handler(req, res) {
+  if (req.method === 'GET') return handleGet(req, res);
+  if (req.method === 'POST') return handlePost(req, res);
+  res.setHeader('Allow', 'GET, POST');
+  return json(res, 405, { error: 'Method Not Allowed' });
+}
+
+async function handleGet(req, res) {
+  // Normaliza query params.
+  const q = req.query || parseQuery(req.url);
+  const biomeRaw = (q.biome || 'ALL').toString().toUpperCase();
+  const biome = biomeRaw === 'ALL' || BIOMES.has(biomeRaw) ? biomeRaw : 'ALL';
+  let limit = parseInt(q.limit, 10);
+  if (!Number.isFinite(limit)) limit = 24;
+  limit = Math.max(1, Math.min(50, limit));
+
+  try {
+    const sql = await getSql();
+    await ensureSchema();
+
+    // Solo columnas ligeras (sin scene_data) para respuestas rápidas.
+    let rows;
+    if (biome === 'ALL') {
+      rows = await sql`
+        SELECT id, title, author, biome_id, thumbnail, created_at
+        FROM terrariums
+        ORDER BY created_at DESC
+        LIMIT ${limit}
+      `;
+    } else {
+      rows = await sql`
+        SELECT id, title, author, biome_id, thumbnail, created_at
+        FROM terrariums
+        WHERE biome_id = ${biome}
+        ORDER BY created_at DESC
+        LIMIT ${limit}
+      `;
+    }
+
+    const items = (rows || []).map((r) => ({
+      id: r.id,
+      title: r.title,
+      author: r.author,
+      biomeId: r.biome_id,
+      thumbnail: r.thumbnail,
+      createdAt: r.created_at
+    }));
+    return json(res, 200, { items });
+  } catch (err) {
+    return handleDbError(res, err);
+  }
+}
+
+async function handlePost(req, res) {
+  // Rate limit: 10 req / 60s por IP.
+  const rl = checkRateLimit(req, { limit: 10, windowMs: 60_000 });
+  if (!rl.allowed) {
+    res.setHeader('Retry-After', Math.ceil((rl.resetAt - Date.now()) / 1000));
+    return json(res, 429, { error: 'Demasiadas solicitudes. Intenta en un minuto.', resetAt: rl.resetAt });
+  }
+
+  const body = await readJson(req);
+  const check = safeValidate(CreateTerrariumSchema, body);
+  if (!check.success) {
+    return json(res, 400, { error: 'Datos inválidos', details: check.error });
+  }
+
+  const { title, author, biomeId, sceneData, thumbnail } = check.data;
+
+  try {
+    const sql = await getSql();
+    await ensureSchema();
+
+    const id = nanoid(10);
+    const createdAt = new Date().toISOString();
+    await sql`
+      INSERT INTO terrariums (id, title, author, biome_id, scene_data, thumbnail, created_at)
+      VALUES (
+        ${id}, ${title}, ${author}, ${biomeId},
+        ${JSON.stringify(sceneData)}::jsonb, ${thumbnail ?? null}, ${createdAt}
+      )
+    `;
+    return json(res, 201, { id, title, author, biomeId, createdAt });
+  } catch (err) {
+    return handleDbError(res, err);
+  }
+}
+
+// --- Helpers de request ---
 
 /** Lee y parsea el body JSON de la request. */
 async function readJson(req) {
@@ -77,4 +134,17 @@ function safeParse(text) {
   } catch {
     return {};
   }
+}
+
+/** Parsea la query string de req.url (fallback cuando no hay req.query). */
+function parseQuery(url = '') {
+  const i = url.indexOf('?');
+  const out = {};
+  if (i < 0) return out;
+  for (const pair of url.slice(i + 1).split('&')) {
+    if (!pair) continue;
+    const [k, v = ''] = pair.split('=');
+    out[decodeURIComponent(k)] = decodeURIComponent(v);
+  }
+  return out;
 }
