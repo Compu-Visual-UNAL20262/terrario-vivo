@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- @owner Ángel -->
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Terrario Vivo — Simulador de Ecosistemas</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main id="app-layout">
+      <div id="canvas-root"></div>
+      <aside id="hud-root"></aside>
+    </main>
+
+    <!-- Orden de carga estricto (scripts clásicos con defer, rutas relativas) -->
+    <script defer src="./lib/p5.min.js"></script>
+    <script defer src="./src/config.js"></script>
+    <script defer src="./src/ui/AppState.js"></script>
+    <script defer src="./src/lsystem/Ecosystems.js"></script>
+    <script defer src="./src/environment/EnvironmentGrid.js"></script>
+    <script defer src="./src/lsystem/LSystemEngine.js"></script>
+    <script defer src="./src/lsystem/TurtleRenderer.js"></script>
+    <script defer src="./src/ui/ParticleSystem.js"></script>
+    <script defer src="./src/core/ApiClient.js"></script>
+    <script defer src="./src/core/SimulationEngine.js"></script>
+    <script defer src="./src/environment/BrushTool.js"></script>
+    <script defer src="./src/ui/UIManager.js"></script>
+    <script defer src="./sketch.js"></script>
+  </body>
+</html>

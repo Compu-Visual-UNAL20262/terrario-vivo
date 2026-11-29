@@ -1,0 +1,29 @@
+# @owner Ángel
+# Dependencies
+node_modules/
+
+# Vercel
+.vercel/
+.vercel
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Build output (no debería existir en zero-build, pero por seguridad)
+dist/
+build/

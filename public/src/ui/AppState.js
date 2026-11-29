@@ -1,0 +1,134 @@
+// @owner Ariadna
+// AppState — fuente única de verdad reactiva de la UI.
+// Script clásico: expone `window.AppState`.
+//
+// CONTRATO v3.1
+//   Propiedades de estado (con setters que validan y notifican):
+//     activeBiomeId      string  (CONFIG.BIOMES)
+//     activeSpeciesId    string  (id de especie del bioma activo)
+//     activeTool         string  (CONFIG.TOOLS)
+//     isPaused           boolean
+//     showHeatmap        boolean
+//     growthSpeed        number  [0.25 .. 2.0]  default 1.0
+//     tropismStrength    number  [0.0 .. 1.0]   default 0.5
+//     nutrientAvailability number [0.0 .. 1.0]  default 0.7
+//   Suscripción:
+//     subscribe(fn) -> unsubscribe()   fn(state, changedKey)
+//   Al cambiar de bioma, activeSpeciesId se reajusta a la 1ª especie válida.
+
+(function (global) {
+  'use strict';
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v)));
+
+  class AppState {
+    constructor() {
+      this._listeners = new Set();
+
+      // Defaults (bioma inicial: FOREST)
+      this._activeBiomeId = CONFIG.BIOMES.FOREST;
+      this._activeSpeciesId = this._firstSpeciesOf(this._activeBiomeId);
+      this._activeTool = CONFIG.TOOLS.SEED;
+      this._isPaused = false;
+      this._showHeatmap = false;
+      this._growthSpeed = 1.0;
+      this._tropismStrength = 0.5;
+      this._nutrientAvailability = 0.7;
+    }
+
+    /** Primera especie válida de un bioma (usa Ecosystems si está disponible). */
+    _firstSpeciesOf(biomeId) {
+      try {
+        const list = global.Ecosystems?.getSpeciesByBiome?.(biomeId) || [];
+        return list.length ? list[0].id : null;
+      } catch {
+        return null;
+      }
+    }
+
+    // --- Suscripción simple ---
+    /** @param {(state: AppState, changedKey: string) => void} fn */
+    subscribe(fn) {
+      if (typeof fn !== 'function') return () => {};
+      this._listeners.add(fn);
+      return () => this._listeners.delete(fn);
+    }
+
+    _notify(changedKey) {
+      for (const fn of this._listeners) {
+        try {
+          fn(this, changedKey);
+        } catch (err) {
+          console.error('[AppState] listener error:', err);
+        }
+      }
+    }
+
+    // --- Getters / Setters ---
+    get activeBiomeId() { return this._activeBiomeId; }
+    set activeBiomeId(id) {
+      if (!Object.values(CONFIG.BIOMES).includes(id) || id === this._activeBiomeId) return;
+      this._activeBiomeId = id;
+      // Reajustar especie a la primera válida del nuevo bioma.
+      this._activeSpeciesId = this._firstSpeciesOf(id);
+      this._notify('activeBiomeId');
+      this._notify('activeSpeciesId');
+    }
+
+    get activeSpeciesId() { return this._activeSpeciesId; }
+    set activeSpeciesId(id) {
+      if (id === this._activeSpeciesId) return;
+      this._activeSpeciesId = id;
+      this._notify('activeSpeciesId');
+    }
+
+    get activeTool() { return this._activeTool; }
+    set activeTool(tool) {
+      if (!Object.values(CONFIG.TOOLS).includes(tool) || tool === this._activeTool) return;
+      this._activeTool = tool;
+      this._notify('activeTool');
+    }
+
+    get isPaused() { return this._isPaused; }
+    set isPaused(v) {
+      const next = Boolean(v);
+      if (next === this._isPaused) return;
+      this._isPaused = next;
+      this._notify('isPaused');
+    }
+
+    get showHeatmap() { return this._showHeatmap; }
+    set showHeatmap(v) {
+      const next = Boolean(v);
+      if (next === this._showHeatmap) return;
+      this._showHeatmap = next;
+      this._notify('showHeatmap');
+    }
+
+    get growthSpeed() { return this._growthSpeed; }
+    set growthSpeed(v) {
+      const next = clamp(v, 0.25, 2.0);
+      if (next === this._growthSpeed) return;
+      this._growthSpeed = next;
+      this._notify('growthSpeed');
+    }
+
+    get tropismStrength() { return this._tropismStrength; }
+    set tropismStrength(v) {
+      const next = clamp(v, 0.0, 1.0);
+      if (next === this._tropismStrength) return;
+      this._tropismStrength = next;
+      this._notify('tropismStrength');
+    }
+
+    get nutrientAvailability() { return this._nutrientAvailability; }
+    set nutrientAvailability(v) {
+      const next = clamp(v, 0.0, 1.0);
+      if (next === this._nutrientAvailability) return;
+      this._nutrientAvailability = next;
+      this._notify('nutrientAvailability');
+    }
+  }
+
+  global.AppState = AppState;
+})(window);

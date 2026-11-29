@@ -1,0 +1,24 @@
+{
+  "name": "terrario-vivo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Simulador 2D interactivo de ecosistemas con L-Systems paramétricos sensibles al entorno. Frontend estático (public/) + Vercel Serverless Functions (api/).",
+  "scripts": {
+    "dev": "python3 -m http.server 8000 --directory public",
+    "dev:static": "python3 -m http.server 8000 --directory public",
+    "dev:vercel": "vercel dev --listen 3000",
+    "deploy": "vercel --prod"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^0.9.0",
+    "nanoid": "^5.0.7",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "vercel": "^37.0.0"
+  }
+}
