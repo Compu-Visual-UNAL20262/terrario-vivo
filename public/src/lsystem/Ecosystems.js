@@ -1,12 +1,12 @@
 // @owner Nicolas
-// Ecosystems — catálogo declarativo de biomas y especies (JSON puro).
-// Script clásico: expone `window.Ecosystems`.
+// Ecosystems — declarative biome and species catalog (pure JSON data).
+// Classic script: exposes `window.Ecosystems`.
 //
-// REGLA DE ORO: los presets son datos puros. CERO funciones dentro de los
-// presets. Toda la lógica (crecimiento, tropismos) vive en LSystemEngine.
+// GOLDEN RULE: presets are pure data. ZERO functions inside presets.
+// All behavioral logic (growth, tropisms) lives in LSystemEngine.
 //
-// Cada especie es un SpeciesPreset con el contrato que consumen
-// LSystemEngine (reglas L-System) y TurtleRenderer (colores):
+// Each species is a SpeciesPreset matching the contract consumed by
+// LSystemEngine (L-System rules) and TurtleRenderer (colors/terminals):
 //   {
 //     id, label, biomeId,
 //     axiom, rules, angle, segmentLength,
@@ -16,13 +16,13 @@
 //     colorStem, colorLeaf, colorRoot, colorTerminal
 //   }
 //
-// Notas de contrato:
-//   - `maxDepth`   : profundidad máxima del ápice AÉREO/marino.
-//   - `branchDepth`: alias de compatibilidad = maxDepth (lo lee el engine v3.1).
-//   - `rootDepth`  : profundidad máxima del ápice RADICULAR (0 => sin raíces).
-//   - `flowAlignment`: 'none' | 'perpendicular' | 'oblique' (solo corales).
-//   - `anchorSubstrates`: sustratos válidos de anclaje para esta especie.
-//   - `terminal`   : forma de la estructura terminal: 'leaf'|'polyp'|'flower'.
+// Contract notes:
+//   - `maxDepth`   : maximum depth of aerial/marine shoot apex.
+//   - `branchDepth`: compatibility alias equal to maxDepth (read by v3.1 engine).
+//   - `rootDepth`  : maximum depth of root apex (0 => no roots).
+//   - `flowAlignment`: 'none' | 'perpendicular' | 'oblique' (corals only).
+//   - `anchorSubstrates`: valid anchoring substrates for this species.
+//   - `terminal`   : terminal structure shape: 'leaf' | 'polyp' | 'flower'.
 
 (function (global) {
   'use strict';
@@ -207,17 +207,17 @@
     }
   };
 
-  // Registro dinámico de especies custom (Opción B / IA).
+  // Dynamic registry for custom AI-generated species (Option B).
   /** @type {Record<string, object>} speciesId -> preset */
   const customRegistry = {};
 
   const Ecosystems = {
-    /** @returns {object|null} preset de bioma (incluye species). */
+    /** @returns {object|null} Biome preset (including its native species). */
     getBiome(biomeId) {
       return DATA[biomeId] || null;
     },
 
-    /** @returns {object|null} preset de especie (base o custom). */
+    /** @returns {object|null} Species preset (native or custom). */
     getSpecies(speciesId) {
       if (customRegistry[speciesId]) return customRegistry[speciesId];
       for (const biome of Object.values(DATA)) {
@@ -226,7 +226,7 @@
       return null;
     },
 
-    /** @returns {object[]} lista de presets de especie del bioma (base + custom). */
+    /** @returns {object[]} Species presets for a biome (native + custom). */
     getSpeciesByBiome(biomeId) {
       const biome = DATA[biomeId];
       const base = biome ? Object.values(biome.species) : [];
@@ -234,20 +234,20 @@
       return [...base, ...custom];
     },
 
-    /** @returns {string[]} ids de biomas disponibles. */
+    /** @returns {string[]} Available biome identifiers. */
     listBiomes() {
       return Object.keys(DATA);
     },
 
     /**
-     * Registra una especie custom (gancho Opción B). No muta los presets base.
-     * Normaliza valores por defecto seguros antes de congelar:
-     *   - branchDepth = maxDepth (sincronizado con el motor v3.1).
-     *   - rootDepth=0 forzado en CORAL_REEF (los corales no echan raíces).
-     *   - anchorSubstrates por bioma si viene vacío.
+     * Registers a custom species (Option B hook) without mutating native presets.
+     * Normalizes safe defaults before freezing:
+     *   - branchDepth = maxDepth (synchronized with v3.1 engine).
+     *   - rootDepth = 0 enforced in CORAL_REEF (corals do not grow roots).
+     *   - anchorSubstrates populated per biome if omitted.
      * @param {string} biomeId
-     * @param {object} preset  SpeciesPreset validado por el backend.
-     * @returns {boolean} true si se registró.
+     * @param {object} preset Backend-validated SpeciesPreset.
+     * @returns {boolean} True if registered successfully.
      */
     registerCustomSpecies(biomeId, preset) {
       if (!DATA[biomeId] || !preset || !preset.id) return false;
@@ -256,7 +256,7 @@
       let rootDepth = preset.rootDepth ?? 0;
       if (biomeId === 'CORAL_REEF') rootDepth = 0;
 
-      // Sustratos de anclaje por bioma (coherente con EnvironmentGrid).
+      // Default anchoring substrates per biome (matching EnvironmentGrid).
       const ANCHORS = {
         FOREST: ['SOIL'],
         CORAL_REEF: ['REEF', 'ROCK'],
@@ -268,7 +268,7 @@
           : (ANCHORS[biomeId] || ['SOIL']);
 
       const normalized = {
-        // Defaults seguros si el preset viene incompleto.
+        // Safe defaults if incoming preset omits optional fields.
         flowAlignment: 'none',
         terminal: 'leaf',
         branchProb: 0.5,
@@ -289,7 +289,7 @@
       return true;
     },
 
-    /** Elimina todas las especies custom (usado al resetear escena). */
+    /** Removes all custom species (called on scene reset). */
     clearCustomSpecies() {
       for (const key of Object.keys(customRegistry)) delete customRegistry[key];
     }

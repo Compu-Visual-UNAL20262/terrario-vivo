@@ -1,18 +1,20 @@
 // @owner Ariadna
-// UIManager — inyecta y sincroniza el panel HUD en #hud-root (sin tocar index.html).
-// Script clásico: expone `window.UIManager`.
+// UIManager — builds and synchronizes the HUD sidebar inside #hud-root (without touching index.html).
+// Classic script: exposes `window.UIManager`.
 //
-// STUB FUNCIONAL v3.1: construye un panel lateral oscuro con:
-//   - selector de bioma (dispara simEngine.reset)
-//   - selector de las 2 especies del bioma
-//   - 4 botones de pincel
-//   - controles Play/Pause/Step/Reset
-//   - toggle de Heatmap
-//   - sliders de AppState (growthSpeed, tropismStrength, nutrientAvailability)
-//   - contador en vivo FPS/plantas/segmentos
-//   - sección Galería (visible si CONFIG.FEATURES.GALLERY_ENABLED)
+// Builds the Neo-Brutalist sidebar HUD with:
+//   - Biome selector (triggers simEngine.reset)
+//   - Species selector (2 native species per biome + custom AI species)
+//   - AI Species Lab button and modal (Option B)
+//   - Live L-System Grammar Inspector + per-tick telemetry badges
+//   - Prebuilt ecological experiments
+//   - 4 brush tool buttons (SEED, OBSTACLE, FERTILIZER, VECTOR)
+//   - Simulation playback controls (Play/Pause, Step, Reset) + Heatmap toggle
+//   - AppState parameter sliders (growthSpeed, tropismStrength, nutrientAvailability)
+//   - Live metrics panel + real-time Cell Probe
+//   - Community Gallery & Scene Export/Share controls (when GALLERY_ENABLED)
 //
-// Construcción por DI: new UIManager({ appState, simEngine, apiClient }).
+// DI constructor: new UIManager({ appState, simEngine, apiClient }).
 
 (function (global) {
   'use strict';
@@ -23,11 +25,11 @@
       this.simEngine = simEngine;
       this.apiClient = apiClient;
       this.root = document.getElementById('hud-root');
-      this.refs = {}; // referencias a nodos que se sincronizan
+      this.refs = {}; // DOM references updated during live sync
       this._built = false;
     }
 
-    /** Construye el DOM del HUD una sola vez. */
+    /** Builds the HUD DOM tree once. */
     build() {
       if (this._built || !this.root) return;
       this.root.innerHTML = '';
@@ -63,7 +65,7 @@
         this.root.appendChild(this._section('🖼️ Galería', [this._galleryPanel()]));
       }
 
-      // Re-render de selectores reactivos cuando cambia el estado.
+      // Sync reactive UI controls whenever AppState changes.
       this.appState.subscribe((_s, key) => {
         if (key === 'activeBiomeId') {
           this._refreshSpeciesOptions();
@@ -81,7 +83,7 @@
       this.refreshAiAvailability();
     }
 
-    // --- Builders ---
+    // --- DOM Builders ---
     _section(title, children) {
       const sec = document.createElement('section');
       sec.className = 'hud-section';
@@ -150,7 +152,7 @@
     }
 
     // ================================================================
-    // Generador de especies con IA (Opción B)
+    // AI Species Generator (Option B)
     // ================================================================
     _biomeLongLabel(biomeId) {
       return {
@@ -160,7 +162,7 @@
       }[biomeId] || biomeId;
     }
 
-    /** Chips de inspiración por bioma (rellenan el textarea al hacer clic). */
+    /** Per-biome inspiration chips (populate the prompt textarea on click). */
     _aiInspirationChips(biomeId) {
       const chips = {
         FOREST: [
@@ -182,7 +184,7 @@
       return chips[biomeId] || chips.FOREST;
     }
 
-    /** Botón "✨ Crear especie con IA" en la tarjeta principal. */
+    /** Trigger button for the AI Species Lab inside the main card. */
     _aiSpeciesButton() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-field ai-species-field';
@@ -202,7 +204,7 @@
       return wrap;
     }
 
-    /** Habilita/inhabilita el botón de IA según backend + aiEnabled. */
+    /** Enables or disables the AI button based on backend health and aiEnabled flag. */
     refreshAiAvailability() {
       const api = this.apiClient;
       const enabled = Boolean(api && api.isAvailable && api.aiEnabled);
@@ -216,7 +218,7 @@
       }
     }
 
-    /** Construye el modal de IA una sola vez (oculto por defecto). */
+    /** Builds the AI Species Lab modal once (hidden by default). */
     _ensureAiModal() {
       if (this.refs.aiModal) return this.refs.aiModal;
 
@@ -246,12 +248,12 @@
       const body = document.createElement('div');
       body.className = 'ai-body';
 
-      // Indicador de bioma destino.
+      // Target biome badge.
       const biomeTag = document.createElement('div');
       biomeTag.className = 'ai-biome-tag';
       this.refs.aiBiomeTag = biomeTag;
 
-      // Textarea de descripción.
+      // Species prompt textarea.
       const taLabel = document.createElement('label');
       taLabel.className = 'ai-label';
       taLabel.textContent = 'Describe la especie que imaginas';
@@ -262,7 +264,7 @@
       textarea.placeholder = 'Ej: Árbol llorón de ramas largas que caen suavemente y hojas doradas';
       this.refs.aiTextarea = textarea;
 
-      // Chips de inspiración.
+      // Quick inspiration prompt chips.
       const chipsTitle = document.createElement('div');
       chipsTitle.className = 'ai-subtitle';
       chipsTitle.textContent = 'Inspiración rápida';
@@ -270,7 +272,7 @@
       chipsWrap.className = 'ai-chips';
       this.refs.aiChips = chipsWrap;
 
-      // Botón generar + estado.
+      // Generate action button + status message.
       const genBtn = document.createElement('button');
       genBtn.className = 'hud-btn accent ai-generate';
       genBtn.textContent = '🧬 Generar especie';
@@ -312,7 +314,7 @@
 
     _openAiModal() {
       const api = this.apiClient;
-      if (!api || !api.isAvailable || !api.aiEnabled) return; // degradación
+      if (!api || !api.isAvailable || !api.aiEnabled) return; // graceful degradation
       this._ensureAiModal().style.display = 'flex';
       if (this.refs.aiMsg) this.refs.aiMsg.textContent = '';
       if (this.refs.aiGenerateBtn) {
@@ -327,7 +329,7 @@
       if (this.refs.aiModal) this.refs.aiModal.style.display = 'none';
     }
 
-    /** Envía la descripción al backend, registra la especie y la selecciona. */
+    /** Submits the species prompt to the backend, registers the preset, and activates SEED. */
     _submitAiGenerate() {
       const api = this.apiClient;
       const textarea = this.refs.aiTextarea;
@@ -360,7 +362,7 @@
           if (msg) { msg.classList.add('error'); msg.textContent = 'La especie no pudo registrarse.'; }
           return;
         }
-        // Refresca el selector, selecciona la nueva especie y activa SEED.
+        // Refresh species dropdown, select the newly created species, and arm SEED tool.
         this._refreshSpeciesOptions();
         this.appState.activeSpeciesId = species.id;
         this._syncSpeciesSelect();
@@ -370,7 +372,7 @@
       });
     }
 
-    // --- Sonda Ambiental bajo el cursor ---
+    // --- Environmental Cell Probe under cursor ---
     _cellProbe() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-probe';
@@ -386,8 +388,8 @@
     }
 
     /**
-     * Actualiza la Sonda de Celda con la celda bajo el cursor. Llamada desde el
-     * bucle de dibujo con las coordenadas de ratón de p5.
+     * Updates the Cell Probe readout for the grid cell beneath the pointer.
+     * Called every frame from sketch.js with p5 mouse coordinates.
      * @param {number} mx @param {number} my
      */
     updateProbe(mx, my) {
@@ -412,7 +414,7 @@
         `<div class="probe-row"><span>Nutrientes</span><b>${nutrients}%</b></div>`;
     }
 
-    // --- Inspector de Gramática L-System en vivo (Actividad 1) ---
+    // --- Live L-System Grammar Inspector ---
     _grammarInspector() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-grammar';
@@ -441,7 +443,7 @@
       return wrap;
     }
 
-    /** Mapea el preset a una descripción legible del tropismo dominante. */
+    /** Maps a species preset to a human-readable Spanish label for its dominant tropism. */
     _dominantTropism(sp) {
       if (!sp) return '—';
       if (sp.flowAlignment === 'perpendicular') return 'Corriente perpendicular';
@@ -450,7 +452,7 @@
       return 'Fototropismo';
     }
 
-    /** Redibuja el bloque de gramática al cambiar de especie. */
+    /** Re-renders the Grammar Inspector panel when the active species changes. */
     _refreshGrammar() {
       const sp = global.Ecosystems?.getSpecies?.(this.appState.activeSpeciesId);
       const specs = this.refs.grammarSpecs;
@@ -472,14 +474,14 @@
         row('Prof. máx. (Tallo / Raíz)', `${maxDepth} / ${sp.rootDepth ?? 0}`) +
         row('Tropismo dominante', this._dominantTropism(sp));
 
-      // Reglas formateadas tipo código: X → F[+X][-X]FX
+      // Format production rules as monospace code lines: X → F[+X][-X]FX
       const lines = Object.entries(sp.rules || {}).map(([k, v]) => `${k} → ${v}`);
       rules.textContent = lines.length ? lines.join('\n') : '(sin reglas)';
-      // Refresca badges aunque no haya ticks nuevos todavía.
+      // Refresh telemetry badges even before new ticks arrive.
       this._refreshTelemetry();
     }
 
-    /** Actualiza los badges de telemetría desde lastTickStats. */
+    /** Updates per-tick event telemetry badges from simEngine.metrics.lastTickStats. */
     _refreshTelemetry() {
       const host = this.refs.grammarBadges;
       if (!host) return;
@@ -494,7 +496,7 @@
         badge('g-coral', 'Bloqueados', stats.blocked);
     }
 
-    // --- Experimentos prearmados (Actividad 2) ---
+    // --- Prebuilt ecological experiments ---
     _experimentButtons() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-tools hud-experiments';
@@ -505,7 +507,7 @@
         b.textContent = exp.label;
         b.addEventListener('click', () => {
           this.simEngine.loadExperiment(exp.id);
-          // El bioma del experimento se refleja en los selectores.
+          // Sync biome and species selectors to match the loaded experiment.
           this.appState.activeBiomeId = exp.biomeId;
           this._refreshSpeciesOptions();
           this._refreshGrammar();
@@ -518,7 +520,7 @@
     _toolButtons() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-tools';
-      // [tool, label, variante neo-brutalista]
+      // [tool, label, Neo-Brutalist color variant]
       const tools = [
         [CONFIG.TOOLS.SEED, '🌰 Semilla', 'positive'],
         [CONFIG.TOOLS.OBSTACLE, '🪨 Obstáculo', 'danger'],
@@ -646,7 +648,7 @@
         }
       });
 
-      // Compartir por URL: copia la escena actual al portapapeles en #scene=...
+      // URL sharing: copies the current scene encoded into #scene=... to clipboard.
       const shareBtn = document.createElement('button');
       shareBtn.className = 'hud-btn positive';
       shareBtn.textContent = '🔗 Copiar enlace de escena';
@@ -658,7 +660,7 @@
         this._copyToClipboard(url, shareBtn);
       });
 
-      // --- Galería Comunitaria (Opción A) ---
+      // --- Community Gallery (Option A) ---
       const exploreBtn = document.createElement('button');
       exploreBtn.className = 'hud-btn';
       exploreBtn.textContent = '🌍 Explorar Galería';
@@ -677,12 +679,12 @@
       this.refs.galleryOnlineNote = onlineNote;
 
       wrap.append(status, btn, shareBtn, exploreBtn, publishBtn, onlineNote);
-      // Estado inicial (se re-evalúa tras checkHealth()).
+      // Initial button state (re-evaluated after apiClient.checkHealth()).
       this.refreshGalleryAvailability();
       return wrap;
     }
 
-    /** Habilita/inhabilita los botones de galería según backend + DB. */
+    /** Enables or disables online Gallery buttons based on backend + DB status. */
     refreshGalleryAvailability() {
       const online = Boolean(this.apiClient && this.apiClient.isAvailable && this.apiClient.dbConfigured);
       const { exploreBtn, publishBtn, galleryOnlineNote, galleryStatus } = this.refs;
@@ -708,7 +710,7 @@
       }
     }
 
-    /** Copia texto al portapapeles con confirmación visual "¡Copiado!". */
+    /** Copies text to clipboard and flashes brief button feedback. */
     _copyToClipboard(text, btn) {
       const original = btn.textContent;
       const done = () => {
@@ -744,7 +746,7 @@
     }
 
     // ================================================================
-    // Modal de Galería Comunitaria (Explorar / Publicar)
+    // Community Gallery Modal (Explore / Publish)
     // ================================================================
     _biomeLabel(biomeId) {
       return { FOREST: 'Bosque', CORAL_REEF: 'Arrecife', ARID_CAVE: 'Árido' }[biomeId] || biomeId;
@@ -754,7 +756,7 @@
       return { FOREST: '#dcfce7', CORAL_REEF: '#e0f2fe', ARID_CAVE: '#fef9c3' }[biomeId] || '#f1f5f9';
     }
 
-    /** Construye el DOM del modal una sola vez (oculto por defecto). */
+    /** Builds the gallery modal DOM once (hidden by default). */
     _ensureGalleryModal() {
       if (this.refs.galleryModal) return this.refs.galleryModal;
 
@@ -781,7 +783,7 @@
       closeBtn.addEventListener('click', () => this._closeGalleryModal());
       header.append(title, closeBtn);
 
-      // Pestañas Explorar / Publicar.
+      // Explore / Publish tabs.
       const tabs = document.createElement('div');
       tabs.className = 'gallery-tabs';
       const exploreTab = document.createElement('button');
@@ -808,7 +810,7 @@
 
     _openGalleryModal(view = 'explore') {
       if (!this.apiClient || !this.apiClient.isAvailable || !this.apiClient.dbConfigured) {
-        // Degradación: no abrir si no hay backend/DB.
+        // Graceful degradation: do not open without backend + database.
         return;
       }
       this._ensureGalleryModal().style.display = 'flex';
@@ -826,7 +828,7 @@
       else this._renderExploreView();
     }
 
-    // --- Vista Explorar ---
+    // --- Explore View ---
     _renderExploreView() {
       const host = this.refs.galleryBody;
       if (!host) return;
@@ -914,13 +916,13 @@
           this.simEngine.importScene(data.sceneData);
           this._refreshSpeciesOptions();
           this._refreshGrammar();
-          // Actualiza la URL con ?id=<id> sin recargar la página.
+          // Update browser URL with ?id=<id> without reloading the page.
           try {
             const url = new URL(window.location.href);
             url.searchParams.set('id', id);
             url.hash = '';
             window.history.replaceState(null, '', url.toString());
-          } catch { /* entorno sin history: ignorar */ }
+          } catch { /* ignore in headless environments without History API */ }
           this._closeGalleryModal();
         } else if (btn) {
           btn.textContent = (data && data.error) || 'Error';
@@ -929,7 +931,7 @@
       });
     }
 
-    // --- Vista Publicar ---
+    // --- Publish View ---
     _renderPublishView() {
       const host = this.refs.galleryBody;
       if (!host) return;
@@ -1022,7 +1024,7 @@
       return { wrap, input };
     }
 
-    /** Sincroniza valores en vivo (se llama cada frame desde sketch). */
+    /** Synchronizes live HUD metrics and telemetry badges (called each frame from sketch.js). */
     sync() {
       if (!this._built) return;
       const m = this.simEngine.getMetrics();
@@ -1038,17 +1040,17 @@
       if (this.refs.playBtn) {
         this.refs.playBtn.textContent = this.appState.isPaused ? '▶️ Play' : '⏸️ Pause';
       }
-      // Telemetría del inspector de gramática (badges del último tick).
+      // Update Grammar Inspector telemetry badges for the latest tick.
       this._refreshTelemetry();
     }
 
-    // --- Códec de escena para compartir por hash URL (#scene=...) ---
-    /** Serializa una escena a base64 url-safe. */
+    // --- URL hash scene codec (#scene=...) ---
+    /** Serializes a v1 scene object to URL-safe base64. */
     static encodeScene(scene) {
       const json = JSON.stringify(scene);
       let b64;
       if (typeof btoa === 'function') {
-        // Codifica UTF-8 de forma segura antes de btoa.
+        // UTF-8 safe encoding before calling btoa.
         b64 = btoa(unescape(encodeURIComponent(json)));
       } else if (typeof Buffer !== 'undefined') {
         b64 = Buffer.from(json, 'utf8').toString('base64');
@@ -1058,7 +1060,7 @@
       return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
-    /** Decodifica una escena desde base64 url-safe (o null si es inválida). */
+    /** Decodes a v1 scene from URL-safe base64 (returns null if malformed). */
     static decodeScene(encoded) {
       try {
         let b64 = String(encoded).replace(/-/g, '+').replace(/_/g, '/');

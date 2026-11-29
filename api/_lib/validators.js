@@ -1,13 +1,13 @@
 // @owner Ángel
-// Esquemas de validación (contrato v1) con Zod.
+// Zod validation schemas (v1 data contract).
 //
-// Nota de versión: el contrato de datos es "v1", implementado con el paquete
-// `zod` en su línea estable actual (3.x). No confundir la versión del
-// CONTRATO (v1) con la versión del PAQUETE (zod@3).
+// Version note: the data contract is "v1", implemented using the `zod` npm
+// package on its stable 3.x release line. Do not confuse the CONTRACT version
+// (v1) with the PACKAGE version (zod@3).
 
 import { z } from 'zod';
 
-// --- Límites de tamaño (deben coincidir con el frontend) ---
+// --- Size limits (must match frontend constraints) ---
 export const LIMITS = Object.freeze({
   TITLE_MAX: 60,
   AUTHOR_MAX: 40,
@@ -19,24 +19,24 @@ export const LIMITS = Object.freeze({
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
-// Data URL de imagen admitida para miniaturas (webp/jpeg/png en base64).
+// Accepted image Data URL pattern for thumbnails (base64 webp/jpeg/png).
 const THUMBNAIL_DATA_URL = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/;
 
-// Alfabeto L-System ESTRICTO para presets generados por IA (Opción B).
-// Solo: F (avanza), X (aux), +/- (giran), [ ] (push/pop), & (inclina).
-// Más restrictivo que el alfabeto legacy para acotar lo que puede llegar al
-// motor desde un LLM. Las producciones no pueden exceder 28 caracteres.
+// STRICT L-System alphabet for AI-generated species presets (Option B).
+// Allowed symbols only: F (forward), X (auxiliary), +/- (turn), [ ] (push/pop), & (pitch).
+// Tightly restricted to bound what an LLM can feed into the simulation engine.
+// Production strings cannot exceed 28 characters.
 const AI_RULE_ALPHABET = /^[FX+\-\[\]&]*$/;
 const AI_RULE_MAX = 28;
 const AI_RULE_KEYS = new Set(['F', 'X']);
 
-/** Mide el tamaño en bytes (UTF-8) de un string. */
+/** Computes UTF-8 byte length of a string or JSON-serializable object. */
 function byteLength(str) {
   return Buffer.byteLength(typeof str === 'string' ? str : JSON.stringify(str), 'utf8');
 }
 
 // ------------------------------------------------------------------
-// A. Terrarios (Galería — Opción A)
+// A. Terrariums (Community Gallery — Option A)
 // ------------------------------------------------------------------
 
 export const SceneDataSchema = z
@@ -74,7 +74,7 @@ export const CreateTerrariumSchema = z
   .strict();
 
 // ------------------------------------------------------------------
-// B. Presets de especie custom (Opción B — IA)
+// B. Custom Species Presets (AI Species Lab — Option B)
 // ------------------------------------------------------------------
 
 const BIOME_ENUM = z.enum(['FOREST', 'CORAL_REEF', 'ARID_CAVE']);
@@ -82,11 +82,11 @@ const TERMINAL_ENUM = z.enum(['leaf', 'polyp', 'flower']);
 const FLOW_ENUM = z.enum(['none', 'perpendicular', 'oblique']);
 
 /**
- * SpeciesPresetSchema — contrato ESTRICTO para la salida del LLM. Todos los
- * campos numéricos están acotados con límites duros; las reglas se restringen
- * al alfabeto AI (`F X + - [ ] &`) con claves válidas (`F`, `X`) y máximo 28
- * caracteres por producción. El sanitizer (`sanitizeSpeciesPreset`) acota los
- * valores extremos ANTES de llegar aquí; este schema es la red de seguridad.
+ * SpeciesPresetSchema — STRICT contract for LLM species synthesis output.
+ * Every numeric field is hard-bounded; rules are restricted to the AI alphabet
+ * (`F X + - [ ] &`) with allowed keys (`F`, `X`) and max 28 characters per
+ * production. `sanitizeSpeciesPreset` clamps extreme values BEFORE validation;
+ * this schema acts as the final safety net.
  */
 export const SpeciesPresetSchema = z
   .object({
@@ -132,7 +132,7 @@ export const GenerateSpeciesSchema = z
   })
   .strict();
 
-// --- Helpers de acotamiento (clamping) para la salida cruda del LLM ---
+// --- Clamping helpers for raw LLM output ---
 
 const clampNum = (v, lo, hi, def) => {
   const n = Number(v);
@@ -143,7 +143,7 @@ const clampInt = (v, lo, hi, def) => Math.round(clampNum(v, lo, hi, def));
 
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
 const HEX3 = /^#[0-9a-fA-F]{3}$/;
-/** Normaliza un color a #RRGGBB; usa `def` si es inválido. */
+/** Normalizes a hex color to lowercase #rrggbb; falls back to `def` if invalid. */
 function clampHex(v, def) {
   if (typeof v !== 'string') return def;
   const s = v.trim();
@@ -155,7 +155,7 @@ function clampHex(v, def) {
   return def;
 }
 
-/** Filtra una producción al alfabeto AI y la trunca a 28 caracteres. */
+/** Filters a production string to the AI alphabet and truncates to 28 characters. */
 function clampRuleBody(v) {
   if (typeof v !== 'string') return '';
   return v.replace(/[^FX+\-\[\]&]/g, '').slice(0, AI_RULE_MAX);
@@ -164,23 +164,23 @@ function clampRuleBody(v) {
 const ONE_OF = (v, allowed, def) => (allowed.includes(v) ? v : def);
 
 /**
- * Acota una salida CRUDA del LLM a un SpeciesPreset dentro de límites duros.
- * No valida (eso lo hace SpeciesPresetSchema después); solo normaliza/clampa
- * para que incluso una respuesta malintencionada no provoque explosión
- * exponencial ni símbolos inválidos.
+ * Clamps RAW LLM output into a bounded SpeciesPreset within hard safety limits.
+ * Does not perform final schema validation (handled by SpeciesPresetSchema next);
+ * normalizes extreme or adversarial payloads to prevent exponential blowup or
+ * invalid symbols.
  * @param {any} raw
  * @param {'FOREST'|'CORAL_REEF'|'ARID_CAVE'} biomeId
- * @returns {object} preset acotado
+ * @returns {object} Clamped preset object
  */
 export function sanitizeSpeciesPreset(raw, biomeId) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const maxDepth = clampInt(src.maxDepth, 2, 7, 4);
 
-  // rootDepth: 0 forzado en arrecife (los corales no echan raíces).
+  // rootDepth: force 0 in CORAL_REEF (corals do not grow underground roots).
   let rootDepth = clampInt(src.rootDepth, 0, 4, 2);
   if (biomeId === 'CORAL_REEF') rootDepth = 0;
 
-  // Reglas: solo claves F/X con producciones acotadas al alfabeto AI.
+  // Rules: keep only F/X keys with productions filtered to the AI alphabet.
   const rulesIn = src.rules && typeof src.rules === 'object' ? src.rules : {};
   const rules = {};
   for (const key of ['F', 'X']) {
@@ -189,10 +189,10 @@ export function sanitizeSpeciesPreset(raw, biomeId) {
       if (body.length) rules[key] = body;
     }
   }
-  // Garantiza al menos una regla segura.
+  // Guarantee at least one safe fallback production rule.
   if (Object.keys(rules).length === 0) rules.F = 'FF+[+F-F]-[-F+F]';
 
-  // Axioma: filtrado al alfabeto; fallback seguro.
+  // Axiom: strip invalid symbols and apply safe fallback if empty.
   let axiom = typeof src.axiom === 'string' ? src.axiom.replace(/[^FX+\-\[\]&]/g, '').slice(0, 16) : '';
   if (!axiom.length) axiom = rules.X ? 'X' : 'F';
 
@@ -203,7 +203,7 @@ export function sanitizeSpeciesPreset(raw, biomeId) {
     axiom,
     rules,
     maxDepth,
-    branchDepth: maxDepth, // sincronizado con maxDepth
+    branchDepth: maxDepth, // synchronized with maxDepth
     rootDepth,
     angle: clampNum(src.angle, 8, 55, 22),
     segmentLength: clampNum(src.segmentLength, 5, 14, 8),
@@ -225,7 +225,8 @@ export function sanitizeSpeciesPreset(raw, biomeId) {
 }
 
 /**
- * Valida un payload y devuelve { success, data } | { success:false, error }.
+ * Validates a payload against a Zod schema and returns { success, data } or
+ * { success: false, error: string[] }.
  * @template T
  * @param {import('zod').ZodSchema<T>} schema
  * @param {unknown} payload

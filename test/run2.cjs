@@ -1,5 +1,5 @@
-// Suite de verificación de la 2ª sesión (R2–R5: UX, experimentos, partículas,
-// dormancia). Headless con el harness compartido.
+// Verification suite 2 (R2-R5: UX, prebuilt experiments, particles, dormancy).
+// Runs headlessly via the shared Node harness.
 'use strict';
 
 const { bootSimWorld, makeGraphics } = require('./harness.cjs');
@@ -30,36 +30,36 @@ function makeEngine(biomeId) {
 const runTicks = (sim, n) => { for (let i = 0; i < n; i++) sim.stepOnce(); };
 
 // ---------------------------------------------------------------------------
-// R2 — Experimentos prearmados + round-trip de escena por URL
+// R2 — Prebuilt experiments + URL scene serialization round-trip
 // ---------------------------------------------------------------------------
 section('R2', 'Experimentos Prearmados y URL Scene');
 {
   const { w, sim, envGrid, appState } = makeEngine(null);
 
-  // Los 3 experimentos cargan con plantas y entorno configurados.
+  // All 3 experiments load with configured plants and environment.
   for (const exp of ['canopy_competition', 'reef_current', 'arid_oasis']) {
     const ok = sim.loadExperiment(exp);
     mark('R2', assert(ok === true, `loadExperiment('${exp}') devuelve true`));
     mark('R2', assert(sim.plants.length >= 4, `${exp}: siembra >= 4 plantas (got ${sim.plants.length})`));
   }
 
-  // reef_current: corriente marcada + rocas de fondo.
+  // reef_current: strong horizontal current + seabed rock outcrops.
   sim.loadExperiment('reef_current');
   const waterCell = envGrid.cells.find((c) => c.substrateType === 'WATER');
   mark('R2', assert(waterCell && Math.abs(waterCell.flowX - 0.85) < 0.01, 'reef_current fija flowX≈0.85'));
   const hasRock = envGrid.cells.some((c) => c.isObstacle);
   mark('R2', assert(hasRock, 'reef_current coloca formaciones rocosas'));
 
-  // canopy_competition: sol inclinado (lightDir con x>0).
+  // canopy_competition: tilted sun direction (lightDirX > 0).
   sim.loadExperiment('canopy_competition');
   mark('R2', assert(envGrid.lightDirX > 0.1, `canopy_competition inclina el sol (lightDirX=${envGrid.lightDirX.toFixed(2)})`));
 
-  // arid_oasis: bolsas de nutrientes saturadas bajo tierra.
+  // arid_oasis: saturated underground nutrient pockets.
   sim.loadExperiment('arid_oasis');
   const saturated = envGrid.cells.filter((c) => c.nutrients >= 0.95 && !c.isObstacle).length;
   mark('R2', assert(saturated > 0, `arid_oasis crea bolsas de fertilizante (got ${saturated} celdas)`));
 
-  // --- Round-trip por URL: exportScene -> encode -> decode -> importScene ---
+  // --- URL round-trip: exportScene -> encode -> decode -> importScene ---
   sim.loadExperiment('reef_current');
   const before = sim.exportScene();
   const encoded = w.UIManager.encodeScene(before);
@@ -68,7 +68,7 @@ section('R2', 'Experimentos Prearmados y URL Scene');
   const decoded = w.UIManager.decodeScene(encoded);
   mark('R2', assert(decoded && decoded.version === 1, 'decodeScene reconstruye la escena v1'));
 
-  // Restaurar en un motor limpio reconstruye bioma, obstáculos, flujo y semillas.
+  // Restoring into a fresh engine reconstructs biome, obstacles, flow, and seeds.
   const fresh = makeEngine(null);
   const okImport = fresh.sim.importScene(decoded);
   mark('R2', assert(okImport === true, 'importScene acepta la escena decodificada'));
@@ -81,7 +81,7 @@ section('R2', 'Experimentos Prearmados y URL Scene');
 }
 
 // ---------------------------------------------------------------------------
-// R3 — Inspector de gramática y telemetría en vivo
+// R3 — Live Grammar Inspector and per-tick telemetry
 // ---------------------------------------------------------------------------
 section('R3', 'Inspector de Gramática y Telemetría');
 {
@@ -89,7 +89,7 @@ section('R3', 'Inspector de Gramática y Telemetría');
   const uiManager = new w.UIManager({ appState, simEngine: sim, apiClient: null });
   uiManager.build();
 
-  // Al construir, el inspector toma la especie activa.
+  // Upon building, the inspector displays the active species grammar.
   appState.activeSpeciesId = 'forest_canopy';
   uiManager._refreshGrammar();
   const rulesText = uiManager.refs.grammarRules.textContent;
@@ -101,13 +101,13 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(specHTML.includes(sp.axiom), 'muestra el axioma'));
   mark('R3', assert(/Tallo \/ Raíz/.test(specHTML), 'muestra profundidad Tallo / Raíz'));
 
-  // Cambiar de especie actualiza las reglas.
+  // Switching species updates displayed production rules.
   appState.activeSpeciesId = 'forest_pioneer';
   uiManager._refreshGrammar();
   const r2 = uiManager.refs.grammarRules.textContent;
   mark('R3', assert(r2.includes(w.Ecosystems.getSpecies('forest_pioneer').rules.F), 'al cambiar de especie se actualizan las reglas'));
 
-  // Telemetría en vivo: tras sembrar y avanzar ticks, hay contadores.
+  // Live telemetry: after seeding and stepping, event badges and stats populate.
   sim.spawnPlant(480, 300, 'forest_canopy');
   runTicks(sim, 8);
   uiManager._refreshTelemetry();
@@ -120,14 +120,14 @@ section('R3', 'Inspector de Gramática y Telemetría');
 }
 
 // ---------------------------------------------------------------------------
-// R4 — Cuota y ciclo de partículas
+// R4 — Particle quota and lifecycle compaction
 // ---------------------------------------------------------------------------
 section('R4', 'Cuota y Ciclo de Partículas');
 {
   const { particleSystem } = makeEngine('FOREST');
   const MAX = 300;
 
-  // 500 emisiones ambientales + de acción jamás superan la cuota.
+  // 500 ambient + interaction emissions must never exceed the 300 cap.
   for (let i = 0; i < 500; i++) {
     particleSystem.emitAmbient('FOREST');
     if (i % 5 === 0) particleSystem.emitSeedPlant(100, 100, 'CORAL_REEF');
@@ -140,12 +140,12 @@ section('R4', 'Cuota y Ciclo de Partículas');
   mark('R4', assert(particleSystem.particles.length <= MAX, `nunca supera ${MAX}`));
   mark('R4', assert(particleSystem.particles.length > 0, 'hay partículas vivas'));
 
-  // update avanza posiciones y recicla (la cantidad no crece sin límite).
+  // update advances positions and recycles expired particles (bounded count).
   const before = particleSystem.particles.length;
   for (let f = 0; f < 120; f++) particleSystem.update(0.1);
   mark('R4', assert(particleSystem.particles.length <= before, 'update recicla/descarta partículas (no crece)'));
 
-  // Biomas distintos emiten (no lanza y produce partículas).
+  // Distinct biomes emit ambient particles cleanly without errors.
   const ps2 = makeEngine('ARID_CAVE').particleSystem;
   ps2.emitAmbient('ARID_CAVE');
   ps2.emitAmbient('CORAL_REEF');
@@ -153,7 +153,7 @@ section('R4', 'Cuota y Ciclo de Partículas');
 }
 
 // ---------------------------------------------------------------------------
-// R5 — Render de dormancia sin ensuciar plantLayer
+// R5 — Dynamic dormancy indicator without mutating plantLayer
 // ---------------------------------------------------------------------------
 section('R5', 'Render de Dormancia');
 {
@@ -161,23 +161,21 @@ section('R5', 'Render de Dormancia');
   const plant = sim.spawnPlant(480, 300, 'forest_canopy');
   runTicks(sim, 10);
 
-  // Fuerza un ápice aéreo a DORMANT manualmente (simula sombra).
+  // Manually put a shoot apex into DORMANT state (simulates shading).
   const shoot = plant.apices.find((a) => a.kind === 'shoot');
   assert(shoot, 'hay un ápice aéreo');
   shoot.state = 'DORMANT';
 
-  // Cuenta las llamadas de dibujo del buffer ANTES de drawAll.
+  // Record cached buffer draw call counters BEFORE drawAll().
   const bufLinesBefore = turtleRenderer.plantLayer._calls.line;
   const bufCirclesBefore = turtleRenderer.plantLayer._calls.circle;
 
-  // drawAll dibuja el indicador en el CANVAS (circle global), no en el buffer.
-  // Contamos circle() global con un contador inyectado.
+  // drawAll renders dormancy indicators on the main CANVAS, never on plantLayer.
   let globalCircles = 0;
-  turtleRenderer.drawAll = turtleRenderer.drawAll; // referencia
-  // Sustituimos temporalmente circle global del sandbox:
-  const w = makeEngine.__w; // no usado
-  // En su lugar, verificamos que plantLayer no recibió nuevas líneas/círculos.
-  sim.draw(); // llama drawAll(this.plants)
+  turtleRenderer.drawAll = turtleRenderer.drawAll; // reference check
+  const w = makeEngine.__w; // unused
+  // Verify plantLayer receives zero extra lines or circles during draw().
+  sim.draw(); // invokes drawAll(this.plants)
 
   const bufLinesAfter = turtleRenderer.plantLayer._calls.line;
   const bufCirclesAfter = turtleRenderer.plantLayer._calls.circle;
@@ -185,11 +183,11 @@ section('R5', 'Render de Dormancia');
   mark('R5', assert(bufLinesAfter === bufLinesBefore, 'drawAll NO dibuja líneas nuevas en plantLayer'));
   mark('R5', assert(bufCirclesAfter === bufCirclesBefore, 'el indicador de dormancia NO se quema en plantLayer'));
 
-  // Al despertar el ápice, el render ya no lo marcaría (estado ACTIVE).
+  // Once the apex awakens, its state returns to ACTIVE.
   shoot.state = 'ACTIVE';
   mark('R5', assert(plant.apices.some((a) => a.kind === 'shoot' && a.state === 'ACTIVE'), 'el ápice puede volver a ACTIVE'));
 
-  // Textura de terreno determinista: _cellHash estable entre llamadas.
+  // Deterministic terrain textures: _cellHash is stable across repeated calls.
   const h1 = envGrid._cellHash(10, 55, 11);
   const h2 = envGrid._cellHash(10, 55, 11);
   mark('R5', assert(h1 === h2, '_cellHash es determinista (sin parpadeo)'));

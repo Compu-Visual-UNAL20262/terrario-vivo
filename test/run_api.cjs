@@ -1,5 +1,6 @@
-// Suite de los handlers serverless (api/) con ejecutor SQL mock.
-// Cubre: GET/POST /api/terrariums, GET /api/terrariums/[id], rate limit y 503.
+// Serverless API test suite (api/) using an injected in-memory SQL mock.
+// Covers: GET/POST /api/terrariums, GET /api/terrariums/[id], rate limits, 503,
+// captureThumbnail, ApiClient degradation, and Gallery modal DOM construction.
 'use strict';
 
 const path = require('path');
@@ -15,7 +16,7 @@ function mark(id, ok) { if (!ok) results[id] = false; }
 
 const pub = (p) => path.resolve(__dirname, '..', p);
 
-// --- Mock de req/res estilo Node http ---
+// --- Node http req/res mocks ---
 function mockReq({ method = 'GET', url = '/', query, body, headers = {} } = {}) {
   const req = { method, url, query, body, headers, socket: { remoteAddress: '10.0.0.1' } };
   return req;
@@ -31,7 +32,7 @@ function mockRes() {
   };
 }
 
-// --- Fake DB: ejecutor tagged-template con store en memoria ---
+// --- Fake DB: tagged-template SQL executor backed by an in-memory array ---
 function makeFakeDb() {
   const store = [];
   const exec = (strings, ...values) => {
@@ -90,7 +91,7 @@ function validScene(biomeId) {
   const handlerId = idMod.default;
 
   // ---------------------------------------------------------------
-  // R2 — CRUD + validación Zod (con mock DB)
+  // R2 — CRUD endpoints + Zod validation (with mock DB)
   // ---------------------------------------------------------------
   section('R2', 'Endpoints CRUD y Validación Zod');
   {
@@ -98,7 +99,7 @@ function validScene(biomeId) {
     db.setSqlExecutorForTest(fake.exec);
     rl.resetRateLimitForTest();
 
-    // POST válido -> 201
+    // Valid POST -> 201
     let res = mockRes();
     await handlerIndex(
       mockReq({ method: 'POST', body: { title: 'Mi Bosque', author: 'Ada', biomeId: 'FOREST', sceneData: validScene('FOREST') } }),
@@ -110,7 +111,7 @@ function validScene(biomeId) {
     mark('R2', assert(createdId && /^[A-Za-z0-9_-]{6,16}$/.test(createdId), 'POST devuelve id tipo nanoid'));
     mark('R2', assert(res.json.author === 'Ada', 'POST conserva autor'));
 
-    // POST sin autor -> default 'Anónimo'
+    // POST without author -> defaults to 'Anónimo'
     res = mockRes();
     await handlerIndex(
       mockReq({ method: 'POST', body: { title: 'Sin Autor', biomeId: 'ARID_CAVE', sceneData: validScene('ARID_CAVE') } }),
@@ -118,7 +119,7 @@ function validScene(biomeId) {
     );
     mark('R2', assert(res.statusCode === 201 && res.json.author === 'Anónimo', 'POST sin autor usa "Anónimo"'));
 
-    // POST inválido (sin título) -> 400
+    // Invalid POST (missing title) -> 400
     res = mockRes();
     await handlerIndex(
       mockReq({ method: 'POST', body: { biomeId: 'FOREST', sceneData: validScene('FOREST') } }),
@@ -127,7 +128,7 @@ function validScene(biomeId) {
     mark('R2', assert(res.statusCode === 400, 'POST sin título responde 400'));
     mark('R2', assert(Array.isArray(res.json.details), '400 incluye detalles de validación'));
 
-    // POST con sceneData gigante (> 35 KB) -> 400
+    // POST with oversized sceneData (> 35 KB) -> 400
     const bigScene = validScene('FOREST');
     bigScene.environment = { blob: 'x'.repeat(40 * 1024) };
     res = mockRes();
@@ -137,7 +138,7 @@ function validScene(biomeId) {
     );
     mark('R2', assert(res.statusCode === 400, 'POST con sceneData > 35KB responde 400'));
 
-    // POST con thumbnail mal formado -> 400
+    // POST with malformed thumbnail URL -> 400
     res = mockRes();
     await handlerIndex(
       mockReq({ method: 'POST', body: { title: 'ThumbMalo', biomeId: 'FOREST', sceneData: validScene('FOREST'), thumbnail: 'http://no-es-dataurl' } }),
@@ -145,19 +146,19 @@ function validScene(biomeId) {
     );
     mark('R2', assert(res.statusCode === 400, 'POST con thumbnail inválido responde 400'));
 
-    // Sembrar datos de varios biomas para GET.
+    // Seed records across multiple biomes for GET filtering tests.
     for (const b of ['CORAL_REEF', 'CORAL_REEF', 'FOREST']) {
       const r = mockRes();
       await handlerIndex(mockReq({ method: 'POST', body: { title: `t-${b}`, author: 'x', biomeId: b, sceneData: validScene(b) } }), r);
     }
 
-    // GET all
+    // GET all terrariums
     res = mockRes();
     await handlerIndex(mockReq({ method: 'GET', url: '/api/terrariums' }), res);
     mark('R2', assert(res.statusCode === 200 && Array.isArray(res.json.items), 'GET responde 200 con items[]'));
     mark('R2', assert(res.json.items.every((it) => it.sceneData === undefined), 'GET no incluye scene_data (columnas ligeras)'));
 
-    // GET filtrado por bioma
+    // GET filtered by biome
     res = mockRes();
     await handlerIndex(mockReq({ method: 'GET', url: '/api/terrariums?biome=CORAL_REEF' }), res);
     const allReef = res.json.items.every((it) => it.biomeId === 'CORAL_REEF');
@@ -171,12 +172,12 @@ function validScene(biomeId) {
     mark('R2', assert(res.json.sceneData && res.json.sceneData.version === 1, 'GET /:id incluye sceneData completo'));
     mark('R2', assert(res.json.biomeId === 'FOREST', 'GET /:id mapea biome_id -> biomeId'));
 
-    // GET by id inexistente -> 404
+    // GET by non-existent id -> 404
     res = mockRes();
     await handlerId(mockReq({ method: 'GET', query: { id: 'noExiste01' } }), res);
     mark('R2', assert(res.statusCode === 404, 'GET /:id inexistente responde 404'));
 
-    // GET by id con formato inválido -> 400
+    // GET by malformed id -> 400
     res = mockRes();
     await handlerId(mockReq({ method: 'GET', query: { id: 'ab' } }), res);
     mark('R2', assert(res.statusCode === 400, 'GET /:id con formato inválido responde 400'));
@@ -185,11 +186,11 @@ function validScene(biomeId) {
   }
 
   // ---------------------------------------------------------------
-  // R3 — Resiliencia (503 sin DB) + rate limit (429)
+  // R3 — Resilience (503 without DB) + rate limit (429)
   // ---------------------------------------------------------------
   section('R3', 'Resiliencia y Rate Limit');
   {
-    // Sin mock ni DATABASE_URL -> 503 controlado, sin crash.
+    // No mock and no DATABASE_URL -> controlled 503 without crashing.
     db.resetDbForTest();
     delete process.env.DATABASE_URL;
     rl.resetRateLimitForTest();
@@ -204,7 +205,7 @@ function validScene(biomeId) {
     await handlerId(mockReq({ method: 'GET', query: { id: 'abcdef12' } }), res);
     mark('R3', assert(res.statusCode === 503, 'GET /:id sin DB responde 503'));
 
-    // Rate limit: con mock DB, el 11º POST en la ventana -> 429.
+    // Rate limit: with mock DB, the 11th POST within 60s -> 429.
     const fake = makeFakeDb();
     db.setSqlExecutorForTest(fake.exec);
     rl.resetRateLimitForTest();
@@ -227,7 +228,7 @@ function validScene(biomeId) {
   }
 
   // ---------------------------------------------------------------
-  // R4 — captureThumbnail sin DOM + ApiClient (mapeo y degradación)
+  // R4 — captureThumbnail without DOM + ApiClient (status mapping & degradation)
   // ---------------------------------------------------------------
   section('R4', 'Miniaturas y ApiClient');
   {
@@ -241,12 +242,12 @@ function validScene(biomeId) {
     turtleRenderer._ready = true;
     const sim = new w.SimulationEngine({ envGrid, appState, lsystemEngine, turtleRenderer });
 
-    // El harness define un document mínimo sin '#canvas-root canvas' real.
+    // Harness supplies a minimal document stub without a real '#canvas-root canvas'.
     const thumb = sim.captureThumbnail();
     console.log(`  captureThumbnail (sin canvas) -> ${thumb}`);
     mark('R4', assert(thumb === null, 'captureThumbnail devuelve null sin canvas (sin crash)'));
 
-    // ApiClient: offline (sin checkHealth) degrada sin lanzar.
+    // ApiClient: offline state degrades cleanly without throwing.
     const api = new w.ApiClient('');
     mark('R4', assert(api.isAvailable === false && api.dbConfigured === false, 'ApiClient arranca offline'));
     const list = await api.listTerrariums('FOREST');
@@ -256,7 +257,7 @@ function validScene(biomeId) {
     const save = await api.saveTerrarium({ title: 'x', biomeId: 'FOREST', sceneData: {} });
     mark('R4', assert(save && save.ok === false, 'saveTerrarium offline degrada'));
 
-    // Mapeo de mensajes por status.
+    // HTTP status error message mapping (user-facing Spanish strings).
     mark('R4', assert(api._messageForStatus(404) === 'Terrario no encontrado.', 'mensaje 404 en español'));
     mark('R4', assert(api._messageForStatus(429).includes('Demasiadas'), 'mensaje 429 en español'));
     mark('R4', assert(api._messageForStatus(503).includes('Base de datos'), 'mensaje 503 en español'));
@@ -264,7 +265,7 @@ function validScene(biomeId) {
   }
 
   // ---------------------------------------------------------------
-  // R5 — Modal de galería construye sin errores
+  // R5 — Gallery modal constructs without errors
   // ---------------------------------------------------------------
   section('R5', 'Modal de Galería');
   {
@@ -289,12 +290,12 @@ function validScene(biomeId) {
       mark('R5', assert(overlay && overlay.id === 'gallery-modal', 'el modal tiene id gallery-modal'));
       ui.apiClient.isAvailable = true;
       ui.apiClient.dbConfigured = true;
-      ui._switchGalleryView('publish'); // ejercita captureThumbnail + form
-      ui._switchGalleryView('explore'); // ejercita listTerrariums + estado vacío
+      ui._switchGalleryView('publish'); // exercises captureThumbnail + publish form
+      ui._switchGalleryView('explore'); // exercises listTerrariums + empty state
     } catch (e) { modalOk = false; console.error('  modal error:', e); }
     mark('R5', assert(modalOk, 'construir/alternar vistas del modal no lanza'));
 
-    // refreshGalleryAvailability deshabilita botones sin backend.
+    // refreshGalleryAvailability disables gallery buttons when offline.
     api.isAvailable = false; api.dbConfigured = false;
     ui.refreshGalleryAvailability();
     mark('R5', assert(ui.refs.exploreBtn.disabled === true && ui.refs.publishBtn.disabled === true,

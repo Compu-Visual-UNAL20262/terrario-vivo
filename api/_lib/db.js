@@ -1,38 +1,38 @@
 // @owner Ángel
-// Acceso a datos para Neon PostgreSQL (serverless) con degradación elegante.
+// Data access layer for Neon PostgreSQL (serverless) with graceful degradation.
 //
-// Uso en producción (cuando DATABASE_URL esté configurada):
+// Production usage (when DATABASE_URL is configured):
 //
 //   import { getSql, ensureSchema } from '../_lib/db.js';
 //   const sql = await getSql();
 //   await ensureSchema();
 //   const rows = await sql`SELECT * FROM terrariums WHERE id = ${id}`;
 //
-// Si no hay DATABASE_URL, `getSql()` lanza un error controlado con
-// `err.code = 'DB_NOT_CONFIGURED'` para que los endpoints respondan HTTP 503.
+// When DATABASE_URL is missing, `getSql()` throws a controlled error with
+// `err.code = 'DB_NOT_CONFIGURED'` so endpoints return HTTP 503.
 //
-// En tests, inyecta un ejecutor SQL mock con `setSqlExecutorForTest(fn)` para
-// probar los handlers sin conexión externa (y límpialo con `resetDbForTest()`).
+// In tests, inject a mock SQL executor via `setSqlExecutorForTest(fn)` to test
+// handlers without external connectivity (and clear it with `resetDbForTest()`).
 
-let _sql = null;             // cliente neon (tagged template)
-let _initialized = false;    // ¿ya intentamos inicializar neon?
-let _schemaPromise = null;   // promesa cacheada de ensureSchema (por cold start)
-let _testExecutor = null;    // ejecutor SQL inyectado en tests
+let _sql = null;             // Neon tagged-template client
+let _initialized = false;    // whether Neon client initialization was attempted
+let _schemaPromise = null;   // cached ensureSchema promise (once per cold start)
+let _testExecutor = null;    // injected SQL mock executor for tests
 
 /**
- * Inyecta un ejecutor SQL mock para tests. El ejecutor se invoca como una
- * tagged template: fn(strings, ...values). Marca la DB como "configurada".
+ * Injects a mock SQL executor for automated tests. The executor is invoked as a
+ * tagged template: fn(strings, ...values). Marks the DB as configured.
  * @param {Function|null} fn
  */
 export function setSqlExecutorForTest(fn) {
   _testExecutor = typeof fn === 'function' ? fn : null;
-  // Resetea la cache de esquema para que ensureSchema vuelva a ejecutarse.
+  // Reset schema cache so ensureSchema runs cleanly against the injected mock.
   _schemaPromise = null;
   _initialized = false;
   _sql = null;
 }
 
-/** Limpia todo el estado de módulo (tests). */
+/** Clears all module-level DB state (for tests). */
 export function resetDbForTest() {
   _testExecutor = null;
   _schemaPromise = null;
@@ -40,7 +40,7 @@ export function resetDbForTest() {
   _sql = null;
 }
 
-/** Crea el error controlado de "base de datos no configurada". */
+/** Builds the controlled "database not configured" error. */
 function dbNotConfiguredError() {
   const err = new Error('Base de datos no configurada');
   err.code = 'DB_NOT_CONFIGURED';
@@ -48,8 +48,8 @@ function dbNotConfiguredError() {
 }
 
 /**
- * Devuelve un ejecutor SQL (tagged template). Prioriza el mock de tests.
- * Lanza un error con code 'DB_NOT_CONFIGURED' si no hay DATABASE_URL ni mock.
+ * Returns a SQL tagged-template executor. Prioritizes the injected test mock.
+ * Throws an error with code 'DB_NOT_CONFIGURED' if neither DATABASE_URL nor mock exists.
  * @returns {Promise<Function>}
  */
 export async function getSql() {
@@ -66,7 +66,7 @@ export async function getSql() {
     const { neon } = await import('@neondatabase/serverless');
     _sql = neon(process.env.DATABASE_URL);
   } catch (err) {
-    // La dependencia está declarada; si falla la carga, es un fallo de entorno.
+    // Dependency is declared; load failure indicates a runtime environment issue.
     const e = new Error('No se pudo inicializar el cliente de base de datos');
     e.code = 'DB_INIT_FAILED';
     e.cause = err;
@@ -76,8 +76,8 @@ export async function getSql() {
 }
 
 /**
- * Crea el esquema de forma idempotente. La promesa se cachea a nivel de módulo
- * para que un cold start ejecute el DDL una sola vez por instancia.
+ * Idempotently creates the database schema and indexes. The promise is cached
+ * at module level so each serverless cold start executes the DDL only once.
  * @returns {Promise<void>}
  */
 export function ensureSchema() {
@@ -98,12 +98,12 @@ export function ensureSchema() {
     await sql`CREATE INDEX IF NOT EXISTS idx_terrariums_created_at ON terrariums (created_at DESC)`;
     await sql`CREATE INDEX IF NOT EXISTS idx_terrariums_biome_id ON terrariums (biome_id)`;
   })();
-  // Si falla, no cachear el rechazo (permite reintentar en la próxima llamada).
+  // Do not cache rejections so subsequent requests can retry.
   _schemaPromise.catch(() => { _schemaPromise = null; });
   return _schemaPromise;
 }
 
-/** @returns {boolean} true si hay base de datos configurada (o mock de test). */
+/** @returns {boolean} True if a database URL or test mock executor is configured. */
 export function isDbConfigured() {
   return Boolean(_testExecutor) || Boolean(process.env.DATABASE_URL);
 }

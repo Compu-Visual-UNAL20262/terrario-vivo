@@ -1,18 +1,18 @@
 // @owner Deivid
-// BrushTool — traduce la interacción del puntero en acciones sobre el mundo.
-// Script clásico: expone `window.BrushTool`.
+// BrushTool — translates pointer input into world manipulation actions.
+// Classic script: exposes `window.BrushTool`.
 //
-// Los 4 pinceles operativos:
+// The 4 active brush tools:
 //   SEED       -> simEngine.spawnPlant(x, y, appState.activeSpeciesId)
-//   OBSTACLE   -> rocas circulares anclables; recalcula sombras
-//   FERTILIZER -> sube nutrients en radio suave sobre sustrato válido
-//   VECTOR     -> arrastre: gira el sol (FOREST/ARID_CAVE) o la corriente
-//                 marina (CORAL_REEF); dibuja flecha e indicador de esquina
+//   OBSTACLE   -> circular anchorable rocks; recomputes shadows
+//   FERTILIZER -> increases nutrients with soft radial falloff on valid substrates
+//   VECTOR     -> drag gesture: rotates sun (FOREST/ARID_CAVE) or marine current
+//                 (CORAL_REEF); draws vector arrow and corner HUD indicator
 //
-// Contrato: onPointerDown(x,y)  onPointerMove(x,y)  onPointerUp(x,y)
+// Contract: onPointerDown(x,y)  onPointerMove(x,y)  onPointerUp(x,y)
 //           apply(x,y)  drawCursor(x,y)
 //
-// Construcción por DI: new BrushTool({ envGrid, appState, simEngine, particleSystem }).
+// DI constructor: new BrushTool({ envGrid, appState, simEngine, particleSystem }).
 
 (function (global) {
   'use strict';
@@ -23,18 +23,18 @@
       this.appState = appState;
       this.simEngine = simEngine;
       this.particleSystem = particleSystem;
-      // Alias corto para el feedback de pincel (si el sistema está presente).
+      // Short alias for brush particle feedback (when particle system is wired).
       this.particles = particleSystem;
       this.isDown = false;
-      this.dragStart = null; // para VECTOR
-      this.radius = 2;       // radio en celdas para pinceles continuos
+      this.dragStart = null; // drag origin for VECTOR tool
+      this.radius = 2;       // radius in grid cells for continuous brushes
     }
 
     onPointerDown(x, y) {
       this.isDown = true;
       this.dragStart = { x, y };
       if (this.appState.activeTool === CONFIG.TOOLS.SEED) {
-        // La semilla se coloca una sola vez al pulsar.
+        // Seed is planted once per click.
         this.apply(x, y);
       } else if (this.appState.activeTool !== CONFIG.TOOLS.VECTOR) {
         this.apply(x, y);
@@ -43,7 +43,7 @@
 
     onPointerMove(x, y) {
       if (!this.isDown) return;
-      // SEED y VECTOR no pintan de forma continua durante el arrastre.
+      // SEED and VECTOR do not paint continuously while dragging.
       if (
         this.appState.activeTool === CONFIG.TOOLS.OBSTACLE ||
         this.appState.activeTool === CONFIG.TOOLS.FERTILIZER
@@ -61,7 +61,7 @@
       this.dragStart = null;
     }
 
-    /** Aplica el pincel activo en una posición (px). */
+    /** Applies the active brush tool at canvas pixel coordinates (x, y). */
     apply(x, y) {
       const tool = this.appState.activeTool;
       const cell = this.envGrid.cell;
@@ -74,15 +74,15 @@
           break;
 
         case CONFIG.TOOLS.OBSTACLE:
-          // Roca circular: isObstacle, opacity 1.0, substrate ROCK, anclable
-          // en arrecife/cueva (resuelto por envGrid.paintObstacle).
+          // Circular rock brush: sets isObstacle, opacity 1.0, substrate ROCK,
+          // anchorable in reef/cave (handled by envGrid.paintObstacle).
           this._forEachInRadius(cx, cy, (ix, iy) => this.envGrid.paintObstacle(ix, iy, true));
           this.envGrid.recomputeLight();
           if (this.particles) this.particles.emitBrushEffect(x, y, tool);
           break;
 
         case CONFIG.TOOLS.FERTILIZER:
-          // Nutrientes en radio suave (más en el centro) sobre sustrato válido.
+          // Soft-falloff nutrients (strongest at center) on valid substrates.
           this._forEachSoftRadius(cx, cy, (ix, iy, falloff) => {
             if (this._isFertilizable(ix, iy)) {
               this.envGrid.addNutrients(ix, iy, 0.3 * falloff);
@@ -92,7 +92,7 @@
           break;
 
         case CONFIG.TOOLS.VECTOR:
-          // El vector se resuelve al soltar (drag). Aquí no-op.
+          // Vector drag is applied on pointer release. No-op here.
           break;
 
         default:
@@ -106,14 +106,14 @@
       const cy = Math.floor(y1 / cell);
       let vx = (x2 - x1) / 100;
       let vy = (y2 - y1) / 100;
-      // Clamp para no desbocar el campo.
+      // Clamp vector components to prevent runaway field magnitudes.
       vx = Math.max(-1, Math.min(1, vx));
       vy = Math.max(-1, Math.min(1, vy));
-      if (Math.abs(vx) < 0.01 && Math.abs(vy) < 0.01) return; // arrastre nulo
+      if (Math.abs(vx) < 0.01 && Math.abs(vy) < 0.01) return; // ignore zero drag
 
       const B = CONFIG.BIOMES;
       if (this.envGrid.biomeId === B.CORAL_REEF) {
-        // Corriente marina: aplica (flowX, flowY) en todo el medio acuático.
+        // Marine current: apply (flowX, flowY) across all WATER cells.
         const S = CONFIG.SUBSTRATES;
         for (let y = 0; y < this.envGrid.rows; y++) {
           for (let x = 0; x < this.envGrid.cols; x++) {
@@ -124,13 +124,13 @@
           }
         }
       } else {
-        // FOREST / ARID_CAVE: gira el vector del sol (luz).
-        // setLightDirection fuerza componente descendente y recalcula sombras.
+        // FOREST / ARID_CAVE: rotate the global sun light direction vector.
+        // setLightDirection enforces downward component and recomputes shadows.
         this.envGrid.setLightDirection(vx, vy || 1);
       }
     }
 
-    /** True si la celda admite fertilizante (SOIL, SAND o WATER, sin roca). */
+    /** Returns true if the cell accepts fertilizer (SOIL, SAND, or WATER, non-rock). */
     _isFertilizable(cx, cy) {
       if (!this.envGrid.inBounds(cx, cy)) return false;
       const c = this.envGrid.cells[cy * this.envGrid.cols + cx];
@@ -148,7 +148,7 @@
       }
     }
 
-    /** Recorre un radio con falloff suave (1.0 centro -> 0 borde). */
+    /** Iterates over a circular radius with linear falloff (1.0 center -> 0 edge). */
     _forEachSoftRadius(cx, cy, fn) {
       const r = this.radius;
       for (let dy = -r; dy <= r; dy++) {
@@ -161,7 +161,7 @@
       }
     }
 
-    /** Dibuja el cursor del pincel en la posición del ratón (px). Estilo neo-brutalista. */
+    /** Draws the Neo-Brutalist brush cursor overlay at pointer position (px). */
     drawCursor(x, y) {
       const tool = this.appState.activeTool;
       const cell = this.envGrid.cell;
@@ -175,7 +175,7 @@
           const d = cell * (this.radius * 2 + 1);
           stroke(26, 26, 26);
           strokeWeight(2);
-          fill(120, 116, 110, 120); // roca translúcida
+          fill(120, 116, 110, 120); // translucent rock preview
           circle(x, y, d);
           break;
         }
@@ -184,7 +184,7 @@
           const d = cell * (this.radius * 2 + 1);
           stroke(26, 26, 26);
           strokeWeight(2);
-          fill(74, 222, 128, 90); // verde translúcido
+          fill(74, 222, 128, 90); // translucent green preview
           circle(x, y, d);
           break;
         }
@@ -200,9 +200,9 @@
       pop();
     }
 
-    /** Indicador de aterrizaje: línea punteada hasta la superficie + marcador. */
+    /** Seed landing guide: dashed vertical drop line + surface anchor marker. */
     _drawSeedGuide(x, y) {
-      // Resolver dónde caería la semilla (misma lógica que spawnPlant).
+      // Resolve landing coordinate using the same logic as spawnPlant().
       let surface = null;
       if (this.envGrid.isPlantablePixel(x, y)) {
         surface = this.envGrid.findPlantableSurface(x, 0);
@@ -210,14 +210,14 @@
         surface = this.envGrid.findPlantableSurface(x, y);
       }
 
-      // Cursor en la posición del ratón.
+      // Pointer reticle.
       noFill();
       stroke(26, 26, 26);
       strokeWeight(2);
       circle(x, y, 12);
 
       if (!surface) {
-        // Columna sin sustrato válido: marca de "no permitido".
+        // Column has no valid plantable substrate: render forbidden cross.
         stroke(251, 113, 133);
         strokeWeight(3);
         line(x - 7, y - 7, x + 7, y + 7);
@@ -225,23 +225,23 @@
         return;
       }
 
-      // Línea guía vertical (segmentada) hasta la superficie.
+      // Dashed vertical guide line down to the substrate surface.
       stroke(26, 26, 26);
       strokeWeight(2);
       for (let yy = y; yy < surface.y; yy += 10) {
         line(surface.x, yy, surface.x, Math.min(yy + 5, surface.y));
       }
 
-      // Marcador de aterrizaje: semilla verde con borde negro sobre la superficie.
+      // Landing marker: green seed circle with black outline on the surface.
       stroke(26, 26, 26);
       strokeWeight(2);
       fill(74, 222, 128); // #4ade80
       circle(surface.x, surface.y, 12);
-      // base plana sobre el suelo
+      // Flat anchor baseline on top of substrate.
       line(surface.x - 10, surface.y, surface.x + 10, surface.y);
     }
 
-    /** Flecha amarilla con borde negro al arrastrar (VECTOR). */
+    /** Yellow arrow with black outline while dragging the VECTOR tool. */
     _drawVectorGuide(x, y) {
       if (this.isDown && this.dragStart) {
         const sx = this.dragStart.x;
@@ -249,10 +249,10 @@
         stroke(26, 26, 26);
         strokeWeight(4);
         line(sx, sy, x, y);
-        stroke(250, 204, 21); // #facc15 encima para efecto borde
+        stroke(250, 204, 21); // #facc15 inner stroke for outlined effect
         strokeWeight(2);
         line(sx, sy, x, y);
-        // Punta de flecha
+        // Arrowhead
         const ang = Math.atan2(y - sy, x - sx);
         const ah = 12;
         const p1x = x - ah * Math.cos(ang - 0.4);
@@ -271,15 +271,15 @@
       }
     }
 
-    /** Indicador sutil del vector activo (sol o corriente) en la esquina. */
+    /** Corner HUD badge displaying the active global vector (sun or marine current). */
     _drawVectorIndicator() {
       const B = CONFIG.BIOMES;
       const isReef = this.envGrid.biomeId === B.CORAL_REEF;
-      // Vector a mostrar: corriente del agua o dirección del sol.
+      // Vector to display: average water current or global sun direction.
       let vx, vy, labelTxt;
       if (isReef) {
         const S = CONFIG.SUBSTRATES;
-        // Promedia el flujo de las celdas de agua.
+        // Average flow vector across all WATER cells.
         let sx = 0, sy = 0, n = 0;
         for (const c of this.envGrid.cells) {
           if (c.substrateType === S.WATER) { sx += c.flowX; sy += c.flowY; n++; }
@@ -299,7 +299,7 @@
       const cx = CONFIG.CANVAS_WIDTH - 60;
       const cy = 46;
       push();
-      // Panel con borde negro neo-brutalista.
+      // Neo-Brutalist black-bordered badge panel.
       stroke(26, 26, 26);
       strokeWeight(2);
       fill(255, 255, 255, 220);
@@ -310,7 +310,7 @@
       textSize(10);
       textAlign(CENTER, TOP);
       text(labelTxt, cx, cy - 24);
-      // Flecha del vector.
+      // Vector arrow.
       const ex = cx + ux * 20;
       const ey = cy + 6 + uy * 20;
       const bx = cx - ux * 20;

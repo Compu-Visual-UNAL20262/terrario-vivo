@@ -1,10 +1,10 @@
 // @owner Ángel
 // /api/terrariums
-//   GET  -> lista la galería (query: ?biome=ALL|FOREST|CORAL_REEF|ARID_CAVE, ?limit=1..50)
-//   POST -> guarda un terrario nuevo (rate-limited + validación Zod)
+//   GET  -> lists gallery terrariums (query: ?biome=ALL|FOREST|CORAL_REEF|ARID_CAVE, ?limit=1..50)
+//   POST -> publishes a new terrarium (rate-limited + Zod validation)
 //
-// Persistencia en Neon PostgreSQL (api/_lib/db.js). Si no hay DATABASE_URL,
-// responde 503 controlado ({ error: 'Base de datos no configurada' }).
+// Persisted in Neon PostgreSQL (api/_lib/db.js). When DATABASE_URL is absent,
+// responds with controlled HTTP 503 ({ error: 'Base de datos no configurada' }).
 
 import { nanoid } from 'nanoid';
 import { getSql, ensureSchema } from '../_lib/db.js';
@@ -19,7 +19,7 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-/** Traduce un error de DB en una respuesta HTTP controlada. */
+/** Translates a DB exception into a controlled HTTP JSON response. */
 function handleDbError(res, err) {
   if (err && err.code === 'DB_NOT_CONFIGURED') {
     return json(res, 503, { error: 'Base de datos no configurada' });
@@ -36,7 +36,7 @@ export default async function handler(req, res) {
 }
 
 async function handleGet(req, res) {
-  // Normaliza query params.
+  // Normalize query parameters.
   const q = req.query || parseQuery(req.url);
   const biomeRaw = (q.biome || 'ALL').toString().toUpperCase();
   const biome = biomeRaw === 'ALL' || BIOMES.has(biomeRaw) ? biomeRaw : 'ALL';
@@ -48,7 +48,7 @@ async function handleGet(req, res) {
     const sql = await getSql();
     await ensureSchema();
 
-    // Solo columnas ligeras (sin scene_data) para respuestas rápidas.
+    // Lightweight column projection (excludes scene_data) for fast list responses.
     let rows;
     if (biome === 'ALL') {
       rows = await sql`
@@ -82,7 +82,7 @@ async function handleGet(req, res) {
 }
 
 async function handlePost(req, res) {
-  // Rate limit: 10 req / 60s por IP.
+  // Rate limit: 10 requests / 60s per IP.
   const rl = checkRateLimit(req, { limit: 10, windowMs: 60_000 });
   if (!rl.allowed) {
     res.setHeader('Retry-After', Math.ceil((rl.resetAt - Date.now()) / 1000));
@@ -116,9 +116,9 @@ async function handlePost(req, res) {
   }
 }
 
-// --- Helpers de request ---
+// --- Request parsing helpers ---
 
-/** Lee y parsea el body JSON de la request. */
+/** Reads and parses the JSON body from a Node HTTP request. */
 async function readJson(req) {
   if (req.body !== undefined) {
     return typeof req.body === 'string' ? safeParse(req.body) : req.body;
@@ -136,7 +136,7 @@ function safeParse(text) {
   }
 }
 
-/** Parsea la query string de req.url (fallback cuando no hay req.query). */
+/** Parses query string from req.url (fallback when req.query is absent). */
 function parseQuery(url = '') {
   const i = url.indexOf('?');
   const out = {};

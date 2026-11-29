@@ -1,24 +1,24 @@
 // @owner Nicolas
-// LSystemEngine + PlantInstance — crecimiento L-System paramétrico dual.
-// Script clásico: expone `window.LSystemEngine` y `window.PlantInstance`.
+// LSystemEngine + PlantInstance — dual parametric Open L-System growth engine.
+// Classic script: exposes `window.LSystemEngine` and `window.PlantInstance`.
 //
-// MOTOR L-SYSTEM v3.1 — gramática paramétrica dual con pila:
-//   - Reserva energética compartida (`energy`) por planta.
-//   - Dos ápices iniciales:
-//       * aéreo/marino  'A'  apuntando hacia arriba (-PI/2)
-//       * radicular     'R'  apuntando hacia abajo  (+PI/2)  si rootDepth > 0
-//   - En step(envSnapshot, appParams) se reescriben los módulos activos con
-//     reglas de crecimiento (F) y bifurcación con pila [ ] y ángulos +/-.
-//   - Dormancia reversible: con poca luz o energía el ápice pasa a DORMANT y
-//     despierta cuando vuelve la luz (girar el sol) o sube la energía (fertilizar).
-//   - Tropismos escalados por appParams.tropismStrength:
-//       * Fototropismo (brotes): hacia -lightDir y hacia el lado más iluminado.
-//       * Corriente marina (corales): perpendicular / oblicuo a (flowX, flowY).
-//       * Quimiotropismo + gravitropismo (raíces): hacia el suelo más fértil.
-//   - Registra tickEvents: grown, branched, dormantShade, dormantNutrients,
-//     blocked, matured.
+// L-SYSTEM ENGINE v3.1 — dual stack-based parametric grammar:
+//   - Shared plant energy pool (`energy`).
+//   - Dual initial apices:
+//       * aerial/marine shoot 'A' pointing upward   (-PI/2)
+//       * underground root    'R' pointing downward (+PI/2) when rootDepth > 0
+//   - step(envSnapshot, appParams) evaluates active apices with forward growth (F)
+//     and stack-based branching [ ] with +/- rotation angles.
+//   - Reversible dormancy: low light or energy puts an apex into DORMANT state;
+//     it awakens when light returns (sun rotation) or energy rises (fertilizer).
+//   - Tropisms scaled by appParams.tropismStrength:
+//       * Phototropism (shoots): toward -lightDir and brighter lateral side.
+//       * Marine current (corals): perpendicular or oblique to (flowX, flowY).
+//       * Chemotropism + gravitropism (roots): toward nutrient-richer soil.
+//   - Emits tickEvents: grown, branched, dormantShade, dormantNutrients,
+//     blocked, matured, awake.
 //
-// Propuesta de segmento (contrato que valida/consume el motor):
+// Segment proposal contract (validated and consumed by SimulationEngine):
 //   { x1, y1, x2, y2, width, depth, isRoot, isTerminal, kind,
 //     nutrientCost, energyCost, apexRef, newModules }
 
@@ -29,14 +29,14 @@
 
   const TAU = Math.PI * 2;
 
-  /** Normaliza un ángulo a (-PI, PI]. */
+  /** Normalizes an angle to (-PI, PI]. */
   function normAngle(a) {
     while (a <= -Math.PI) a += TAU;
     while (a > Math.PI) a -= TAU;
     return a;
   }
 
-  /** Gira `from` hacia `to` una fracción `t` por el camino más corto. */
+  /** Steers angle `from` toward `to` by fraction `t` along the shortest arc. */
   function steer(from, to, t) {
     const d = normAngle(to - from);
     return from + d * t;
@@ -44,10 +44,10 @@
 
   class PlantInstance {
     /**
-     * @param {number} x  posición de la semilla (px)
-     * @param {number} y
-     * @param {object} speciesPreset  preset puro de Ecosystems
-     * @param {LSystemEngine} engine
+     * @param {number} x Seed horizontal position (px).
+     * @param {number} y Seed vertical position (px).
+     * @param {object} speciesPreset Pure data preset from Ecosystems.
+     * @param {LSystemEngine} engine Parent LSystemEngine instance.
      */
     constructor(x, y, speciesPreset, engine) {
       this.id = `plant_${++_plantSeq}`;
@@ -58,15 +58,15 @@
       this.biomeId = this.preset.biomeId || null;
       this.speciesId = this.preset.id || null;
 
-      this.age = 0;            // en ticks
-      this.alive = true;       // la planta EXISTE
-      this.growing = true;     // la planta aún tiene ápices que crecen
-      this.moduleCount = 1;    // la semilla cuenta como 1
+      this.age = 0;            // age in simulation ticks
+      this.alive = true;       // plant EXISTS in the scene
+      this.growing = true;     // plant still has potentially active apices
+      this.moduleCount = 1;    // seed counts as initial module
 
-      // Reserva energética compartida. Fertilizar / consumir raíces la alteran.
+      // Shared energy reserve; recharged by roots/fertilizer, spent by shoots.
       this.energy = 0.5;
 
-      // Profundidades máximas efectivas (respetan límites de seguridad).
+      // Effective depth caps (strictly bounded by CONFIG safety limits).
       this.maxBranchDepth = Math.min(
         this.preset.maxDepth || this.preset.branchDepth || 4,
         CONFIG.MAX_BRANCH_DEPTH
@@ -76,8 +76,8 @@
         CONFIG.MAX_ROOT_DEPTH
       );
 
-      // Ápices activos. heading en radianes; -PI/2 apunta hacia arriba.
-      // state: 'ACTIVE' | 'DORMANT'. Un ápice dormante puede despertar.
+      // Active apices. heading is in radians; -PI/2 points straight upward.
+      // state: 'ACTIVE' | 'DORMANT'. Dormant apices can reversibly awaken.
       this.apices = [
         {
           id: 'A',
@@ -101,16 +101,16 @@
         });
       }
 
-      // Segmentos confirmados (para serialización / recuento).
+      // Confirmed segments (used for serialization and aggregate metrics).
       this.segments = [];
       this._lastProposals = [];
-      // Eventos del último tick (consumidos por métricas/depuración).
+      // Events emitted during the last tick (consumed by HUD telemetry/debug).
       this.tickEvents = [];
-      // Semilla de aleatoriedad determinista por planta (ramificación estable).
+      // Deterministic per-plant PRNG seed for reproducible branching.
       this._rng = (this.id.length * 2654435761) >>> 0;
     }
 
-    /** PRNG lineal determinista [0,1). */
+    /** Deterministic linear congruential PRNG in [0, 1). */
     _rand() {
       this._rng = (this._rng * 1664525 + 1013904223) >>> 0;
       return this._rng / 4294967296;
@@ -122,18 +122,18 @@
     }
 
     // ------------------------------------------------------------------
-    // Muestreo del entorno a partir del snapshot (coordenadas de celda).
+    // Environment sampling through read-only snapshot (pixel coordinates).
     // ------------------------------------------------------------------
     _readAt(snapshot, px, py) {
       return snapshot.readAtPixel ? snapshot.readAtPixel(px, py) : null;
     }
 
     /**
-     * Propone nuevos segmentos para este tick.
-     * NO recibe la grilla viva, solo un snapshot y parámetros de la app.
-     * @param {object} envSnapshot  resultado de envGrid.createSnapshot()
-     * @param {object} appParams    { tropismStrength, nutrientAvailability }
-     * @returns {object[]} proposals
+     * Proposes new growth segments for the current tick.
+     * NEVER receives the live grid — only an immutable snapshot and app params.
+     * @param {object} envSnapshot Result of envGrid.createSnapshot().
+     * @param {object} appParams   { tropismStrength, nutrientAvailability }.
+     * @returns {object[]} Array of segment proposals.
      */
     step(envSnapshot, appParams) {
       this._lastProposals = [];
@@ -166,18 +166,18 @@
         const isRoot = apex.kind === 'root';
         const maxDepth = isRoot ? this.maxRootDepth : this.maxBranchDepth;
 
-        // Ápice agotado: ya no participa (se limpia en commit).
+        // Exhausted apex: skip (cleaned up during commit).
         if (apex.depth >= maxDepth) continue;
 
-        // Ritmo de crecimiento (cactus crece cada 2 ticks, etc).
+        // Species growth cadence (e.g., cactus grows every 2 ticks).
         if (apex.cooldown > 0) { apex.cooldown -= 1; continue; }
 
-        // --- Evaluación ambiental en la punta del ápice ---
+        // --- Environmental evaluation at apex tip ---
         const cellHere = this._readAt(envSnapshot, apex.x, apex.y);
         const light = cellHere ? cellHere.light : 1.0;
 
-        // --- Dormancia reversible ---
-        // Brotes: dependen de luz y energía. Raíces: solo de energía.
+        // --- Reversible dormancy check ---
+        // Shoots require both light and energy; roots depend on energy only.
         const energyCost = isRoot ? (preset.rootCost ?? 0.02) : (preset.energyCost ?? 0.02);
         const shaded = !isRoot && light < minLight;
         const starved = this.energy < energyCost * 0.5;
@@ -192,15 +192,15 @@
           this.tickEvents.push({ type: 'dormantNutrients', apex: apex.id, energy: this.energy });
           continue;
         }
-        // Si llegamos aquí, el ápice está (o vuelve a estar) activo.
+        // Apex is (or has returned to) ACTIVE state.
         if (apex.state === 'DORMANT') {
           apex.state = 'ACTIVE';
           this.tickEvents.push({ type: 'awake', apex: apex.id });
         }
 
-        // --- Tropismos: ajustan el heading antes de proponer el segmento ---
+        // --- Tropisms: steer apex heading prior to proposing segment ---
         const desired = this._tropismHeading(apex, envSnapshot, isRoot, segLen);
-        // Intensidad de giro proporcional al tropismo configurado.
+        // Steering rate proportional to configured tropism strength.
         const turn = 0.5 * tropism;
         apex.heading = normAngle(steer(apex.heading, desired, turn));
 
@@ -228,7 +228,7 @@
           energyCost,
           apexRef: apex,
           newModules: 1,
-          // Metadatos para bifurcar en commit.
+          // Internal metadata for stack-based branching on commit.
           _branch: !isTerminal && this._rand() < branchProb,
           _theta: theta
         });
@@ -239,22 +239,22 @@
     }
 
     /**
-     * Calcula el heading deseado por tropismos para un ápice.
-     * @returns {number} ángulo objetivo en radianes.
+     * Computes the desired tropism target heading for an apex.
+     * @returns {number} Target angle in radians.
      */
     _tropismHeading(apex, snapshot, isRoot, segLen) {
       const preset = this.preset;
       const cell = snapshot.cell || CONFIG.CELL_SIZE;
 
       if (isRoot) {
-        // Quimiotropismo + gravitropismo: muestrea nutrientes abajo-izq/centro/der.
-        // Muestreo a ~2 celdas para detectar gradientes laterales de fertilización.
+        // Chemotropism + gravitropism: sample nutrients down-left / center / down-right.
+        // Look-ahead ~2.5 cells to sense lateral fertilizer gradients.
         const ahead = Math.max(segLen * 2.2, cell * 2.5);
-        const spread = 0.85; // apertura lateral amplia
+        const spread = 0.85; // wide lateral probe spread (radians)
         const samples = [
-          { ang: Math.PI / 2 - spread, w: 0 }, // abajo-izquierda
-          { ang: Math.PI / 2, w: 0 },          // abajo-centro
-          { ang: Math.PI / 2 + spread, w: 0 }  // abajo-derecha
+          { ang: Math.PI / 2 - spread, w: 0 }, // down-left
+          { ang: Math.PI / 2, w: 0 },          // straight down
+          { ang: Math.PI / 2 + spread, w: 0 }  // down-right
         ];
         let best = samples[1];
         let bestVal = -1;
@@ -263,16 +263,16 @@
           const sy = apex.y + Math.sin(s.ang) * ahead;
           const c = snapshot.readAtPixel ? snapshot.readAtPixel(sx, sy) : null;
           s.w = c ? c.nutrients : 0;
-          // Pequeño sesgo a favor del centro (gravitropismo) para empatar.
+          // Slight center bias (gravitropism) to break nutrient ties.
           if (s.ang === Math.PI / 2) s.w += 0.02;
           if (s.w > bestVal) { bestVal = s.w; best = s; }
         }
-        // Sin señal de nutrientes: gravedad pura (hacia abajo).
+        // No nutrient gradient signal: pure downward gravitropism.
         if (bestVal <= 0.021) return Math.PI / 2;
         return best.ang;
       }
 
-      // --- Corales: alineación con la corriente marina ---
+      // --- Corals: marine current alignment ---
       const align = preset.flowAlignment;
       if (align === 'perpendicular' || align === 'oblique') {
         const c = snapshot.readAtPixel ? snapshot.readAtPixel(apex.x, apex.y) : null;
@@ -281,30 +281,30 @@
         const fmag = Math.hypot(fx, fy);
         if (fmag > 0.01) {
           if (align === 'perpendicular') {
-            // Normales a la corriente; elige la que apunte hacia arriba (y<0).
+            // Compute both normals to the flow; select the upward-facing one (smaller y).
             const n1 = { x: -fy, y: fx };
             const n2 = { x: fy, y: -fx };
-            const up = n1.y < n2.y ? n1 : n2; // menor y => más hacia arriba
+            const up = n1.y < n2.y ? n1 : n2; // lower y points higher on canvas
             return Math.atan2(up.y, up.x);
           }
-          // Oblicuo: inclinado a favor de la corriente, pero desplegándose arriba.
+          // Oblique: lean with the current while still spreading upward.
           const flowAng = Math.atan2(fy, fx);
-          // Mezcla 60% hacia arriba + 40% hacia la corriente.
+          // Blend 60% upward + 40% along the flow vector.
           const upAng = -Math.PI / 2;
           return steer(upAng, flowAng, 0.4);
         }
-        // Sin corriente: crece hacia arriba.
+        // Zero current: grow straight upward.
         return -Math.PI / 2;
       }
 
-      // --- Fototropismo (brotes terrestres) ---
+      // --- Phototropism (terrestrial shoots) ---
       const here = snapshot.readAtPixel ? snapshot.readAtPixel(apex.x, apex.y) : null;
-      // Dirección hacia la fuente de luz = -lightDir (la luz "viene" de ahí).
+      // Direction toward light source = -lightDir (light arrives from that direction).
       let toLightAng = -Math.PI / 2;
       if (here) {
         toLightAng = Math.atan2(-here.lightDirY, -here.lightDirX);
       }
-      // Muestrea luz a izquierda/derecha para inclinarse al lado más iluminado.
+      // Sample left/right probes to bend toward the brighter lateral side.
       const probe = segLen * 1.5;
       const leftAng = apex.heading - 0.6;
       const rightAng = apex.heading + 0.6;
@@ -319,13 +319,13 @@
       let lateralBias = 0;
       if (Math.abs(ll - rl) > 0.02) lateralBias = rl > ll ? 0.4 : -0.4;
 
-      // Objetivo: hacia la luz, con sesgo lateral al lado más claro.
+      // Target: steer toward global light direction with lateral brightness bias.
       return normAngle(steer(toLightAng, apex.heading + lateralBias, 0.35));
     }
 
     /**
-     * Confirma el resultado del tick. El motor pasa los segmentos aceptados y
-     * rechazados. Avanza los ápices aceptados (y bifurca); desactiva rechazados.
+     * Commits tick validation results. SimulationEngine supplies accepted and
+     * rejected proposals. Advances/branches accepted apices; terminates rejected ones.
      * @param {{accepted: object[], rejected: object[]}} result
      */
     commitProposals({ accepted = [], rejected = [] } = {}) {
@@ -339,7 +339,7 @@
           apex.y = p.y2;
           apex.depth += 1;
           apex.cooldown = interval - 1;
-          // Bifurcación con pila: crea dos ápices hijos (+theta / -theta).
+          // Stack-based bifurcation: spawn child apex (+theta) and deflect parent (-0.5*theta).
           if (p._branch && this.moduleCount < CONFIG.MAX_MODULES_PER_PLANT) {
             const child = {
               id: apex.id + '[',
@@ -352,7 +352,7 @@
               cooldown: interval - 1
             };
             newApices.push(child);
-            // La rama madre se desvía al lado opuesto.
+            // Parent branch deflects toward the opposite side.
             apex.heading = normAngle(apex.heading - p._theta * 0.5);
             this.tickEvents.push({ type: 'branched', apex: apex.id, depth: apex.depth });
           } else {
@@ -365,37 +365,36 @@
           isTerminal: p.isTerminal, kind: p.kind
         });
         this.moduleCount += p.newModules || 1;
-        // Las raíces recargan la reserva; los brotes la consumen (lo hace el
-        // motor vía consumo real, pero mantenemos el balance interno aquí).
+        // Deduct internal energy balance for accepted growth segment.
         if (p.energyCost) this.energy = Math.max(0, this.energy - p.energyCost);
       }
 
       for (const p of rejected) {
         const apex = p.apexRef;
         if (apex) {
-          apex.depth = Infinity; // lo saca del crecimiento
+          apex.depth = Infinity; // marks apex for removal
         }
         this.tickEvents.push({ type: 'blocked', isRoot: p.isRoot });
       }
 
-      // Añade hijos de bifurcación respetando el tope de ápices razonable.
+      // Append newly spawned child apices.
       for (const a of newApices) this.apices.push(a);
 
-      // Limpia ápices agotados (depth no finito).
+      // Prune blocked/exhausted apices (non-finite depth).
       this.apices = this.apices.filter((a) => Number.isFinite(a.depth));
-      // Sin ápices ACTIVOS ni DORMANT recuperables => deja de crecer.
+      // No ACTIVE or recoverable DORMANT apices remaining => plant matures.
       if (this.apices.length === 0) {
         this.growing = false;
         this.tickEvents.push({ type: 'matured', plant: this.id });
       }
     }
 
-    /** Suma energía a la reserva (consumo radicular / fertilización). */
+    /** Adds energy to the shared reserve (from root uptake or fertilization). */
     addEnergy(amount) {
       this.energy = Math.max(0, Math.min(1.5, this.energy + amount));
     }
 
-    /** Estado serializable mínimo (para exportScene). */
+    /** Minimal serializable representation (for exportScene). */
     toJSON() {
       return {
         x: this.x,
@@ -412,7 +411,7 @@
       this.version = '3.1';
     }
 
-    /** Crea una PlantInstance a partir de un preset. */
+    /** Instantiates a PlantInstance from a species preset. */
     createPlant(x, y, speciesPreset) {
       return new PlantInstance(x, y, speciesPreset, this);
     }

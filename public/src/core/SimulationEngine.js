@@ -1,15 +1,15 @@
 // @owner Ángel
-// SimulationEngine — motor de ticks, validaciones y serialización.
-// Script clásico: expone `window.SimulationEngine`.
+// SimulationEngine — tick loop, segment validation, and scene serialization.
+// Classic script: exposes `window.SimulationEngine`.
 //
-// Construcción por inyección de dependencias:
+// Dependency injection constructor:
 //   new SimulationEngine({ envGrid, appState, lsystemEngine, turtleRenderer, particleSystem=null })
 //
-// Bucle de tiempo: acumula dt (segundos) escalado por appState.growthSpeed,
-// ejecuta como máximo CONFIG.MAX_CATCH_UP_TICKS_PER_FRAME ticks por frame,
-// respeta appState.isPaused.
+// Time loop: accumulates dt (seconds) scaled by appState.growthSpeed,
+// runs at most CONFIG.MAX_CATCH_UP_TICKS_PER_FRAME ticks per frame,
+// and respects appState.isPaused.
 //
-// runTick() implementa el flujo de 6 pasos del contrato v3.1.
+// runTick() implements the 6-step contract v3.1 pipeline.
 
 (function (global) {
   'use strict';
@@ -25,7 +25,7 @@
       this.turtleRenderer = turtleRenderer;
       this.particleSystem = particleSystem;
 
-      /** @type {object[]} PlantInstance activas/inactivas. */
+      /** @type {object[]} Active and matured PlantInstance objects. */
       this.plants = [];
 
       this._accumulator = 0;
@@ -42,12 +42,12 @@
     }
 
     // ------------------------------------------------------------------
-    // Ciclo de tiempo
+    // Time loop
     // ------------------------------------------------------------------
 
-    /** @param {number} dt segundos transcurridos este frame. */
+    /** @param {number} dt Elapsed frame time in seconds. */
     update(dt) {
-      // FPS (suavizado) para métricas.
+      // Exponentially smoothed FPS for HUD telemetry.
       if (dt > 0) this.metrics.fps = this.metrics.fps * 0.9 + (1 / dt) * 0.1;
 
       if (this.appState.isPaused) {
@@ -66,11 +66,11 @@
         this._accumulator -= interval;
         ticks++;
       }
-      // Evita acumulación infinita tras un parón largo (cambio de pestaña).
+      // Prevent unbounded accumulator buildup after long pauses (e.g., tab switches).
       if (this._accumulator > interval) this._accumulator = interval;
     }
 
-    /** Ejecuta un único tick (usado por el botón Step). */
+    /** Executes a single tick (triggered by the Step button). */
     stepOnce() {
       this.runTick(CONFIG.TICK_INTERVAL_SECONDS);
     }
@@ -80,15 +80,15 @@
     }
 
     // ------------------------------------------------------------------
-    // Flujo de 6 pasos
+    // 6-step tick pipeline
     // ------------------------------------------------------------------
     runTick(tickDt) {
       const { envGrid, appState, turtleRenderer, particleSystem } = this;
 
-      // (1) Avanzar el ambiente.
+      // (1) Advance environmental physics.
       envGrid.update(tickDt, appState);
 
-      // (2) Snapshot de solo-lectura para las plantas.
+      // (2) Capture a read-only snapshot for plants.
       const snapshot = envGrid.createSnapshot();
 
       const appParams = {
@@ -100,36 +100,36 @@
       let acceptedTotal = 0;
       let rejectedTotal = 0;
       let opacityChanged = false;
-      // Contadores granulares de eventos del tick (inspector de gramática).
+      // Granular per-tick event counters (consumed by the Grammar Inspector).
       const ev = { grown: 0, branched: 0, dormantShade: 0, dormantNutrients: 0, blocked: 0, matured: 0, awake: 0 };
 
-      // Recorre solo plantas que aún crecen (las maduras siguen vivas en escena).
+      // Iterate only over actively growing plants (matured plants remain alive in scene).
       for (const plant of this.plants) {
         if (!plant.alive || !plant.growing) continue;
 
-        // (3) Obtener propuestas (SIN pasar la grilla viva).
+        // (3) Gather segment proposals (WITHOUT passing the live grid).
         const proposals = plant.step(snapshot, appParams) || [];
         proposedTotal += proposals.length;
 
         const accepted = [];
         const rejected = [];
 
-        // (4) Validar cada propuesta (Fronteras físicas + consumo).
+        // (4) Validate each proposal (physical boundaries + nutrient consumption).
         for (const p of proposals) {
           const verdict = this._validateSegment(plant, p);
           if (verdict.ok) accepted.push(p);
           else rejected.push(p);
         }
 
-        // (5) Confirmar en la planta + geometría + opacidad.
+        // (5) Commit results to plant + build incremental geometry + update opacity.
         plant.commitProposals({ accepted, rejected });
 
         if (accepted.length) {
           turtleRenderer.buildGeometry(plant, accepted);
           for (const p of accepted) {
-            // Solo los brotes (no las raíces) proyectan sombra sobre la luz.
+            // Only aerial/marine shoots (not roots) cast shadows onto the light map.
             if (!p.isRoot) {
-              // Opacidad por especie (segmentOpacity) escalada por grosor.
+              // Species base opacity (segmentOpacity) scaled by segment width.
               const base = plant.preset?.segmentOpacity ?? 0.25;
               const opacity = Math.min(1, base + (p.width || 2) * 0.02);
               envGrid.addOpacity(p.x1, p.y1, p.x2, p.y2, opacity);
@@ -141,28 +141,28 @@
         acceptedTotal += accepted.length;
         rejectedTotal += rejected.length;
 
-        // Agrega eventos del tick de esta planta (por tipo).
+        // Aggregate tick events emitted by this plant (grouped by event type).
         for (const e of plant.tickEvents || []) {
           if (e.type && ev[e.type] !== undefined) ev[e.type] += 1;
         }
       }
 
-      // (5b) Recalcular luz UNA sola vez al final del tick si hubo cambios.
+      // (5b) Recompute directional light map ONCE at end of tick if opacity changed.
       if (opacityChanged) envGrid.recomputeLight();
 
-      // Emisión ambiental ligera.
+      // Lightweight ambient particle emission.
       if (particleSystem && this.metrics.tickCount % 4 === 0) {
         particleSystem.emitAmbient(appState.activeBiomeId);
       }
 
-      // (6) Métricas.
+      // (6) Update simulation metrics.
       this.metrics.tickCount += 1;
       this._recomputeAggregateMetrics();
       this.metrics.lastTickStats = {
         proposed: proposedTotal,
         accepted: acceptedTotal,
         rejected: rejectedTotal,
-        // Desglose por evento (consumido por el inspector de gramática).
+        // Per-event breakdown (consumed by the Grammar Inspector).
         grown: ev.grown,
         branched: ev.branched,
         dormantShade: ev.dormantShade,
@@ -170,7 +170,7 @@
         blocked: ev.blocked,
         matured: ev.matured,
         awake: ev.awake,
-        // Compatibilidad con la suite previa.
+        // Legacy aggregate alias for backward compatibility with test suites.
         dormant: ev.dormantShade + ev.dormantNutrients
       };
     }
@@ -186,16 +186,16 @@
         apex += p.activeApexCount || 0;
         segs += p.segments ? p.segments.length : 0;
       }
-      this.metrics.plantCount = alive;     // plantas existentes (vivas)
-      this.metrics.growingCount = growing; // subconjunto que aún crece
+      this.metrics.plantCount = alive;     // all living plants in scene
+      this.metrics.growingCount = growing; // subset still actively growing
       this.metrics.activeApexCount = apex;
       this.metrics.totalSegments = segs;
     }
 
     // ------------------------------------------------------------------
-    // Raycast de celdas (helper interno)
+    // Cell raycast (internal helper)
     // ------------------------------------------------------------------
-    /** @returns {boolean} true si el segmento cruza alguna celda-obstáculo. */
+    /** @returns {boolean} True if the segment intersects any obstacle cell. */
     segmentHitsObstacle(x1, y1, x2, y2) {
       const cell = this.envGrid.cell;
       let cx = Math.floor(x1 / cell);
@@ -222,63 +222,63 @@
     }
 
     // ------------------------------------------------------------------
-    // Fronteras físicas + consumo radicular / marino (Actividad 4, Paso 3)
+    // Physical boundaries + root / marine nutrient consumption
     // ------------------------------------------------------------------
     /**
-     * Valida una propuesta de segmento según su tipo y aplica consumo.
+     * Validates a segment proposal by type and performs atomic resource uptake.
      * @returns {{ok: boolean, reason?: string}}
      */
     _validateSegment(plant, p) {
       const envGrid = this.envGrid;
       const S = CONFIG.SUBSTRATES;
 
-      // Celda destino (punta del segmento).
+      // Destination cell (segment tip).
       const dest = envGrid.getCellAt(p.x2, p.y2);
       const outOfBounds = !dest;
 
       if (p.isRoot) {
-        // --- Raíces ---
-        // Fuera de la grilla: bloquear.
+        // --- Roots ---
+        // Outside grid bounds: block.
         if (outOfBounds) return { ok: false, reason: 'oob' };
-        // Choca con ROCK (obstáculo): bloquear.
+        // Collides with ROCK (obstacle): block.
         if (dest.isObstacle) return { ok: false, reason: 'rock' };
-        // Sale hacia AIR o WATER (debe permanecer en sustrato): bloquear.
+        // Attempts to emerge into AIR or WATER (must stay inside substrate): block.
         if (dest.substrateType === S.AIR || dest.substrateType === S.WATER) {
           return { ok: false, reason: 'surfaced' };
         }
-        // Consumo radicular en la punta: recarga la reserva de la planta.
+        // Root uptake at tip: recharges the plant's shared energy pool.
         const cx = Math.floor(p.x2 / envGrid.cell);
         const cy = Math.floor(p.y2 / envGrid.cell);
         const want = p.nutrientCost || 0.02;
         const taken = envGrid.consumeNutrients(cx, cy, want, plant.biomeId);
-        plant.addEnergy(taken * 1.2); // la raíz alimenta la reserva
+        plant.addEnergy(taken * 1.2); // root uptake feeds the shared reserve
         return { ok: true };
       }
 
-      // --- Brotes aéreos / marinos ---
-      // Choca con obstáculo en la trayectoria.
+      // --- Aerial / marine shoots ---
+      // Trajectory intersects an obstacle cell.
       if (this.segmentHitsObstacle(p.x1, p.y1, p.x2, p.y2)) {
         return { ok: false, reason: 'obstacle' };
       }
       if (outOfBounds) return { ok: false, reason: 'oob' };
-      // Intento de penetrar bajo tierra (SOIL/SAND): bloquear.
+      // Attempts to penetrate underground (SOIL/SAND): block.
       if (dest.substrateType === S.SOIL || dest.substrateType === S.SAND) {
         return { ok: false, reason: 'buried' };
       }
 
-      // Consumo energético del brote.
+      // Shoot energy consumption.
       const eCost = p.energyCost || 0.02;
       if (plant.biomeId === CONFIG.BIOMES.CORAL_REEF && dest.substrateType === S.WATER) {
-        // Corales: absorben nutrientes disueltos de la celda WATER de la punta.
+        // Corals absorb dissolved nutrients directly from the tip WATER cell.
         const cx = Math.floor(p.x2 / envGrid.cell);
         const cy = Math.floor(p.y2 / envGrid.cell);
         const taken = envGrid.consumeNutrients(cx, cy, eCost, plant.biomeId);
         plant.addEnergy(taken);
-        // Si no hay nutrientes disueltos ni reserva, se detiene.
+        // Halt if neither dissolved nutrients nor energy reserve can cover cost.
         if (taken <= 0 && plant.energy < eCost) return { ok: false, reason: 'starved' };
       } else {
-        // Brotes terrestres: consumen de la reserva energética (alimentada por
-        // las raíces). Si no hay reserva, intenta el radio radicular en la base.
+        // Terrestrial shoots consume from the shared energy pool (fed by roots).
+        // If depleted, attempt basal root uptake directly beneath the seed.
         if (plant.energy < eCost) {
           const baseCx = Math.floor(plant.x / envGrid.cell);
           const baseCy = Math.floor(plant.y / envGrid.cell);
@@ -294,16 +294,16 @@
     }
 
     // ------------------------------------------------------------------
-    // API pública de gestión
+    // Public management API
     // ------------------------------------------------------------------
 
     /**
-     * Planta una semilla con auto-snap al sustrato.
-     * Si (x,y) cae en una celda plantable, siembra ahí. Si cae en AIR/WATER,
-     * busca hacia abajo en la misma columna la primera superficie de sustrato
-     * plantable y no obstruida, y siembra en esa superficie. Si no hay sustrato
-     * válido en toda la columna, retorna null.
-     * @returns {object|null} la PlantInstance creada.
+     * Plants a seed with vertical substrate auto-snap.
+     * If (x, y) lands on a plantable cell, anchors to the top surface of that
+     * column. If it lands in AIR/WATER, scans downward in the same column for
+     * the first unobstructed plantable substrate surface. Returns null if no
+     * valid substrate exists in the column.
+     * @returns {object|null} Created PlantInstance or null.
      */
     spawnPlant(x, y, speciesId) {
       if (this.metrics.plantCount >= CONFIG.MAX_PLANTS) return null;
@@ -313,17 +313,17 @@
         return null;
       }
 
-      // Resolver el punto de siembra: snap a la superficie del sustrato.
+      // Resolve spawn point: snap vertically to substrate surface.
       let spawnX = x;
       let spawnY = y;
       if (this.envGrid.isPlantablePixel(x, y)) {
-        // Clic directo sobre sustrato: anclar al borde superior de esa celda.
+        // Direct click on substrate: anchor to the top surface of this column.
         const surface = this.envGrid.findPlantableSurface(x, 0);
         if (surface) { spawnX = surface.x; spawnY = surface.y; }
       } else {
-        // Clic en aire/agua: caer hasta la primera superficie plantable.
+        // Click in air/water: drop vertically onto the first plantable surface.
         const surface = this.envGrid.findPlantableSurface(x, y);
-        if (!surface) return null; // columna sin sustrato válido
+        if (!surface) return null; // column has no valid substrate
         spawnX = surface.x;
         spawnY = surface.y;
       }
@@ -332,13 +332,13 @@
       this.plants.push(plant);
       this._recomputeAggregateMetrics();
       if (this.particleSystem) {
-        // Estilo de estallido según el bioma (tierra/burbujas/polvo).
+        // Biome-specific burst style (soil/bubbles/dust).
         this.particleSystem.emitSeedPlant(spawnX, spawnY, plant.biomeId || preset.biomeId);
       }
       return plant;
     }
 
-    /** Resetea toda la simulación para un bioma. */
+    /** Resets the entire simulation for a given biome. */
     reset(biomeId) {
       this.plants = [];
       this._accumulator = 0;
@@ -351,7 +351,7 @@
       this._recomputeAggregateMetrics();
     }
 
-    /** Dibuja la capa de plantas (buffer cacheado) + indicadores dinámicos. */
+    /** Draws the cached plant layer plus dynamic dormancy indicators. */
     draw() {
       this.turtleRenderer.drawAll(this.plants);
     }
@@ -361,8 +361,8 @@
     }
 
     /**
-     * Captura una miniatura del canvas de p5 escalada a width x height.
-     * Devuelve un Data URL (webp, con fallback a jpeg) o null si no hay DOM.
+     * Captures a downscaled thumbnail of the p5 canvas (width x height).
+     * Returns a Data URL (webp with jpeg fallback) or null when DOM is absent.
      * @param {number} [width=240] @param {number} [height=150]
      * @returns {string|null}
      */
@@ -379,7 +379,7 @@
         if (!ctx) return null;
         ctx.drawImage(src, 0, 0, width, height);
 
-        // Preferir WebP; si el navegador no lo soporta devuelve PNG -> usar JPEG.
+        // Prefer WebP; if unsupported the browser returns PNG -> fall back to JPEG.
         let url = off.toDataURL('image/webp', 0.65);
         if (!url || url.indexOf('data:image/webp') !== 0) {
           url = off.toDataURL('image/jpeg', 0.7);
@@ -392,11 +392,11 @@
     }
 
     // ------------------------------------------------------------------
-    // Serialización (escena v1)
+    // Scene serialization (v1 contract)
     // ------------------------------------------------------------------
     exportScene() {
-      // Recolecta las definiciones de especies custom usadas por las plantas
-      // actuales (round-trip Opción B). Deduplica por speciesId.
+      // Collect custom species definitions used by active plants (Option B
+      // round-trip). Deduplicated by speciesId.
       const customSpecies = [];
       const seenCustom = new Set();
       for (const p of this.plants) {
@@ -405,7 +405,7 @@
         const preset = global.Ecosystems?.getSpecies?.(sp);
         if (preset && preset.isCustom) {
           seenCustom.add(sp);
-          // Copia plana (los presets custom están congelados).
+          // Shallow copy (custom presets are frozen).
           customSpecies.push({ ...preset });
         }
       }
@@ -424,8 +424,8 @@
     }
 
     /**
-     * Reconstruye una escena desde un payload v1. Re-siembra desde las semillas
-     * (el crecimiento se regenera por simulación, manteniendo el tamaño acotado).
+     * Reconstructs a scene from a v1 payload. Re-plants from seed coordinates
+     * (growth regenerates deterministically via simulation, keeping payload size small).
      */
     importScene(payload) {
       if (!payload || payload.version !== 1) {
@@ -438,7 +438,7 @@
 
       if (payload.environment) this.envGrid.importOverrides(payload.environment);
 
-      // Registrar especies custom antes de sembrar (Opción B).
+      // Register custom species before spawning seeds (Option B).
       (payload.customSpecies || []).forEach((sp) => {
         global.Ecosystems?.registerCustomSpecies?.(sp.biomeId || biomeId, sp);
       });
@@ -448,9 +448,9 @@
     }
 
     // ------------------------------------------------------------------
-    // Experimentos ecológicos prearmados (Actividad 2)
+    // Prebuilt ecological experiments
     // ------------------------------------------------------------------
-    /** Metadatos de los 3 experimentos curados (para poblar el HUD). */
+    /** Metadata for the 3 curated experiments (used to populate the HUD). */
     static get EXPERIMENTS() {
       return [
         { id: 'canopy_competition', label: '1. Competencia de Dosel', biomeId: 'FOREST' },
@@ -460,10 +460,10 @@
     }
 
     /**
-     * Carga un escenario curado que demuestra un fenómeno clave de inmediato.
-     * Reutiliza reset(biomeId) + importOverrides(...) + spawnPlant(...).
+     * Loads a curated scenario that immediately demonstrates a core ecological
+     * phenomenon. Reuses reset(biomeId) + importOverrides(...) + spawnPlant(...).
      * @param {string} experimentId
-     * @returns {boolean} true si el experimento existe y se cargó.
+     * @returns {boolean} True if the experiment exists and was loaded.
      */
     loadExperiment(experimentId) {
       const payload = this._buildExperiment(experimentId);
@@ -474,18 +474,18 @@
       return this.importScene(payload);
     }
 
-    /** Construye el payload v1 de un experimento (datos puros). */
+    /** Builds the pure-data v1 payload for a curated experiment. */
     _buildExperiment(id) {
       const cell = this.envGrid.cell;
       const cols = this.envGrid.cols;
       const rows = this.envGrid.rows;
-      const surfaceRow = rows - 12; // coherente con EnvironmentGrid.reset()
-      const px = (cx) => cx * cell + cell / 2; // centro de celda en px
+      const surfaceRow = rows - 12; // matches EnvironmentGrid.reset()
+      const px = (cx) => cx * cell + cell / 2; // cell center in pixels
 
       if (id === 'canopy_competition') {
-        // 2 árboles de dosel espaciados + 3 helechos pioneros intercalados.
+        // 2 spaced canopy trees + 3 interleaved pioneer ferns.
         const flows = [];
-        // Sol ligeramente inclinado: lightDir (0.25, 0.96).
+        // Slightly angled sun vector: lightDir (0.25, 0.96).
         return {
           version: 1,
           biomeId: 'FOREST',
@@ -502,7 +502,7 @@
       }
 
       if (id === 'reef_current') {
-        // 2 formaciones rocosas en el fondo + corriente horizontal marcada.
+        // 2 seabed rock outcrops + strong horizontal marine current.
         const obstacles = [];
         const addRock = (ccx, ccy, r) => {
           for (let dy = -r; dy <= r; dy++) {
@@ -515,7 +515,7 @@
             }
           }
         };
-        // Afloramientos justo sobre el lecho (REEF).
+        // Rock outcrops resting on the reef floor (REEF).
         addRock(22, surfaceRow + 1, 3);
         addRock(74, surfaceRow + 1, 3);
         const flows = [];
@@ -537,8 +537,8 @@
       }
 
       if (id === 'arid_oasis') {
-        // Afloramientos de roca (líquenes) + cactus con bolsas de nutrientes
-        // desplazadas lateralmente bajo tierra (quimiotropismo radicular).
+        // Rock outcrops (for lichens) + cacti paired with laterally offset
+        // underground nutrient pockets (root chemotropism).
         const obstacles = [];
         const nutrients = [];
         const addRock = (ccx, ccy, r) => {
@@ -552,12 +552,12 @@
             }
           }
         };
-        // Rocas aflorando sobre la arena (para los líquenes anclados en ROCK).
+        // Rock outcrops emerging above sand (for ROCK-anchored lichens).
         addRock(20, surfaceRow, 2);
         addRock(76, surfaceRow, 2);
-        // Cactus en arena (columnas 42 y 60).
+        // Cacti planted in sand (columns 42 and 60).
         const cactusCols = [42, 60];
-        // Bolsa de fertilizante desplazada a la DERECHA de cada cactus, bajo tierra.
+        // Underground fertilizer pocket offset to the RIGHT of each cactus.
         for (const bc of cactusCols) {
           for (let cy = surfaceRow + 2; cy < rows; cy++) {
             for (let dx = 3; dx <= 6; dx++) {
@@ -571,10 +571,10 @@
           biomeId: 'ARID_CAVE',
           environment: { biomeId: 'ARID_CAVE', obstacles, nutrients, flows: [], lightDir: [0, 1] },
           seeds: [
-            // Líquenes anclados en las rocas aflorantes.
+            // Lichens anchored on rock outcrops.
             { x: px(20), y: 420, speciesId: 'arid_lichen' },
             { x: px(76), y: 420, speciesId: 'arid_lichen' },
-            // Cactus en la arena, alineados con sus bolsas de nutrientes.
+            // Cacti in sand, paired with their underground nutrient pockets.
             { x: px(cactusCols[0]), y: 560, speciesId: 'arid_cactus' },
             { x: px(cactusCols[1]), y: 560, speciesId: 'arid_cactus' }
           ],

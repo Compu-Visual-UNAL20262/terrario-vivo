@@ -1,20 +1,21 @@
 // @owner Ariadna
-// AppState — fuente única de verdad reactiva de la UI.
-// Script clásico: expone `window.AppState`.
+// AppState — single reactive source of truth for UI and simulation controls.
+// Classic script: exposes `window.AppState`.
 //
-// CONTRATO v3.1
-//   Propiedades de estado (con setters que validan y notifican):
-//     activeBiomeId      string  (CONFIG.BIOMES)
-//     activeSpeciesId    string  (id de especie del bioma activo)
-//     activeTool         string  (CONFIG.TOOLS)
-//     isPaused           boolean
-//     showHeatmap        boolean
-//     growthSpeed        number  [0.25 .. 2.0]  default 1.0
-//     tropismStrength    number  [0.0 .. 1.0]   default 0.5
-//     nutrientAvailability number [0.0 .. 1.0]  default 0.7
-//   Suscripción:
+// CONTRACT v3.1
+//   Reactive state properties (with validating, notifying setters):
+//     activeBiomeId        string  (CONFIG.BIOMES)
+//     activeSpeciesId      string  (species ID belonging to the active biome)
+//     activeTool           string  (CONFIG.TOOLS)
+//     isPaused             boolean
+//     showHeatmap          boolean
+//     growthSpeed          number  [0.25 .. 2.0]  default 1.0
+//     tropismStrength      number  [0.0 .. 1.0]   default 0.5
+//     nutrientAvailability number  [0.0 .. 1.0]   default 0.7
+//   Subscription:
 //     subscribe(fn) -> unsubscribe()   fn(state, changedKey)
-//   Al cambiar de bioma, activeSpeciesId se reajusta a la 1ª especie válida.
+//   Changing activeBiomeId automatically resets activeSpeciesId to the biome's
+//   first valid species.
 
 (function (global) {
   'use strict';
@@ -25,7 +26,7 @@
     constructor() {
       this._listeners = new Set();
 
-      // Defaults (bioma inicial: FOREST)
+      // Defaults (initial biome: FOREST)
       this._activeBiomeId = CONFIG.BIOMES.FOREST;
       this._activeSpeciesId = this._firstSpeciesOf(this._activeBiomeId);
       this._activeTool = CONFIG.TOOLS.SEED;
@@ -36,7 +37,7 @@
       this._nutrientAvailability = 0.7;
     }
 
-    /** Primera especie válida de un bioma (usa Ecosystems si está disponible). */
+    /** Returns the first valid species ID of a biome (via Ecosystems if loaded). */
     _firstSpeciesOf(biomeId) {
       try {
         const list = global.Ecosystems?.getSpeciesByBiome?.(biomeId) || [];
@@ -46,7 +47,7 @@
       }
     }
 
-    // --- Suscripción simple ---
+    // --- Simple pub/sub ---
     /** @param {(state: AppState, changedKey: string) => void} fn */
     subscribe(fn) {
       if (typeof fn !== 'function') return () => {};
@@ -69,7 +70,7 @@
     set activeBiomeId(id) {
       if (!Object.values(CONFIG.BIOMES).includes(id) || id === this._activeBiomeId) return;
       this._activeBiomeId = id;
-      // Reajustar especie a la primera válida del nuevo bioma.
+      // Reset active species to the first valid species in the new biome.
       this._activeSpeciesId = this._firstSpeciesOf(id);
       this._notify('activeBiomeId');
       this._notify('activeSpeciesId');

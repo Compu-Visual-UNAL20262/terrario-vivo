@@ -1,16 +1,16 @@
 // @owner Ángel
-// ApiClient — cliente fetch con degradación elegante. Expone `window.ApiClient`.
+// ApiClient — fetch client with graceful degradation. Exposes `window.ApiClient`.
 //
-// El frontend DEBE funcionar al 100% sin backend (Live Server). Por eso, al
-// construirse comprueba /api/health con timeout corto; si falla, marca
-// `this.isAvailable = false` y los métodos devuelven resultados "no disponibles"
-// en lugar de lanzar errores no capturados.
+// The frontend MUST work 100% without a backend (static Live Server). Therefore,
+// it probes /api/health with a short timeout; on failure it sets
+// `this.isAvailable = false` and methods return structured unavailable payloads
+// instead of throwing unhandled exceptions.
 
 (function (global) {
   'use strict';
 
   class ApiClient {
-    /** @param {string} [baseUrl] por defecto, mismo origen. */
+    /** @param {string} [baseUrl] Defaults to same-origin. */
     constructor(baseUrl = '') {
       this.baseUrl = baseUrl.replace(/\/$/, '');
       this.isAvailable = false;
@@ -19,7 +19,7 @@
       this._checked = false;
     }
 
-    /** fetch con timeout vía AbortController. */
+    /** Fetch wrapper with timeout via AbortController. */
     async _fetch(path, { method = 'GET', body, timeout = 6000 } = {}) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeout);
@@ -39,7 +39,7 @@
       }
     }
 
-    /** Verifica disponibilidad del backend. No lanza. */
+    /** Checks backend availability. Never throws. */
     async checkHealth() {
       this._checked = true;
       try {
@@ -60,7 +60,7 @@
       return { ok: false, unavailable: true, error: 'Backend no disponible (modo local).', ...extra };
     }
 
-    /** Traduce un status HTTP de error en un mensaje legible en español. */
+    /** Maps an HTTP error status to a user-facing Spanish message. */
     _messageForStatus(status, data) {
       if (data && typeof data.error === 'string') return data.error;
       switch (status) {
@@ -72,7 +72,7 @@
       }
     }
 
-    /** Lista la galería (opcional por bioma). Nunca lanza. */
+    /** Lists gallery terrariums (optionally filtered by biome). Never throws. */
     async listTerrariums(biome = 'ALL') {
       if (!this.isAvailable) return this._unavailable({ items: [] });
       try {
@@ -85,7 +85,7 @@
       }
     }
 
-    /** Carga un terrario por ID. Nunca lanza. */
+    /** Loads a single terrarium by ID. Never throws. */
     async getTerrarium(id) {
       if (!this.isAvailable) return this._unavailable();
       try {
@@ -97,7 +97,7 @@
       }
     }
 
-    /** Guarda un terrario. Nunca lanza. */
+    /** Publishes a terrarium to the gallery. Never throws. */
     async saveTerrarium({ title, author, biomeId, sceneData, thumbnail }) {
       if (!this.isAvailable) return this._unavailable();
       try {
@@ -120,8 +120,8 @@
     }
 
     /**
-     * Genera una especie custom (Opción B). Nunca lanza.
-     * Maneja 400 / 429 / 503 con mensajes legibles en español.
+     * Synthesizes a custom AI species (Option B). Never throws.
+     * Maps HTTP 400 / 429 / 503 / 502 to user-facing Spanish messages.
      * @returns {Promise<{ok:boolean, species?:object, error?:string, status?:number}>}
      */
     async generateSpecies({ prompt, biomeId }) {
@@ -152,7 +152,7 @@
       }
     }
 
-    /** Traduce un status del endpoint de IA a un mensaje legible en español. */
+    /** Maps an AI endpoint HTTP status to a user-facing Spanish message. */
     _messageForAiStatus(status, data) {
       switch (status) {
         case 400: return 'La descripción no es válida (3 a 240 caracteres).';

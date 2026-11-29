@@ -1,6 +1,6 @@
-// Harness de pruebas en Node para los scripts clásicos del frontend (public/src).
-// Carga los IIFE sobre un `window` simulado y mockea las funciones globales de
-// p5.js y un p5.Graphics ligero, para poder ejercitar la simulación headless.
+// Node.js headless test harness for classic frontend scripts (public/src).
+// Loads IIFE modules into a simulated `window` sandbox and mocks p5.js globals
+// plus a lightweight p5.Graphics layer to run headless simulation tests.
 'use strict';
 
 const fs = require('fs');
@@ -9,7 +9,7 @@ const vm = require('vm');
 
 const PUB = path.resolve(__dirname, '..', 'public');
 
-/** p5.Graphics mínimo: registra llamadas pero no dibuja nada real. */
+/** Minimal p5.Graphics mock: tracks draw call counts without rendering pixels. */
 function makeGraphics(w, h) {
   const calls = { line: 0, ellipse: 0, circle: 0, triangle: 0 };
   const noop = () => {};
@@ -27,7 +27,7 @@ function makeGraphics(w, h) {
   };
 }
 
-/** Crea un contexto con `window`, globals de p5 y carga los scripts indicados. */
+/** Creates a VM context with `window`, p5 globals, and loads the specified scripts. */
 function createWorld(files) {
   const sandbox = {
     console,
@@ -35,11 +35,11 @@ function createWorld(files) {
     Date,
     Object, Array, Number, String, Boolean, JSON, Float32Array, Set, Map,
     parseInt, parseFloat, isNaN, isFinite,
-    // Constantes de p5
+    // p5 constants
     ROUND: 'round', PROJECT: 'project', SQUARE: 'square',
     CENTER: 'center', LEFT: 'left', TOP: 'top',
     frameCount: 0,
-    // Funciones de dibujo globales de p5 (no-op en headless)
+    // p5 global drawing functions (no-op in headless mode)
     push: () => {}, pop: () => {}, stroke: () => {}, strokeWeight: () => {},
     strokeCap: () => {}, fill: () => {}, noStroke: () => {}, noFill: () => {},
     line: () => {}, rect: () => {}, rectMode: () => {}, circle: () => {},
@@ -48,7 +48,7 @@ function createWorld(files) {
     image: () => {}, background: () => {},
     createGraphics: (w, h) => makeGraphics(w, h),
     millis: () => Date.now(),
-    // DOM mínimo para UIManager (no renderiza, solo permite construir nodos).
+    // Minimal browser/DOM stubs for UIManager (builds DOM trees headlessly).
     navigator: {},
     btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
     atob: (s) => Buffer.from(s, 'base64').toString('binary'),
@@ -59,7 +59,7 @@ function createWorld(files) {
     Buffer,
     setTimeout, clearTimeout
   };
-  // document mínimo: nodos con los métodos que UIManager usa.
+  // Minimal document stub supporting the DOM APIs used by UIManager.
   const makeNode = () => {
     const node = {
       children: [], className: '', textContent: '', innerHTML: '', value: '',
@@ -84,8 +84,8 @@ function createWorld(files) {
   };
   sandbox.window = sandbox;
   sandbox.window.location = { origin: 'http://localhost:8000', pathname: '/', hash: '' };
-  // El sandbox ES el objeto global: `window` apunta a él, así `global.CONFIG = x`
-  // (donde global===window===sandbox) queda disponible como identificador `CONFIG`.
+  // Sandbox IS the global object (`window === sandbox`), so `global.CONFIG = x`
+  // becomes directly accessible as the global identifier `CONFIG`.
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
@@ -97,7 +97,7 @@ function createWorld(files) {
   return sandbox;
 }
 
-/** Mundo estándar con todos los módulos de simulación cargados. */
+/** Boots a standard world with all simulation modules loaded in index.html order. */
 function bootSimWorld() {
   const w = createWorld([
     'src/config.js',

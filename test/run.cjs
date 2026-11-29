@@ -1,4 +1,4 @@
-// Suite de verificación de la rúbrica (R2–R5) en Node, sin navegador.
+// Headless verification suite (R2-R5) running in Node.js without a browser.
 'use strict';
 
 const { bootSimWorld, makeGraphics } = require('./harness.cjs');
@@ -20,14 +20,14 @@ function section(id, title) {
 }
 function mark(id, ok) { if (!ok) results[id] = false; }
 
-/** Construye un SimulationEngine completo listo para simular headless. */
+/** Builds a complete SimulationEngine instance ready for headless ticks. */
 function makeEngine(biomeId) {
   const w = bootSimWorld();
   const appState = new w.AppState();
   const envGrid = new w.EnvironmentGrid();
   const lsystemEngine = new w.LSystemEngine();
   const turtleRenderer = new w.TurtleRenderer();
-  // Inyecta un layer mock para no depender de createGraphics del canvas real.
+  // Inject a mock graphics layer to avoid depending on a real p5 canvas.
   turtleRenderer.plantLayer = makeGraphics(960, 600);
   turtleRenderer._ready = true;
   const particleSystem = new w.ParticleSystem();
@@ -42,17 +42,17 @@ function runTicks(sim, n) {
 }
 
 // ---------------------------------------------------------------------------
-// R2 — Ramificación dual (tallo + raíz) para forest_canopy
+// R2 — Dual branching (shoot + root) for forest_canopy
 // ---------------------------------------------------------------------------
 section('R2', 'Ramificación Dual (Tallo + Raíz)');
 {
   const { envGrid, sim } = makeEngine('FOREST');
-  // Planta en el centro, sobre el suelo.
+  // Plant in the center above soil.
   const plant = sim.spawnPlant(480, 300, 'forest_canopy');
   assert(plant, 'forest_canopy se planta correctamente');
   runTicks(sim, 40);
 
-  const surfaceY = (envGrid.rows - 12) * envGrid.cell; // y de la superficie en px
+  const surfaceY = (envGrid.rows - 12) * envGrid.cell; // surface Y in pixels
   const aboveGround = plant.segments.filter((s) => !s.isRoot && s.y2 < surfaceY + 1).length;
   const rootsInSoil = plant.segments.filter((s) => s.isRoot && s.y2 >= surfaceY).length;
   const branchesUnderground = plant.segments.filter((s) => !s.isRoot && s.y2 > surfaceY + 2).length;
@@ -66,17 +66,17 @@ section('R2', 'Ramificación Dual (Tallo + Raíz)');
 }
 
 // ---------------------------------------------------------------------------
-// R3 — Competencia por sombra y despertar al girar la luz
+// R3 — Shade competition and reversible awakening on sun rotation
 // ---------------------------------------------------------------------------
 section('R3', 'Competencia por Sombra y Despertar');
 {
   const { envGrid, sim, w } = makeEngine('FOREST');
-  // Un dosel maduro proyecta sombra; un pionero justo a su lado (derecha).
+  // A mature canopy casts shade; a pioneer fern is planted right beside it.
   const canopy = sim.spawnPlant(470, 300, 'forest_canopy');
-  runTicks(sim, 45); // deja crecer el dosel y acumular opacidad/sombra
+  runTicks(sim, 45); // grow canopy and accumulate opacity/shade
 
   const pioneer = sim.spawnPlant(540, 300, 'forest_pioneer');
-  // Fuerza sombra densa encima del pionero para la prueba determinista:
+  // Force dense overhead shade on the pioneer column for deterministic testing:
   const px = Math.floor(540 / envGrid.cell);
   for (let cy = 0; cy < envGrid._surfaceRow(); cy++) {
     const c = envGrid.cells[envGrid._idx(px, cy)];
@@ -91,12 +91,12 @@ section('R3', 'Competencia por Sombra y Despertar');
   const shootApexDormant = pioneer.apices.some((a) => a.kind === 'shoot' && a.state === 'DORMANT');
   mark('R3', assert(shootApexDormant, 'ápice aéreo del pionero quedó DORMANT por sombra'));
 
-  // Girar el sol: la luz entra lateral y despeja la columna del pionero.
-  // Limpiamos la opacidad artificial para simular que la sombra se desplaza.
+  // Rotate sun: angled light enters laterally and clears the pioneer column.
+  // Clear artificial opacity to simulate the shadow shifting aside.
   for (let cy = 0; cy < envGrid._surfaceRow(); cy++) {
     envGrid.cells[envGrid._idx(px, cy)].opacity = 0.0;
   }
-  envGrid.setLightDirection(-0.6, 0.6); // sol inclinado => recomputeLight interno
+  envGrid.setLightDirection(-0.6, 0.6); // angled sun => triggers internal recomputeLight
   const lightAfter = envGrid.cells[envGrid._idx(px, envGrid._surfaceRow() - 2)].light;
   console.log(`  luz tras girar el sol = ${lightAfter.toFixed(3)}`);
   mark('R3', assert(lightAfter > lightUnder, 'recomputeLight desplaza la sombra (más luz)'));
@@ -107,24 +107,24 @@ section('R3', 'Competencia por Sombra y Despertar');
 }
 
 // ---------------------------------------------------------------------------
-// R4 — Especialización de biomas: coral perpendicular + raíces de cactus
+// R4 — Biome specialization: perpendicular coral + chemotropic cactus roots
 // ---------------------------------------------------------------------------
 section('R4', 'Especialización de Biomas (Coral y Árido)');
 {
-  // Coral abanico perpendicular a la corriente.
+  // Sea fan coral perpendicular to marine current.
   const { envGrid, sim } = makeEngine('CORAL_REEF');
-  // Corriente horizontal fuerte (hacia la derecha) en todo el agua.
-  const S = envGrid.cells[0].substrateType; // no usamos, solo claridad
+  // Apply strong rightward horizontal current across all WATER cells.
+  const S = envGrid.cells[0].substrateType; // unused reference
   for (const c of envGrid.cells) {
     if (c.substrateType === 'WATER') { c.flowX = 1.0; c.flowY = 0.0; }
   }
-  // Ancla el coral sobre el lecho (REEF) en una columna.
+  // Anchor coral onto the seabed (REEF).
   const coral = sim.spawnPlant(480, 300, 'coral_fan');
   assert(coral, 'coral_fan se planta');
   runTicks(sim, 25);
 
-  // Para flujo horizontal (fx=1,fy=0), la perpendicular hacia arriba es (0,-1):
-  // los segmentos deben tener componente vertical dominante (|dy| > |dx|).
+  // For horizontal flow (fx=1, fy=0), the upward normal is (0, -1):
+  // segments should exhibit a dominant vertical component (|dy| >= |dx|).
   const shoots = coral.segments.filter((s) => !s.isRoot);
   let perpendicular = 0;
   for (const s of shoots) {
@@ -137,19 +137,19 @@ section('R4', 'Especialización de Biomas (Coral y Árido)');
   mark('R4', assert(shoots.length > 3, 'el coral generó segmentos'));
   mark('R4', assert(ratio >= 0.6, `mayoría perpendicular al flujo (got ${(ratio * 100).toFixed(0)}%)`));
 
-  // Cactus: fertilizar a un lado desvía las raíces hacia esa zona.
+  // Cactus: fertilizing one side steers roots toward the enriched zone.
   const arid = makeEngine('ARID_CAVE');
   const cactus = arid.sim.spawnPlant(480, 300, 'arid_cactus');
   assert(cactus, 'arid_cactus se planta');
   const eg = arid.envGrid;
   const baseCx = Math.floor(cactus.x / eg.cell);
   const surfRow = eg._surfaceRow();
-  // Fertiliza fuerte a la DERECHA de la base, bajo tierra.
+  // Enrich soil heavily to the RIGHT of the cactus base underground.
   for (let cy = surfRow; cy < eg.rows; cy++) {
     for (let dx = 2; dx <= 5; dx++) {
       eg.cells[eg._idx(baseCx + dx, cy)].nutrients = 1.0;
     }
-    // empobrece la izquierda para contraste
+    // Deplete the left side for strong gradient contrast.
     for (let dx = 2; dx <= 5; dx++) {
       eg.cells[eg._idx(baseCx - dx, cy)].nutrients = 0.0;
     }
@@ -165,7 +165,7 @@ section('R4', 'Especialización de Biomas (Coral y Árido)');
 }
 
 // ---------------------------------------------------------------------------
-// R5 — Consistencia de métricas
+// R5 — Metrics consistency
 // ---------------------------------------------------------------------------
 section('R5', 'Consistencia de Métricas');
 {

@@ -1,18 +1,18 @@
 // @owner Ángel
-// POST /api/generate-species -> genera un preset de especie custom (Opción B, IA).
+// POST /api/generate-species -> synthesizes a custom species preset (Option B, AI).
 //
-// Flujo:
-//   1. Rate limit (6 req / 60s por IP) -> 429 si excede.
-//   2. Valida el body con GenerateSpeciesSchema -> 400 si es inválido.
-//   3. Obtiene una salida CRUDA del LLM:
-//        - Mock inyectado en tests (setSpeciesGeneratorForTest), o
-//        - Gemini (GEMINI_API_KEY) con fallback a OpenAI (OPENAI_API_KEY).
-//      Si no hay mock ni claves -> 503 controlado.
-//   4. Acota la salida con sanitizeSpeciesPreset (límites duros) y la valida
-//      con SpeciesPresetSchema. Si no valida -> 400.
-//   5. Asigna id ('custom_' + nanoid(6)) y biomeId, responde 200 { species }.
+// Request flow:
+//   1. Rate limit (6 req / 60s per IP) -> 429 if exceeded.
+//   2. Validate body with GenerateSpeciesSchema -> 400 if invalid.
+//   3. Obtain RAW output from the LLM:
+//        - Injected test mock (setSpeciesGeneratorForTest), or
+//        - Gemini 2.5 Flash (GEMINI_API_KEY) with fallback to OpenAI (OPENAI_API_KEY).
+//      If neither mock nor API keys exist -> controlled 503.
+//   4. Clamp output with sanitizeSpeciesPreset (hard bounds) and validate with
+//      SpeciesPresetSchema. If validation fails -> 400.
+//   5. Assign id ('custom_' + nanoid(6)) and biomeId, respond 200 { species }.
 //
-// Sin SDKs: usa `fetch` nativo de Node 20 para llamar a los proveedores.
+// Zero external LLM SDKs: uses native Node 20 `fetch` directly.
 
 import { nanoid } from 'nanoid';
 import {
@@ -23,15 +23,15 @@ import {
 } from './_lib/validators.js';
 import { checkRateLimit } from './_lib/rateLimit.js';
 
-// Generador inyectable para pruebas: async ({ prompt, biomeId }) => rawPreset.
+// Injectable generator hook for tests: async ({ prompt, biomeId }) => rawPreset.
 let _testGenerator = null;
 
-/** Inyecta un generador mock (tests). */
+/** Injects a mock species generator (for tests). */
 export function setSpeciesGeneratorForTest(fn) {
   _testGenerator = typeof fn === 'function' ? fn : null;
 }
 
-/** Limpia el generador mock (tests). */
+/** Clears the mock species generator (for tests). */
 export function resetSpeciesGeneratorForTest() {
   _testGenerator = null;
 }
@@ -48,14 +48,14 @@ export default async function handler(req, res) {
     return json(res, 405, { error: 'Method Not Allowed' });
   }
 
-  // (1) Rate limit: 6 req / 60s por IP.
+  // (1) Rate limit: 6 requests / 60s per IP.
   const rl = checkRateLimit(req, { limit: 6, windowMs: 60_000 });
   if (!rl.allowed) {
     res.setHeader('Retry-After', Math.ceil((rl.resetAt - Date.now()) / 1000));
     return json(res, 429, { error: 'Demasiadas solicitudes. Intenta en un minuto.', resetAt: rl.resetAt });
   }
 
-  // (2) Validación del body.
+  // (2) Request body validation.
   const body = await readJson(req);
   const check = safeValidate(GenerateSpeciesSchema, body);
   if (!check.success) {
@@ -63,7 +63,7 @@ export default async function handler(req, res) {
   }
   const { prompt, biomeId } = check.data;
 
-  // (3) Obtener salida cruda del LLM (mock > Gemini > OpenAI).
+  // (3) Fetch raw LLM output (priority: test mock > Gemini > OpenAI).
   const hasKey = Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY);
   if (!_testGenerator && !hasKey) {
     return json(res, 503, { error: 'Generador IA no configurado' });
@@ -79,7 +79,7 @@ export default async function handler(req, res) {
       raw = await callOpenAI({ prompt, biomeId });
     }
   } catch (err) {
-    // Fallback Gemini -> OpenAI si ambas claves están presentes.
+    // Automatic fallback Gemini -> OpenAI when both keys are configured.
     if (!_testGenerator && process.env.GEMINI_API_KEY && process.env.OPENAI_API_KEY) {
       try {
         raw = await callOpenAI({ prompt, biomeId });
@@ -93,20 +93,20 @@ export default async function handler(req, res) {
     }
   }
 
-  // (4) Acotar + validar la salida.
+  // (4) Clamp + validate raw LLM output.
   const sanitized = sanitizeSpeciesPreset(raw, biomeId);
   const valid = safeValidate(SpeciesPresetSchema, sanitized);
   if (!valid.success) {
     return json(res, 400, { error: 'La especie generada no es válida', details: valid.error });
   }
 
-  // (5) Asignar id + biomeId y responder.
+  // (5) Assign unique custom_* id + biomeId and respond.
   const species = { id: 'custom_' + nanoid(6), biomeId, ...valid.data };
   return json(res, 200, { species });
 }
 
 // ------------------------------------------------------------------
-// Proveedores IA (fetch nativo, sin SDK)
+// LLM Providers (native fetch, zero SDKs)
 // ------------------------------------------------------------------
 
 const BIOME_HINTS = {
@@ -115,7 +115,7 @@ const BIOME_HINTS = {
   ARID_CAVE: 'cueva árida; planta suculenta con raíces profundas; terminal "flower".'
 };
 
-/** Instrucción compartida que describe el JSON esperado del LLM. */
+/** Shared instruction prompt describing the expected JSON species schema. */
 function buildInstruction({ prompt, biomeId }) {
   return [
     'Eres un diseñador de L-Systems paramétricos para un simulador 2D.',
@@ -133,7 +133,7 @@ function buildInstruction({ prompt, biomeId }) {
   ].join(' ');
 }
 
-/** Llama a Gemini 2.5 Flash (generateContent, JSON mode). */
+/** Calls Google Gemini 2.5 Flash (generateContent, JSON mode). */
 async function callGemini({ prompt, biomeId }) {
   const key = process.env.GEMINI_API_KEY;
   const url =
@@ -153,7 +153,7 @@ async function callGemini({ prompt, biomeId }) {
   return parseJsonLoose(text);
 }
 
-/** Llama a OpenAI Chat Completions (JSON mode). */
+/** Calls OpenAI Chat Completions (JSON object mode). */
 async function callOpenAI({ prompt, biomeId }) {
   const key = process.env.OPENAI_API_KEY;
   const resp = await fetchWithTimeout('https://api.openai.com/v1/chat/completions', {
@@ -178,7 +178,7 @@ async function callOpenAI({ prompt, biomeId }) {
   return parseJsonLoose(text);
 }
 
-/** fetch con timeout de 15s vía AbortController. */
+/** Fetch wrapper with 15s timeout via AbortController. */
 async function fetchWithTimeout(url, opts, timeout = 15_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -189,7 +189,7 @@ async function fetchWithTimeout(url, opts, timeout = 15_000) {
   }
 }
 
-/** Parsea JSON tolerando vallas de código ```json ... ```. */
+/** Parses JSON loosely, stripping optional markdown ```json ... ``` fences. */
 function parseJsonLoose(text) {
   if (text && typeof text === 'object') return text;
   if (typeof text !== 'string') throw new Error('Respuesta IA vacía');
@@ -202,7 +202,7 @@ function parseJsonLoose(text) {
   return JSON.parse(s);
 }
 
-// --- Helpers de request ---
+// --- Request parsing helpers ---
 
 async function readJson(req) {
   if (req.body !== undefined) {

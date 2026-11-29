@@ -1,13 +1,13 @@
 // @owner Ángel
-// sketch.js — composición centralizada (DI) y bucle p5.js (modo global).
+// sketch.js — centralized composition root (DI) and p5.js loop (global mode).
 //
-// Este archivo es el ÚNICO punto donde se instancian y cablean las dependencias.
-// Se carga el último (ver index.html) y usa las funciones globales de p5:
+// This file is the ONLY place where dependencies are instantiated and wired.
+// It is loaded last (see index.html) and uses p5 global lifecycle callbacks:
 // setup(), draw(), mousePressed(), mouseDragged(), mouseReleased().
 
 'use strict';
 
-// Referencias a nivel de módulo (globales del script clásico).
+// Module-level references (classic script globals).
 let appState;
 let apiClient;
 let envGrid;
@@ -18,13 +18,13 @@ let simEngine;
 let brushTool;
 let uiManager;
 
-let canvasEl = null; // nodo <canvas> real, para filtrar eventos
+let canvasEl = null; // actual <canvas> node used to filter pointer events
 let lastMs = 0;
 
 function setup() {
-  // --- Inyección de dependencias (orden de construcción explícito) ---
+  // --- Dependency injection (explicit construction order) ---
   appState = new AppState();
-  apiClient = new ApiClient(); // mismo origen
+  apiClient = new ApiClient(); // same-origin API client
 
   envGrid = new EnvironmentGrid();
   lsystemEngine = new LSystemEngine();
@@ -42,7 +42,7 @@ function setup() {
   brushTool = new BrushTool({ envGrid, appState, simEngine, particleSystem });
   uiManager = new UIManager({ appState, simEngine, apiClient });
 
-  // --- Canvas 960x600 dentro de #canvas-root ---
+  // --- 960x600 canvas mounted inside #canvas-root ---
   const cnv = createCanvas(CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
   cnv.parent('canvas-root');
   canvasEl = cnv.elt;
@@ -53,7 +53,7 @@ function setup() {
   // --- HUD ---
   uiManager.build();
 
-  // --- Carga automática de escena desde el hash de la URL (#scene=...) ---
+  // --- Automatic scene load from URL hash (#scene=...) ---
   let loadedFromHash = false;
   try {
     const hash = window.location && window.location.hash ? window.location.hash : '';
@@ -70,14 +70,14 @@ function setup() {
     console.warn('[sketch] no se pudo cargar la escena del hash:', e);
   }
 
-  // --- Sondeo de backend (no bloquea; degrada con elegancia) ---
+  // --- Backend health probe (non-blocking; graceful degradation) ---
   apiClient.checkHealth().then(() => {
-    // Refresca el estado visual de los botones de Galería e IA.
+    // Refresh visual availability state of Gallery and AI buttons.
     uiManager.refreshGalleryAvailability && uiManager.refreshGalleryAvailability();
     uiManager.refreshAiAvailability && uiManager.refreshAiAvailability();
 
-    // Carga automática por ?id= (galería): solo si hay backend disponible y no
-    // se cargó ya una escena desde el hash.
+    // Automatic load via ?id= (gallery): only if backend is available and no
+    // scene was already loaded from the URL hash.
     try {
       const idParam = new URLSearchParams(window.location.search).get('id');
       if (idParam && !loadedFromHash && apiClient.isAvailable) {
@@ -99,34 +99,34 @@ function setup() {
 }
 
 function draw() {
-  // dt en segundos, limitado a 0.1 para evitar saltos al cambiar de pestaña.
+  // dt in seconds, clamped to 0.1 to avoid simulation jumps after tab switches.
   const now = millis();
   let dt = (now - lastMs) / 1000;
   lastMs = now;
   if (dt > 0.1) dt = 0.1;
 
-  // Lógica
+  // Simulation logic
   simEngine.update(dt);
   particleSystem.update(dt);
 
-  // Render en orden estricto
-  background(230, 244, 252); // claro, coherente con el tema (#e6f4fc aprox.)
-  envGrid.drawTerrain();                       // 1. terreno
-  if (appState.showHeatmap) envGrid.drawHeatmap(); // 2. heatmap opcional
-  simEngine.draw();                            // 3. plantas (buffer cacheado)
-  particleSystem.draw();                       // 4. partículas
+  // Strict render order
+  background(230, 244, 252); // light sky backdrop matching theme (~#e6f4fc)
+  envGrid.drawTerrain();                       // 1. terrain
+  if (appState.showHeatmap) envGrid.drawHeatmap(); // 2. optional heatmap
+  simEngine.draw();                            // 3. plants (cached buffer)
+  particleSystem.draw();                       // 4. particles
 
-  // 5. cursor del pincel (solo si el ratón está sobre el canvas)
+  // 5. brush cursor (only while mouse is inside the canvas)
   if (_mouseInsideCanvas()) {
     brushTool.drawCursor(mouseX, mouseY);
   }
 
-  // 6. sincronizar HUD + sonda ambiental bajo el cursor
+  // 6. sync HUD metrics + environmental cell probe under cursor
   uiManager.sync();
   uiManager.updateProbe(mouseX, mouseY);
 }
 
-// --- Filtro de eventos: solo delega cuando el evento es sobre el canvas ---
+// --- Event filter: only delegate when pointer event targets the canvas ---
 function _eventOnCanvas(event) {
   return Boolean(event) && event.target === canvasEl;
 }
@@ -155,10 +155,9 @@ function mouseDragged(event) {
 }
 
 function mouseReleased(event) {
-  // En release aceptamos aunque el ratón salga del canvas si hubo un down previo,
-  // pero por seguridad solo delegamos si el evento nació en el canvas.
+  // On release, guard against dangling drags outside canvas boundaries.
   if (!_eventOnCanvas(event)) {
-    // Cierra cualquier arrastre colgante sin aplicar fuera de límites.
+    // Clear any lingering drag state without applying out-of-bounds actions.
     brushTool.isDown = false;
     brushTool.dragStart = null;
     return;

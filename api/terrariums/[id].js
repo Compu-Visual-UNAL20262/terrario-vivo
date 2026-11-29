@@ -1,7 +1,7 @@
 // @owner Ángel
-// GET /api/terrariums/:id -> carga un terrario completo por ID.
+// GET /api/terrariums/:id -> fetches a complete terrarium record by ID.
 //
-// Persistencia en Neon (api/_lib/db.js). Sin DATABASE_URL -> 503 controlado.
+// Persisted in Neon PostgreSQL (api/_lib/db.js). Missing DATABASE_URL -> controlled 503.
 
 import { getSql, ensureSchema } from '../_lib/db.js';
 

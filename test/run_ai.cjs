@@ -1,7 +1,7 @@
-// Suite Opción B — Generador de Especies con IA.
-// Cubre: POST /api/generate-species (sanitizer, 400/429/503, 200 con id custom_*)
-// y el flujo completo de especies custom en la simulación (register -> spawn ->
-// tick -> exportScene -> importScene -> getSpeciesByBiome).
+// Option B Test Suite — AI Species Generator.
+// Covers: POST /api/generate-species (sanitizer, 400/429/503, 200 with custom_* id)
+// and end-to-end custom species flow in simulation (register -> spawn -> tick ->
+// exportScene -> importScene -> getSpeciesByBiome), plus UI modal & Cell Probe.
 'use strict';
 
 const path = require('path');
@@ -17,7 +17,7 @@ function mark(id, ok) { if (!ok) results[id] = false; }
 
 const pub = (p) => path.resolve(__dirname, '..', p);
 
-// --- Mock req/res estilo Node http ---
+// --- Node http req/res mocks ---
 function mockReq({ method = 'POST', url = '/api/generate-species', body, headers = {} } = {}) {
   return { method, url, body, headers, socket: { remoteAddress: '10.0.0.7' } };
 }
@@ -32,8 +32,8 @@ function mockRes() {
   };
 }
 
-// --- Generadores mock de LLM ---
-// Preset válido y "normal".
+// --- Mock LLM generators ---
+// Valid, well-formed species preset.
 function goodRaw(biomeId) {
   return {
     label: 'Árbol de prueba',
@@ -58,14 +58,14 @@ function goodRaw(biomeId) {
     colorTerminal: '#86efac'
   };
 }
-// Preset con valores EXTREMOS y símbolos inválidos (debe acotarse).
+// Adversarial preset with EXTREME values and invalid symbols (must be clamped).
 function evilRaw() {
   return {
     label: 'X'.repeat(200),
     axiom: 'Fabc123;DROP TABLE',
     rules: { X: 'F[+X]'.repeat(40) + 'GGGhhh;;;', F: 'FF', Z: 'nope' },
     maxDepth: 99,
-    branchDepth: 1, // desincronizado a propósito
+    branchDepth: 1, // deliberately out of sync
     rootDepth: 42,
     angle: 999,
     segmentLength: -5,
@@ -91,11 +91,11 @@ function evilRaw() {
   const handler = mod.default;
 
   // ---------------------------------------------------------------
-  // R2 — Sanitizer y seguridad de gramáticas IA
+  // R2 — Sanitizer and AI L-System grammar safety bounds
   // ---------------------------------------------------------------
   section('R2', 'Sanitizer y seguridad de gramáticas IA');
   {
-    // Sanitizer directo: valores extremos acotados.
+    // Direct sanitizer test: extreme values are clamped within safety bounds.
     const s = validators.sanitizeSpeciesPreset(evilRaw(), 'FOREST');
     mark('R2', assert(s.maxDepth >= 2 && s.maxDepth <= 7, `maxDepth acotado (${s.maxDepth})`));
     mark('R2', assert(s.branchDepth === s.maxDepth, 'branchDepth sincronizado con maxDepth'));
@@ -110,11 +110,11 @@ function evilRaw() {
     mark('R2', assert(ruleBodies.every((r) => /^[FX+\-\[\]&]*$/.test(r)), 'reglas solo con alfabeto AI'));
     mark('R2', assert(ruleBodies.every((r) => r.length <= 28), 'reglas truncadas a 28 chars'));
     mark('R2', assert(Object.keys(s.rules).every((k) => k === 'F' || k === 'X'), 'claves de regla solo F/X'));
-    // CORAL_REEF fuerza rootDepth 0.
+    // CORAL_REEF always forces rootDepth = 0.
     const sReef = validators.sanitizeSpeciesPreset(goodRaw('CORAL_REEF'), 'CORAL_REEF');
     mark('R2', assert(sReef.rootDepth === 0, 'CORAL_REEF fuerza rootDepth=0'));
 
-    // Endpoint 200 con preset extremo -> acotado + id custom_*.
+    // Endpoint 200 with extreme preset -> clamped + custom_* id assigned.
     mod.setSpeciesGeneratorForTest(async () => evilRaw());
     rl.resetRateLimitForTest();
     let res = mockRes();
@@ -126,26 +126,26 @@ function evilRaw() {
     mark('R2', assert(sp && sp.biomeId === 'FOREST', 'species.biomeId asignado'));
     mark('R2', assert(sp && sp.maxDepth <= 7 && sp.branchDepth === sp.maxDepth, 'species acotada y sincronizada'));
 
-    // Endpoint 200 con preset bueno.
+    // Endpoint 200 with valid preset.
     mod.setSpeciesGeneratorForTest(async ({ biomeId }) => goodRaw(biomeId));
     rl.resetRateLimitForTest();
     res = mockRes();
     await handler(mockReq({ body: { prompt: 'árbol llorón dorado', biomeId: 'FOREST' } }), res);
     mark('R2', assert(res.statusCode === 200 && res.json.species, 'POST con preset bueno responde 200'));
 
-    // Body inválido -> 400 (prompt demasiado corto).
+    // Invalid body -> 400 (prompt too short).
     rl.resetRateLimitForTest();
     res = mockRes();
     await handler(mockReq({ body: { prompt: 'ab', biomeId: 'FOREST' } }), res);
     mark('R2', assert(res.statusCode === 400, 'prompt < 3 chars responde 400'));
 
-    // Body inválido -> 400 (bioma desconocido).
+    // Invalid body -> 400 (unknown biome).
     rl.resetRateLimitForTest();
     res = mockRes();
     await handler(mockReq({ body: { prompt: 'algo válido', biomeId: 'MARTE' } }), res);
     mark('R2', assert(res.statusCode === 400, 'bioma inválido responde 400'));
 
-    // Generador que devuelve basura total -> el sanitizer salva con defaults -> 200.
+    // Garbage LLM output -> sanitizer rescues with safe defaults -> 200.
     mod.setSpeciesGeneratorForTest(async () => ({ nada: true }));
     rl.resetRateLimitForTest();
     res = mockRes();
@@ -156,7 +156,7 @@ function evilRaw() {
   }
 
   // ---------------------------------------------------------------
-  // R3 — Resiliencia (503 sin key ni mock) + rate limit (429)
+  // R3 — Resilience (503 without key or mock) + rate limit (429)
   // ---------------------------------------------------------------
   section('R3', 'Resiliencia y Rate Limit del endpoint IA');
   {
@@ -171,7 +171,7 @@ function evilRaw() {
     mark('R3', assert(res.statusCode === 503, 'sin key ni mock responde 503'));
     mark('R3', assert(res.json && res.json.error === 'Generador IA no configurado', '503 con mensaje claro'));
 
-    // Rate limit: 6 req/min. El 7º -> 429.
+    // Rate limit: 6 req/min. The 7th request -> 429.
     mod.setSpeciesGeneratorForTest(async ({ biomeId }) => goodRaw(biomeId));
     rl.resetRateLimitForTest();
     const codes = [];
@@ -184,7 +184,7 @@ function evilRaw() {
     mark('R3', assert(codes.slice(0, 6).every((c) => c === 200), 'primeras 6 generaciones responden 200'));
     mark('R3', assert(codes.includes(429), 'al superar 6/min responde 429'));
 
-    // Método no permitido -> 405.
+    // Disallowed HTTP method -> 405.
     rl.resetRateLimitForTest();
     res = mockRes();
     await handler(mockReq({ method: 'GET' }), res);
@@ -194,7 +194,7 @@ function evilRaw() {
   }
 
   // ---------------------------------------------------------------
-  // R4 — Especies custom en simulación y serialización
+  // R4 — Custom species in simulation and scene serialization
   // ---------------------------------------------------------------
   section('R4', 'Especies custom en simulación y serialización');
   {
@@ -211,7 +211,7 @@ function evilRaw() {
     appState.activeBiomeId = 'FOREST';
     sim.reset('FOREST');
 
-    // Especie custom (como la devolvería el backend).
+    // Custom species preset (matching backend response format).
     const custom = {
       id: 'custom_abc123',
       biomeId: 'FOREST',
@@ -237,7 +237,7 @@ function evilRaw() {
       colorTerminal: '#86efac'
     };
 
-    // register + defaults seguros.
+    // Register custom species and verify normalized safe defaults.
     const ok = w.Ecosystems.registerCustomSpecies('FOREST', custom);
     mark('R4', assert(ok === true, 'registerCustomSpecies devuelve true'));
     const stored = w.Ecosystems.getSpecies('custom_abc123');
@@ -246,13 +246,13 @@ function evilRaw() {
       'anchorSubstrates por bioma rellenado'));
     mark('R4', assert(stored && stored.isCustom === true, 'especie marcada isCustom'));
 
-    // getSpeciesByBiome devuelve nativas (2) + custom.
+    // getSpeciesByBiome returns native (2) + custom species.
     const list = w.Ecosystems.getSpeciesByBiome('FOREST');
     const ids = list.map((s) => s.id);
     mark('R4', assert(ids.includes('forest_pioneer') && ids.includes('forest_canopy'), 'incluye 2 especies nativas'));
     mark('R4', assert(ids.includes('custom_abc123'), 'incluye la especie custom'));
 
-    // spawn + tick -> genera segmentos.
+    // Spawn + tick -> generates growth segments.
     const plant = sim.spawnPlant(480, 300, 'custom_abc123');
     mark('R4', assert(plant && plant.speciesId === 'custom_abc123', 'spawnPlant crea la planta custom'));
     for (let i = 0; i < 12; i++) sim.runTick(0.25);
@@ -260,13 +260,13 @@ function evilRaw() {
     console.log(`  segmentos tras 12 ticks: ${segs}`);
     mark('R4', assert(segs > 0, 'la especie custom genera segmentos en runTick'));
 
-    // exportScene incluye la definición custom usada.
+    // exportScene includes active custom species definitions.
     const scene = sim.exportScene();
     mark('R4', assert(Array.isArray(scene.customSpecies) && scene.customSpecies.length === 1,
       'exportScene incluye customSpecies usadas'));
     mark('R4', assert(scene.customSpecies[0].id === 'custom_abc123', 'customSpecies con el id correcto'));
 
-    // Round-trip: limpiar y reimportar.
+    // Round-trip: clear custom registry and re-import scene.
     w.Ecosystems.clearCustomSpecies();
     mark('R4', assert(!w.Ecosystems.getSpecies('custom_abc123'), 'clearCustomSpecies elimina la especie'));
 
@@ -281,14 +281,14 @@ function evilRaw() {
   }
 
   // ---------------------------------------------------------------
-  // R5 — ApiClient.generateSpecies (mensajes en español) + UI modal/sonda
+  // R5 — ApiClient.generateSpecies (Spanish UX messages) + AI modal & Cell Probe
   // ---------------------------------------------------------------
   section('R5', 'ApiClient IA + UIManager modal y sonda');
   {
     const { bootSimWorld } = require('./harness.cjs');
     const w = bootSimWorld();
 
-    // ApiClient: degradación cuando no hay backend / IA.
+    // ApiClient: graceful degradation when backend or AI is unavailable.
     const api = new w.ApiClient('');
     let r = await api.generateSpecies({ prompt: 'algo', biomeId: 'FOREST' });
     mark('R5', assert(r && r.ok === false, 'generateSpecies offline degrada sin lanzar'));
@@ -296,18 +296,18 @@ function evilRaw() {
     r = await api.generateSpecies({ prompt: 'algo', biomeId: 'FOREST' });
     mark('R5', assert(r && r.ok === false && /no configurado/.test(r.error), 'aiEnabled=false -> mensaje claro'));
 
-    // Mensajes por status en español.
+    // User-facing Spanish error messages by HTTP status.
     mark('R5', assert(api._messageForAiStatus(400).includes('válida'), 'mensaje 400 en español'));
     mark('R5', assert(api._messageForAiStatus(429).includes('Demasiadas'), 'mensaje 429 en español'));
     mark('R5', assert(api._messageForAiStatus(503).includes('no configurado'), 'mensaje 503 en español'));
 
-    // checkHealth mapea aiSpecies -> aiEnabled.
+    // checkHealth maps features.aiSpecies -> aiEnabled.
     const api2 = new w.ApiClient('');
     api2._fetch = async () => ({ ok: true, status: 200, data: { ok: true, dbConfigured: true, features: { gallery: true, aiSpecies: true } } });
     await api2.checkHealth();
     mark('R5', assert(api2.aiEnabled === true, 'checkHealth guarda aiEnabled desde features.aiSpecies'));
 
-    // UIManager: construye modal de IA + sonda sin errores.
+    // UIManager: constructs AI modal and Cell Probe without throwing.
     const appState = new w.AppState();
     const envGrid = new w.EnvironmentGrid();
     const lsystemEngine = new w.LSystemEngine();
@@ -330,17 +330,17 @@ function evilRaw() {
     } catch (e) { modalOk = false; console.error('  modal error:', e); }
     mark('R5', assert(modalOk, 'construir el modal de IA no lanza'));
 
-    // refreshAiAvailability deshabilita el botón sin IA.
+    // refreshAiAvailability disables AI button when backend/AI is unavailable.
     uiApi.isAvailable = false; uiApi.aiEnabled = false;
     ui.refreshAiAvailability();
     mark('R5', assert(ui.refs.aiSpeciesBtn.disabled === true, 'botón IA deshabilitado sin backend/IA'));
 
-    // Sonda: dentro y fuera del canvas.
+    // Cell Probe: inside and outside canvas boundaries.
     let probeOk = true;
     try {
-      ui.updateProbe(100, 500); // dentro
+      ui.updateProbe(100, 500); // inside canvas
       const inside = ui.refs.probeBody.innerHTML;
-      ui.updateProbe(-10, 500); // fuera
+      ui.updateProbe(-10, 500); // outside canvas
       const outside = ui.refs.probeBody.innerHTML;
       mark('R5', assert(/Sustrato/.test(inside), 'sonda muestra Sustrato dentro del canvas'));
       mark('R5', assert(/cursor/.test(outside), 'sonda indica mover el cursor fuera del canvas'));

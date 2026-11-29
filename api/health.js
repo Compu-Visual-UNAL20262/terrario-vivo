@@ -1,7 +1,7 @@
 // @owner Ángel
 // GET /api/health
-// Endpoint de salud. Siempre responde sin tocar la base de datos para que
-// `vercel dev` confirme que las funciones serverless están activas.
+// Health check endpoint. Always responds without touching the database so
+// `vercel dev` and the frontend can confirm serverless functions are live.
 
 /**
  * @param {import('http').IncomingMessage & { method?: string }} req

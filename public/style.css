@@ -1,17 +1,17 @@
 /* @owner Ariadna */
-/* Identidad visual CLARA — Neo-Brutalista / Pixel-Art. */
-/* Fondo claro, tarjetas blancas con borde negro sólido y sombra dura. */
+/* LIGHT visual identity — Neo-Brutalist / Pixel-Art theme. */
+/* Light background, crisp white cards with solid black borders and hard shadows. */
 
 :root {
-  --bg: #e6f4fc;            /* fondo general claro */
-  --ink: #1a1a1a;          /* tinta / borde / texto */
-  --card: #ffffff;         /* tarjetas */
-  --metric-bg: #f1f5f9;    /* cajas de métricas crema/celeste */
-  --accent: #facc15;       /* amarillo cálido (activo/destacado) */
-  --positive: #4ade80;     /* verde brillante (Semilla, Play) */
-  --danger: #fb7185;       /* coral (Reset, Obstáculo) */
-  --danger-soft: #fda4af;  /* coral claro */
-  --muted: #475569;        /* etiquetas atenuadas */
+  --bg: #e6f4fc;            /* general light sky backdrop */
+  --ink: #1a1a1a;          /* primary ink / border / text */
+  --card: #ffffff;         /* card surfaces */
+  --metric-bg: #f1f5f9;    /* pale slate metric tiles */
+  --accent: #facc15;       /* warm yellow (active/highlighted state) */
+  --positive: #4ade80;     /* bright green (Seed, Play, Publish) */
+  --danger: #fb7185;       /* coral red (Reset, Obstacle, Close) */
+  --danger-soft: #fda4af;  /* soft coral */
+  --muted: #475569;        /* muted secondary labels */
   --radius: 6px;
   --shadow: 3px 3px 0px var(--ink);
   --shadow-btn: 2px 2px 0px var(--ink);
@@ -42,7 +42,7 @@ body {
   min-height: 100vh;
 }
 
-/* Contenedor del canvas de p5 */
+/* p5.js canvas container */
 #canvas-root {
   width: 960px;
   height: 600px;
@@ -58,7 +58,7 @@ body {
   display: block;
 }
 
-/* Panel HUD lateral */
+/* Sidebar HUD panel */
 #hud-root {
   flex: 0 0 320px;
   max-width: 340px;
@@ -68,10 +68,10 @@ body {
   gap: 16px;
   max-height: calc(100vh - 48px);
   overflow-y: auto;
-  padding: 2px 4px 2px 2px; /* espacio para que la sombra no se corte */
+  padding: 2px 4px 2px 2px; /* breathing room so hard shadows are not clipped */
 }
 
-/* Tarjeta neo-brutalista */
+/* Neo-Brutalist card */
 .hud-section {
   background: var(--card);
   border: 2px solid var(--ink);
@@ -122,7 +122,7 @@ select {
   cursor: pointer;
 }
 
-/* Sliders con acento */
+/* Accent-colored sliders */
 input[type="range"] {
   accent-color: var(--accent);
 }
@@ -144,7 +144,7 @@ input[type="range"] {
   gap: 8px;
 }
 
-/* Botón base neo-brutalista */
+/* Base Neo-Brutalist button */
 .hud-btn {
   flex: 1 1 auto;
   background: var(--card);
@@ -163,19 +163,19 @@ input[type="range"] {
   filter: brightness(0.97);
 }
 
-/* Efecto pulsado: se desplaza 2px,2px y "aplasta" la sombra */
+/* Pressed effect: shifts (2px, 2px) and flattens hard shadow */
 .hud-btn:active {
   transform: translate(2px, 2px);
   box-shadow: 0px 0px 0px var(--ink);
 }
 
-/* Estado activo / seleccionado -> amarillo */
+/* Active / selected state -> warm yellow */
 .hud-btn.active {
   background: var(--accent);
   color: var(--ink);
 }
 
-/* Variantes semánticas */
+/* Semantic color variants */
 .hud-btn.positive {
   background: var(--positive);
   color: var(--ink);
@@ -190,7 +190,7 @@ input[type="range"] {
   background: var(--danger);
 }
 
-/* Un botón activo mantiene el amarillo aunque sea positive/danger */
+/* Active state always wins with yellow highlight over positive/danger variants */
 .hud-btn.positive.active,
 .hud-btn.danger.active {
   background: var(--accent);
@@ -212,7 +212,7 @@ input[type="range"] {
   accent-color: var(--accent);
 }
 
-/* Métricas */
+/* Metrics grid */
 .hud-metrics {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -262,7 +262,7 @@ input[type="range"] {
   padding: 7px 9px;
 }
 
-/* --- Inspector de Gramática L-System --- */
+/* --- Live L-System Grammar Inspector --- */
 .hud-grammar {
   display: flex;
   flex-direction: column;
@@ -313,7 +313,7 @@ input[type="range"] {
 
 .grammar-rules {
   margin: 0;
-  background: #0f172a;      /* bloque de código oscuro para contraste */
+  background: #0f172a;      /* dark code block for high contrast */
   color: #e2e8f0;
   border: 2px solid var(--ink);
   border-radius: 4px;
@@ -345,11 +345,11 @@ input[type="range"] {
   font-variant-numeric: tabular-nums;
 }
 
-.g-badge.g-grow { background: #dcfce7; }   /* verde suave: crecidos/bifurcados */
-.g-badge.g-shade { background: #fef9c3; }  /* amarillo: dormantes por sombra */
-.g-badge.g-coral { background: #ffe4e6; }  /* coral suave: sin nutrientes/bloqueados */
+.g-badge.g-grow { background: #dcfce7; }   /* soft green: grown/branched */
+.g-badge.g-shade { background: #fef9c3; }  /* pale yellow: dormant due to shade */
+.g-badge.g-coral { background: #ffe4e6; }  /* soft coral: starved or blocked */
 
-/* Botones de experimentos: una columna completa cada uno */
+/* Prebuilt experiment buttons: full-width stacked column */
 .hud-experiments {
   flex-direction: column;
 }
@@ -359,7 +359,7 @@ input[type="range"] {
   text-align: left;
 }
 
-/* Nota de galería offline */
+/* Offline gallery note */
 .gallery-online-note {
   font-style: italic;
 }
@@ -370,7 +370,7 @@ input[type="range"] {
   box-shadow: 1px 1px 0 var(--ink);
 }
 
-/* ================= Modal de Galería Comunitaria ================= */
+/* ================= Community Gallery Modal ================= */
 .gallery-overlay {
   position: fixed;
   inset: 0;
@@ -551,7 +551,7 @@ input[type="range"] {
   margin: 0 10px 10px;
 }
 
-/* Vista Publicar */
+/* Publish view */
 .gallery-publish {
   display: flex;
   flex-direction: column;
@@ -609,7 +609,7 @@ input[type="range"] {
   font-size: 11px;
 }
 
-/* ================= Generador de Especies con IA (Opción B) ================= */
+/* ================= AI Species Generator (Option B) ================= */
 .ai-species-field {
   display: flex;
   flex-direction: column;
@@ -618,7 +618,7 @@ input[type="range"] {
 
 .ai-species-btn {
   width: 100%;
-  background: var(--accent); /* amarillo #facc15 */
+  background: var(--accent); /* warm yellow #facc15 */
   font-weight: 800;
 }
 
@@ -786,7 +786,7 @@ input[type="range"] {
   color: #b91c1c;
 }
 
-/* ================= Sonda de Celda (probe) ================= */
+/* ================= Cell Probe ================= */
 .hud-probe {
   margin-top: 10px;
   background: var(--metric-bg);
@@ -823,7 +823,7 @@ input[type="range"] {
   font-weight: 600;
 }
 
-/* Responsive: apila el HUD debajo del canvas en pantallas estrechas. */
+/* Responsive: stack HUD below canvas on narrow viewports. */
 @media (max-width: 1340px) {
   #app-layout {
     flex-direction: column;
