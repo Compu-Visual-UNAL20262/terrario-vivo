@@ -34,7 +34,8 @@
 
       this.root.appendChild(this._section('🌱 Terrario Vivo', [
         this._biomeSelector(),
-        this._speciesSelector()
+        this._speciesSelector(),
+        this._aiSpeciesButton()
       ]));
 
       this.root.appendChild(this._section('🧬 Gramática L-System Activa', [
@@ -56,7 +57,7 @@
         this._slider('nutrientAvailability', 'Nutrientes', 0.0, 1.0, 0.05)
       ]));
 
-      this.root.appendChild(this._section('📊 Métricas', [this._metricsPanel()]));
+      this.root.appendChild(this._section('📊 Métricas', [this._metricsPanel(), this._cellProbe()]));
 
       if (CONFIG.FEATURES.GALLERY_ENABLED) {
         this.root.appendChild(this._section('🖼️ Galería', [this._galleryPanel()]));
@@ -64,7 +65,11 @@
 
       // Re-render de selectores reactivos cuando cambia el estado.
       this.appState.subscribe((_s, key) => {
-        if (key === 'activeBiomeId') { this._refreshSpeciesOptions(); this._refreshGrammar(); }
+        if (key === 'activeBiomeId') {
+          this._refreshSpeciesOptions();
+          this._refreshGrammar();
+          this._refreshAiModalBiome();
+        }
         if (key === 'activeSpeciesId') { this._syncSpeciesSelect(); this._refreshGrammar(); }
         if (key === 'activeTool') this._syncToolButtons();
       });
@@ -73,6 +78,7 @@
       this._refreshSpeciesOptions();
       this._syncToolButtons();
       this._refreshGrammar();
+      this.refreshAiAvailability();
     }
 
     // --- Builders ---
@@ -141,6 +147,269 @@
     _syncSpeciesSelect() {
       const sel = this.refs.speciesSelect;
       if (sel && this.appState.activeSpeciesId) sel.value = this.appState.activeSpeciesId;
+    }
+
+    // ================================================================
+    // Generador de especies con IA (Opción B)
+    // ================================================================
+    _biomeLongLabel(biomeId) {
+      return {
+        FOREST: 'Bosque Templado',
+        CORAL_REEF: 'Arrecife de Coral',
+        ARID_CAVE: 'Cueva Árida'
+      }[biomeId] || biomeId;
+    }
+
+    /** Chips de inspiración por bioma (rellenan el textarea al hacer clic). */
+    _aiInspirationChips(biomeId) {
+      const chips = {
+        FOREST: [
+          'Árbol llorón de ramas largas que caen suavemente y hojas doradas',
+          'Helecho denso y bajo que se abre en abanico hacia la luz',
+          'Arbusto espinoso compacto con raíces profundas'
+        ],
+        CORAL_REEF: [
+          'Coral abanico fino que se despliega contra la corriente',
+          'Coral ramificado grueso con pólipos brillantes',
+          'Coral látigo alto y delgado que ondea con el agua'
+        ],
+        ARID_CAVE: [
+          'Cactus columnar alto con pocas ramas y flor en la punta',
+          'Suculenta rastrera que se aferra a la roca',
+          'Arbusto del desierto con raíces muy profundas en busca de agua'
+        ]
+      };
+      return chips[biomeId] || chips.FOREST;
+    }
+
+    /** Botón "✨ Crear especie con IA" en la tarjeta principal. */
+    _aiSpeciesButton() {
+      const wrap = document.createElement('div');
+      wrap.className = 'hud-field ai-species-field';
+
+      const btn = document.createElement('button');
+      btn.className = 'hud-btn ai-species-btn';
+      btn.textContent = '✨ Crear especie con IA';
+      btn.addEventListener('click', () => this._openAiModal());
+      this.refs.aiSpeciesBtn = btn;
+
+      const note = document.createElement('p');
+      note.className = 'hud-note ai-species-note';
+      note.textContent = 'Configura GEMINI_API_KEY en Vercel para crear especies';
+      this.refs.aiSpeciesNote = note;
+
+      wrap.append(btn, note);
+      return wrap;
+    }
+
+    /** Habilita/inhabilita el botón de IA según backend + aiEnabled. */
+    refreshAiAvailability() {
+      const api = this.apiClient;
+      const enabled = Boolean(api && api.isAvailable && api.aiEnabled);
+      const { aiSpeciesBtn, aiSpeciesNote } = this.refs;
+      if (aiSpeciesBtn) {
+        aiSpeciesBtn.disabled = !enabled;
+        aiSpeciesBtn.classList.toggle('accent', enabled);
+      }
+      if (aiSpeciesNote) {
+        aiSpeciesNote.style.display = enabled ? 'none' : '';
+      }
+    }
+
+    /** Construye el modal de IA una sola vez (oculto por defecto). */
+    _ensureAiModal() {
+      if (this.refs.aiModal) return this.refs.aiModal;
+
+      const overlay = document.createElement('div');
+      overlay.id = 'ai-species-modal';
+      overlay.className = 'ai-overlay';
+      overlay.style.display = 'none';
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) this._closeAiModal();
+      });
+
+      const modal = document.createElement('div');
+      modal.className = 'ai-modal';
+
+      const header = document.createElement('div');
+      header.className = 'ai-header';
+      const title = document.createElement('h2');
+      title.className = 'ai-title';
+      title.textContent = '✨ Crear especie con IA';
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'ai-close';
+      closeBtn.textContent = '✕';
+      closeBtn.setAttribute('aria-label', 'Cerrar');
+      closeBtn.addEventListener('click', () => this._closeAiModal());
+      header.append(title, closeBtn);
+
+      const body = document.createElement('div');
+      body.className = 'ai-body';
+
+      // Indicador de bioma destino.
+      const biomeTag = document.createElement('div');
+      biomeTag.className = 'ai-biome-tag';
+      this.refs.aiBiomeTag = biomeTag;
+
+      // Textarea de descripción.
+      const taLabel = document.createElement('label');
+      taLabel.className = 'ai-label';
+      taLabel.textContent = 'Describe la especie que imaginas';
+      const textarea = document.createElement('textarea');
+      textarea.className = 'ai-textarea';
+      textarea.rows = 3;
+      textarea.maxLength = 240;
+      textarea.placeholder = 'Ej: Árbol llorón de ramas largas que caen suavemente y hojas doradas';
+      this.refs.aiTextarea = textarea;
+
+      // Chips de inspiración.
+      const chipsTitle = document.createElement('div');
+      chipsTitle.className = 'ai-subtitle';
+      chipsTitle.textContent = 'Inspiración rápida';
+      const chipsWrap = document.createElement('div');
+      chipsWrap.className = 'ai-chips';
+      this.refs.aiChips = chipsWrap;
+
+      // Botón generar + estado.
+      const genBtn = document.createElement('button');
+      genBtn.className = 'hud-btn accent ai-generate';
+      genBtn.textContent = '🧬 Generar especie';
+      genBtn.addEventListener('click', () => this._submitAiGenerate());
+      this.refs.aiGenerateBtn = genBtn;
+
+      const msg = document.createElement('p');
+      msg.className = 'ai-state';
+      this.refs.aiMsg = msg;
+
+      body.append(biomeTag, taLabel, textarea, chipsTitle, chipsWrap, genBtn, msg);
+      modal.append(header, body);
+      overlay.appendChild(modal);
+      document.body.appendChild(overlay);
+      this.refs.aiModal = overlay;
+      return overlay;
+    }
+
+    _refreshAiModalBiome() {
+      const biomeId = this.appState.activeBiomeId;
+      if (this.refs.aiBiomeTag) {
+        this.refs.aiBiomeTag.textContent = '🎯 Bioma destino: ' + this._biomeLongLabel(biomeId);
+      }
+      const chipsWrap = this.refs.aiChips;
+      if (chipsWrap) {
+        chipsWrap.innerHTML = '';
+        this._aiInspirationChips(biomeId).forEach((txt) => {
+          const chip = document.createElement('button');
+          chip.className = 'ai-chip';
+          chip.type = 'button';
+          chip.textContent = txt;
+          chip.addEventListener('click', () => {
+            if (this.refs.aiTextarea) this.refs.aiTextarea.value = txt;
+          });
+          chipsWrap.appendChild(chip);
+        });
+      }
+    }
+
+    _openAiModal() {
+      const api = this.apiClient;
+      if (!api || !api.isAvailable || !api.aiEnabled) return; // degradación
+      this._ensureAiModal().style.display = 'flex';
+      if (this.refs.aiMsg) this.refs.aiMsg.textContent = '';
+      if (this.refs.aiGenerateBtn) {
+        this.refs.aiGenerateBtn.disabled = false;
+        this.refs.aiGenerateBtn.textContent = '🧬 Generar especie';
+      }
+      this._refreshAiModalBiome();
+      if (this.refs.aiTextarea && this.refs.aiTextarea.focus) this.refs.aiTextarea.focus();
+    }
+
+    _closeAiModal() {
+      if (this.refs.aiModal) this.refs.aiModal.style.display = 'none';
+    }
+
+    /** Envía la descripción al backend, registra la especie y la selecciona. */
+    _submitAiGenerate() {
+      const api = this.apiClient;
+      const textarea = this.refs.aiTextarea;
+      const btn = this.refs.aiGenerateBtn;
+      const msg = this.refs.aiMsg;
+      if (!api || !textarea) return;
+
+      const prompt = (textarea.value || '').trim();
+      if (prompt.length < 3) {
+        if (msg) msg.textContent = 'Describe la especie con al menos 3 caracteres.';
+        return;
+      }
+      const biomeId = this.appState.activeBiomeId;
+
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ Sintetizando gramática...'; }
+      if (msg) { msg.textContent = ''; msg.classList.remove('error'); }
+
+      api.generateSpecies({ prompt, biomeId }).then((res) => {
+        if (btn) { btn.disabled = false; btn.textContent = '🧬 Generar especie'; }
+        if (!res || res.ok === false || !res.species) {
+          if (msg) {
+            msg.classList.add('error');
+            msg.textContent = (res && res.error) || 'No se pudo generar la especie.';
+          }
+          return;
+        }
+        const species = res.species;
+        const ok = global.Ecosystems?.registerCustomSpecies?.(biomeId, species);
+        if (!ok) {
+          if (msg) { msg.classList.add('error'); msg.textContent = 'La especie no pudo registrarse.'; }
+          return;
+        }
+        // Refresca el selector, selecciona la nueva especie y activa SEED.
+        this._refreshSpeciesOptions();
+        this.appState.activeSpeciesId = species.id;
+        this._syncSpeciesSelect();
+        this.appState.activeTool = CONFIG.TOOLS.SEED;
+        this._refreshGrammar();
+        this._closeAiModal();
+      });
+    }
+
+    // --- Sonda Ambiental bajo el cursor ---
+    _cellProbe() {
+      const wrap = document.createElement('div');
+      wrap.className = 'hud-probe';
+      const title = document.createElement('div');
+      title.className = 'probe-title';
+      title.textContent = '🔎 Sonda de Celda';
+      const body = document.createElement('div');
+      body.className = 'probe-body';
+      body.textContent = 'Mueve el cursor sobre el canvas';
+      this.refs.probeBody = body;
+      wrap.append(title, body);
+      return wrap;
+    }
+
+    /**
+     * Actualiza la Sonda de Celda con la celda bajo el cursor. Llamada desde el
+     * bucle de dibujo con las coordenadas de ratón de p5.
+     * @param {number} mx @param {number} my
+     */
+    updateProbe(mx, my) {
+      const host = this.refs.probeBody;
+      if (!host) return;
+      const inside = mx >= 0 && mx < CONFIG.CANVAS_WIDTH && my >= 0 && my < CONFIG.CANVAS_HEIGHT;
+      if (!inside) {
+        host.innerHTML = '<span class="probe-empty">Mueve el cursor sobre el canvas</span>';
+        return;
+      }
+      const cell = this.simEngine.envGrid.getCellAt(mx, my);
+      if (!cell) {
+        host.innerHTML = '<span class="probe-empty">—</span>';
+        return;
+      }
+      const light = Math.round(Math.max(0, Math.min(1, cell.light)) * 100);
+      const nutrients = Math.round(Math.max(0, Math.min(1, cell.nutrients)) * 100);
+      const substrate = cell.isObstacle ? 'ROCK' : cell.substrateType;
+      host.innerHTML =
+        `<div class="probe-row"><span>Sustrato</span><b>${substrate}</b></div>` +
+        `<div class="probe-row"><span>Luz</span><b>${light}%</b></div>` +
+        `<div class="probe-row"><span>Nutrientes</span><b>${nutrients}%</b></div>`;
     }
 
     // --- Inspector de Gramática L-System en vivo (Actividad 1) ---

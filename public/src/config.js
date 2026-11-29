@@ -63,7 +63,7 @@
     // --- Feature flags ---
     FEATURES: {
       GALLERY_ENABLED: true,
-      AI_SPECIES_ENABLED: false
+      AI_SPECIES_ENABLED: true
     }
   };
 

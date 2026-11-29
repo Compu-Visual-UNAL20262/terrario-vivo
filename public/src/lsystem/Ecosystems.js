@@ -241,13 +241,51 @@
 
     /**
      * Registra una especie custom (gancho Opción B). No muta los presets base.
+     * Normaliza valores por defecto seguros antes de congelar:
+     *   - branchDepth = maxDepth (sincronizado con el motor v3.1).
+     *   - rootDepth=0 forzado en CORAL_REEF (los corales no echan raíces).
+     *   - anchorSubstrates por bioma si viene vacío.
      * @param {string} biomeId
      * @param {object} preset  SpeciesPreset validado por el backend.
      * @returns {boolean} true si se registró.
      */
     registerCustomSpecies(biomeId, preset) {
       if (!DATA[biomeId] || !preset || !preset.id) return false;
-      customRegistry[preset.id] = Object.freeze({ ...preset, biomeId });
+
+      const maxDepth = preset.maxDepth ?? preset.branchDepth ?? 4;
+      let rootDepth = preset.rootDepth ?? 0;
+      if (biomeId === 'CORAL_REEF') rootDepth = 0;
+
+      // Sustratos de anclaje por bioma (coherente con EnvironmentGrid).
+      const ANCHORS = {
+        FOREST: ['SOIL'],
+        CORAL_REEF: ['REEF', 'ROCK'],
+        ARID_CAVE: ['SAND', 'ROCK']
+      };
+      const anchorSubstrates =
+        Array.isArray(preset.anchorSubstrates) && preset.anchorSubstrates.length
+          ? preset.anchorSubstrates.slice()
+          : (ANCHORS[biomeId] || ['SOIL']);
+
+      const normalized = {
+        // Defaults seguros si el preset viene incompleto.
+        flowAlignment: 'none',
+        terminal: 'leaf',
+        branchProb: 0.5,
+        minLight: 0.2,
+        energyCost: 0.02,
+        rootCost: 0.02,
+        growthIntervalTicks: 1,
+        segmentOpacity: 0.2,
+        ...preset,
+        biomeId,
+        maxDepth,
+        branchDepth: maxDepth,
+        rootDepth,
+        anchorSubstrates,
+        isCustom: true
+      };
+      customRegistry[preset.id] = Object.freeze(normalized);
       return true;
     },
 

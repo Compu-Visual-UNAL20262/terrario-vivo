@@ -72,8 +72,9 @@ function setup() {
 
   // --- Sondeo de backend (no bloquea; degrada con elegancia) ---
   apiClient.checkHealth().then(() => {
-    // Refresca el estado visual de los botones de Galería.
+    // Refresca el estado visual de los botones de Galería e IA.
     uiManager.refreshGalleryAvailability && uiManager.refreshGalleryAvailability();
+    uiManager.refreshAiAvailability && uiManager.refreshAiAvailability();
 
     // Carga automática por ?id= (galería): solo si hay backend disponible y no
     // se cargó ya una escena desde el hash.
@@ -120,8 +121,9 @@ function draw() {
     brushTool.drawCursor(mouseX, mouseY);
   }
 
-  // 6. sincronizar HUD
+  // 6. sincronizar HUD + sonda ambiental bajo el cursor
   uiManager.sync();
+  uiManager.updateProbe(mouseX, mouseY);
 }
 
 // --- Filtro de eventos: solo delega cuando el evento es sobre el canvas ---

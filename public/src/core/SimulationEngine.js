@@ -395,6 +395,21 @@
     // Serialización (escena v1)
     // ------------------------------------------------------------------
     exportScene() {
+      // Recolecta las definiciones de especies custom usadas por las plantas
+      // actuales (round-trip Opción B). Deduplica por speciesId.
+      const customSpecies = [];
+      const seenCustom = new Set();
+      for (const p of this.plants) {
+        const sp = p.speciesId;
+        if (!sp || seenCustom.has(sp)) continue;
+        const preset = global.Ecosystems?.getSpecies?.(sp);
+        if (preset && preset.isCustom) {
+          seenCustom.add(sp);
+          // Copia plana (los presets custom están congelados).
+          customSpecies.push({ ...preset });
+        }
+      }
+
       return {
         version: 1,
         biomeId: this.appState.activeBiomeId,
@@ -404,7 +419,7 @@
           y: p.y,
           speciesId: p.speciesId
         })),
-        customSpecies: [] // reservado para Opción B
+        customSpecies
       };
     }
 

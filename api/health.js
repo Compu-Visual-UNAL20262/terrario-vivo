@@ -16,7 +16,7 @@ export default function handler(req, res) {
   }
 
   const hasDatabase = Boolean(process.env.DATABASE_URL);
-  const aiEnabled = Boolean(process.env.AI_PROVIDER_API_KEY);
+  const aiEnabled = Boolean(process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY);
 
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/json');

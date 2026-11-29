@@ -15,6 +15,7 @@
       this.baseUrl = baseUrl.replace(/\/$/, '');
       this.isAvailable = false;
       this.dbConfigured = false;
+      this.aiEnabled = false;
       this._checked = false;
     }
 
@@ -45,10 +46,12 @@
         const r = await this._fetch('/api/health', { timeout: 2500 });
         this.isAvailable = Boolean(r.ok && r.data && r.data.ok);
         this.dbConfigured = Boolean(this.isAvailable && r.data.dbConfigured);
+        this.aiEnabled = Boolean(this.isAvailable && r.data.features && r.data.features.aiSpecies);
         return this.isAvailable ? r.data : null;
       } catch {
         this.isAvailable = false;
         this.dbConfigured = false;
+        this.aiEnabled = false;
         return null;
       }
     }
@@ -116,17 +119,49 @@
       }
     }
 
-    /** Genera una especie custom (Opción B). */
+    /**
+     * Genera una especie custom (Opción B). Nunca lanza.
+     * Maneja 400 / 429 / 503 con mensajes legibles en español.
+     * @returns {Promise<{ok:boolean, species?:object, error?:string, status?:number}>}
+     */
     async generateSpecies({ prompt, biomeId }) {
-      if (!this.isAvailable) return this._unavailable();
+      if (!this.isAvailable) {
+        return { ok: false, error: 'Backend no disponible (modo local).' };
+      }
+      if (!this.aiEnabled) {
+        return { ok: false, error: 'Generador IA no configurado en el servidor.' };
+      }
       try {
         const r = await this._fetch('/api/generate-species', {
           method: 'POST',
-          body: { prompt, biomeId }
+          body: { prompt, biomeId },
+          timeout: 30_000
         });
-        return r.data ?? this._unavailable();
+        if (!r.ok) {
+          return {
+            ok: false,
+            status: r.status,
+            error: this._messageForAiStatus(r.status, r.data),
+            details: r.data && r.data.details
+          };
+        }
+        if (r.data && r.data.species) return { ok: true, species: r.data.species };
+        return { ok: false, error: 'Respuesta inesperada del generador IA.' };
       } catch {
-        return this._unavailable();
+        return { ok: false, error: 'No se pudo contactar al generador IA.' };
+      }
+    }
+
+    /** Traduce un status del endpoint de IA a un mensaje legible en español. */
+    _messageForAiStatus(status, data) {
+      switch (status) {
+        case 400: return 'La descripción no es válida (3 a 240 caracteres).';
+        case 429: return 'Demasiadas generaciones. Espera un momento.';
+        case 503: return 'Generador IA no configurado en el servidor.';
+        case 502: return 'El generador IA no respondió. Intenta de nuevo.';
+        default:
+          if (data && typeof data.error === 'string') return data.error;
+          return `Error del generador IA (${status}).`;
       }
     }
   }
