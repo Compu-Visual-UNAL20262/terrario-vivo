@@ -27,43 +27,73 @@
       this.root = document.getElementById('hud-root');
       this.refs = {}; // DOM references updated during live sync
       this._built = false;
+      this._activeHudTab = 'control';
+      this._tabSections = { control: [], grammar: [] };
+      this._toastTimer = null;
+      this._onKeyDown = (e) => this.handleKeyDown(e);
     }
 
-    /** Builds the HUD DOM tree once. */
+    /** Builds the HUD DOM tree, under-canvas quick dock, and keyboard shortcuts once. */
     build() {
       if (this._built || !this.root) return;
       this.root.innerHTML = '';
 
-      this.root.appendChild(this._section('🌱 Terrario Vivo', [
+      // Sticky 2-tab switcher inside #hud-root so sidebar matches 600px canvas height cleanly.
+      this.root.appendChild(this._buildHudTabs());
+
+      const SLIDER_TOOLTIPS = {
+        growthSpeed: 'Ajusta el ritmo biológico de ticks por segundo sin alterar las reglas ecológicas.',
+        tropismStrength: 'Controla cuánto curvan tallos, corales y raíces hacia la luz, corriente o abono.',
+        nutrientAvailability: 'Define la regeneración natural de nutrientes en suelo, arena y agua marina.'
+      };
+
+      const secSpecies = this._section('🌱 Terrario Vivo', [
         this._biomeSelector(),
         this._speciesSelector(),
         this._aiSpeciesButton()
-      ]));
+      ], 'control');
 
-      this.root.appendChild(this._section('🧬 Gramática L-System Activa', [
+      const secParams = this._section('🎚️ Parámetros', [
+        this._slider('growthSpeed', 'Velocidad', 0.25, 2.0, 0.05, SLIDER_TOOLTIPS.growthSpeed),
+        this._slider('tropismStrength', 'Tropismo', 0.0, 1.0, 0.05, SLIDER_TOOLTIPS.tropismStrength),
+        this._slider('nutrientAvailability', 'Nutrientes', 0.0, 1.0, 0.05, SLIDER_TOOLTIPS.nutrientAvailability)
+      ], 'control');
+
+      const secMetrics = this._section('📊 Métricas', [
+        this._metricsPanel(),
+        this._cellProbe()
+      ], 'control');
+
+      const secGrammar = this._section('🧬 Gramática L-System Activa', [
         this._grammarInspector()
-      ]));
+      ], 'grammar');
 
-      this.root.appendChild(this._section('🧪 Experimentos', [this._experimentButtons()]));
+      const secExperiments = this._section('🧪 Experimentos', [
+        this._experimentButtons()
+      ], 'grammar');
 
-      this.root.appendChild(this._section('🖌️ Pinceles', [this._toolButtons()]));
+      const secTools = this._section('🖌️ Pinceles', [
+        this._toolButtons()
+      ], 'grammar');
 
-      this.root.appendChild(this._section('⏯️ Simulación', [
+      const secSim = this._section('⏯️ Simulación', [
         this._simControls(),
         this._heatmapToggle()
-      ]));
+      ], 'grammar');
 
-      this.root.appendChild(this._section('🎚️ Parámetros', [
-        this._slider('growthSpeed', 'Velocidad', 0.25, 2.0, 0.05),
-        this._slider('tropismStrength', 'Tropismo', 0.0, 1.0, 0.05),
-        this._slider('nutrientAvailability', 'Nutrientes', 0.0, 1.0, 0.05)
-      ]));
-
-      this.root.appendChild(this._section('📊 Métricas', [this._metricsPanel(), this._cellProbe()]));
+      [secSpecies, secParams, secMetrics, secGrammar, secExperiments, secTools, secSim].forEach((s) => {
+        this.root.appendChild(s);
+      });
 
       if (CONFIG.FEATURES.GALLERY_ENABLED) {
-        this.root.appendChild(this._section('🖼️ Galería', [this._galleryPanel()]));
+        const secGallery = this._section('🖼️ Galería', [this._galleryPanel()], 'grammar');
+        this.root.appendChild(secGallery);
       }
+
+      // Build horizontal quick-control bar directly beneath #canvas-root.
+      this._buildQuickBar();
+      this._ensureToastHost();
+      this._bindShortcuts();
 
       // Sync reactive UI controls whenever AppState changes.
       this.appState.subscribe((_s, key) => {
@@ -74,24 +104,260 @@
         }
         if (key === 'activeSpeciesId') { this._syncSpeciesSelect(); this._refreshGrammar(); }
         if (key === 'activeTool') this._syncToolButtons();
+        if (key === 'showHeatmap') this._syncHeatmapControls();
+        if (key === 'isPaused') this._syncPlayButtons();
       });
 
       this._built = true;
+      this.switchHudTab('control');
       this._refreshSpeciesOptions();
       this._syncToolButtons();
+      this._syncHeatmapControls();
+      this._syncPlayButtons();
       this._refreshGrammar();
       this.refreshAiAvailability();
     }
 
     // --- DOM Builders ---
-    _section(title, children) {
+    _section(title, children, tabGroup = 'control') {
       const sec = document.createElement('section');
       sec.className = 'hud-section';
+      sec.dataset.tabGroup = tabGroup;
       const h = document.createElement('h3');
       h.textContent = title;
       sec.appendChild(h);
       children.forEach((c) => c && sec.appendChild(c));
+      if (this._tabSections[tabGroup]) this._tabSections[tabGroup].push(sec);
       return sec;
+    }
+
+    /** Builds the compact 2-tab switcher (Control / Grammar & Info) at top of #hud-root. */
+    _buildHudTabs() {
+      const bar = document.createElement('div');
+      bar.className = 'hud-tabs';
+      const tabs = [
+        ['control', '🎛️ Control'],
+        ['grammar', '🧬 Gramática & Info']
+      ];
+      this.refs.hudTabs = {};
+      tabs.forEach(([id, label]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hud-tab-btn' + (id === this._activeHudTab ? ' active' : '');
+        btn.textContent = label;
+        btn.addEventListener('click', () => this.switchHudTab(id));
+        this.refs.hudTabs[id] = btn;
+        bar.appendChild(btn);
+      });
+      return bar;
+    }
+
+    /** Switches visible sidebar tab while keeping all DOM nodes mounted for live sync. */
+    switchHudTab(tabId) {
+      if (!this._tabSections[tabId]) return;
+      this._activeHudTab = tabId;
+      Object.entries(this.refs.hudTabs || {}).forEach(([k, btn]) => {
+        btn.classList.toggle('active', k === tabId);
+      });
+      Object.entries(this._tabSections).forEach(([group, list]) => {
+        const hide = group !== tabId;
+        list.forEach((sec) => {
+          sec.classList.toggle('hud-tab-hidden', hide);
+          sec.style.display = hide ? 'none' : '';
+        });
+      });
+    }
+
+    /** Builds the horizontal quick-action toolbar mounted right below #canvas-root. */
+    _buildQuickBar() {
+      const bar = document.createElement('nav');
+      bar.id = 'quick-bar';
+      bar.className = 'quick-bar';
+      bar.setAttribute('aria-label', 'Barra de control rápido');
+
+      // 1. Playback group (Play/Pause, Step, Reset)
+      const simGrp = document.createElement('div');
+      simGrp.className = 'qb-group';
+
+      const qPlay = document.createElement('button');
+      qPlay.type = 'button';
+      qPlay.className = 'hud-btn qb-btn positive';
+      qPlay.title = 'Pausar o reanudar la simulación [Espacio]';
+      qPlay.addEventListener('click', () => {
+        this.simEngine.setPaused(!this.appState.isPaused);
+        this._syncPlayButtons();
+      });
+      this.refs.quickPlayBtn = qPlay;
+
+      const qStep = document.createElement('button');
+      qStep.type = 'button';
+      qStep.className = 'hud-btn qb-btn';
+      qStep.textContent = '⏭️ Step';
+      qStep.title = 'Avanzar exactamente 1 tick biológico';
+      qStep.addEventListener('click', () => this.simEngine.stepOnce());
+
+      const qReset = document.createElement('button');
+      qReset.type = 'button';
+      qReset.className = 'hud-btn qb-btn danger';
+      qReset.textContent = '🔄 Reset';
+      qReset.title = 'Reiniciar el bioma actual [R]';
+      qReset.addEventListener('click', () => {
+        this.simEngine.reset(this.appState.activeBiomeId);
+        this.showToast('🔄 Bioma reiniciado', 'info');
+      });
+      simGrp.append(qPlay, qStep, qReset);
+
+      // 2. Brush selector group (keys 1-4)
+      const toolGrp = document.createElement('div');
+      toolGrp.className = 'qb-group';
+      const quickTools = [
+        [CONFIG.TOOLS.SEED, '🌰 Semilla', '1', 'Plantar semilla de la especie activa [1]', 'positive'],
+        [CONFIG.TOOLS.OBSTACLE, '🪨 Roca', '2', 'Pintar rocas que bloquean luz y anclan líquenes/corales [2]', 'danger'],
+        [CONFIG.TOOLS.FERTILIZER, '💧 Abono', '3', 'Enriquecer nutrientes del suelo, arena o agua [3]', ''],
+        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '4', 'Arrastrar en el canvas para girar el sol o la corriente marina [4]', '']
+      ];
+      this.refs.quickToolButtons = {};
+      quickTools.forEach(([tool, label, keyHint, tip, variant]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'hud-btn qb-btn tool-btn' + (variant ? ' ' + variant : '');
+        b.innerHTML = `${label} <kbd>${keyHint}</kbd>`;
+        b.dataset.tool = tool;
+        b.title = tip;
+        b.addEventListener('click', () => { this.appState.activeTool = tool; });
+        this.refs.quickToolButtons[tool] = b;
+        toolGrp.appendChild(b);
+      });
+
+      // 3. Heatmap toggle [H]
+      const hmBtn = document.createElement('button');
+      hmBtn.type = 'button';
+      hmBtn.className = 'hud-btn qb-btn';
+      hmBtn.innerHTML = '🗺️ Heatmap <kbd>H</kbd>';
+      hmBtn.title = 'Mostrar u ocultar mapa de nutrientes y sombra [H]';
+      hmBtn.addEventListener('click', () => {
+        this.appState.showHeatmap = !this.appState.showHeatmap;
+      });
+      this.refs.quickHeatmapBtn = hmBtn;
+
+      // 4. 1-click Ecological Experiments
+      const expGrp = document.createElement('div');
+      expGrp.className = 'qb-group qb-experiments';
+      const shortLabels = {
+        canopy_competition: '🌳 Dosel',
+        reef_current: '🪸 Corriente',
+        arid_oasis: '🌵 Oasis'
+      };
+      const list = (global.SimulationEngine && global.SimulationEngine.EXPERIMENTS) || [];
+      list.forEach((exp) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'hud-btn qb-btn qb-exp-btn';
+        b.textContent = shortLabels[exp.id] || exp.label;
+        b.title = `Cargar experimento: ${exp.label}`;
+        b.addEventListener('click', () => this._activateExperiment(exp));
+        expGrp.appendChild(b);
+      });
+
+      bar.append(simGrp, toolGrp, hmBtn, expGrp);
+
+      // Mount directly inside #app-layout (grid-area: dock) when available.
+      const layout = document.getElementById('app-layout');
+      if (layout && layout.appendChild) {
+        layout.appendChild(bar);
+      } else if (document.body && document.body.appendChild) {
+        document.body.appendChild(bar);
+      }
+      this.refs.quickBar = bar;
+      return bar;
+    }
+
+    /** Creates the non-intrusive Neo-Brutalist toast overlay inside #canvas-root. */
+    _ensureToastHost() {
+      if (this.refs.toastEl) return this.refs.toastEl;
+      const toast = document.createElement('div');
+      toast.className = 'terrario-toast';
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
+      toast.style.display = 'none';
+      const canvasRoot = document.getElementById('canvas-root');
+      if (canvasRoot && canvasRoot.appendChild) {
+        canvasRoot.appendChild(toast);
+      } else if (document.body && document.body.appendChild) {
+        document.body.appendChild(toast);
+      }
+      this.refs.toastEl = toast;
+      return toast;
+    }
+
+    /** Displays a non-intrusive Neo-Brutalist toast notification at bottom of canvas. */
+    showToast(message, variant = 'info') {
+      const el = this._ensureToastHost();
+      if (!el) return;
+      el.textContent = message;
+      el.className = 'terrario-toast visible ' + variant;
+      el.style.display = 'block';
+      if (this._toastTimer) clearTimeout(this._toastTimer);
+      this._toastTimer = setTimeout(() => {
+        el.classList.remove('visible');
+        el.style.display = 'none';
+      }, 3600);
+      if (this._toastTimer && typeof this._toastTimer.unref === 'function') {
+        this._toastTimer.unref();
+      }
+    }
+
+    /** Binds global keyboard shortcuts safely (no-op in headless VMs without window events). */
+    _bindShortcuts() {
+      if (typeof global.addEventListener === 'function') {
+        global.addEventListener('keydown', this._onKeyDown);
+      }
+    }
+
+    /**
+     * Global keyboard shortcut handler (ignored while typing inside form controls):
+     *   Space -> Play/Pause | 1-4 -> Brushes | H -> Heatmap | R -> Reset | Esc -> Close modals.
+     */
+    handleKeyDown(e) {
+      if (!e) return;
+      const key = e.key || '';
+      const code = e.code || '';
+
+      if (key === 'Escape' || code === 'Escape') {
+        this._closeAiModal();
+        this._closeGalleryModal();
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      if (t) {
+        const tag = String(t.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) {
+          return;
+        }
+      }
+
+      if (code === 'Space' || key === ' ') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        this.simEngine.setPaused(!this.appState.isPaused);
+        this._syncPlayButtons();
+        this.showToast(this.appState.isPaused ? '⏸️ Simulación en pausa' : '▶️ Simulación en marcha', 'info');
+      } else if (key === '1') {
+        this.appState.activeTool = CONFIG.TOOLS.SEED;
+      } else if (key === '2') {
+        this.appState.activeTool = CONFIG.TOOLS.OBSTACLE;
+      } else if (key === '3') {
+        this.appState.activeTool = CONFIG.TOOLS.FERTILIZER;
+      } else if (key === '4') {
+        this.appState.activeTool = CONFIG.TOOLS.VECTOR;
+      } else if (key === 'h' || key === 'H') {
+        this.appState.showHeatmap = !this.appState.showHeatmap;
+        this.showToast(this.appState.showHeatmap ? '🗺️ Heatmap activado' : '🗺️ Heatmap oculto', 'info');
+      } else if (key === 'r' || key === 'R') {
+        this.simEngine.reset(this.appState.activeBiomeId);
+        this.showToast('🔄 Bioma reiniciado', 'info');
+      }
     }
 
     _biomeSelector() {
@@ -369,6 +635,7 @@
         this.appState.activeTool = CONFIG.TOOLS.SEED;
         this._refreshGrammar();
         this._closeAiModal();
+        this.showToast('✨ Especie IA lista: haz clic para plantarla', 'positive');
       });
     }
 
@@ -431,6 +698,10 @@
       rules.className = 'grammar-rules';
       this.refs.grammarRules = rules;
 
+      const legend = document.createElement('div');
+      legend.className = 'grammar-legend';
+      legend.textContent = 'F trazo · X brote · +/- giro θ · [ ] rama · & caída';
+
       const teleTitle = document.createElement('div');
       teleTitle.className = 'grammar-subtitle';
       teleTitle.textContent = 'Telemetría del último tick';
@@ -439,7 +710,7 @@
       badges.className = 'grammar-badges';
       this.refs.grammarBadges = badges;
 
-      wrap.append(specs, rulesTitle, rules, teleTitle, badges);
+      wrap.append(specs, rulesTitle, rules, legend, teleTitle, badges);
       return wrap;
     }
 
@@ -481,19 +752,39 @@
       this._refreshTelemetry();
     }
 
-    /** Updates per-tick event telemetry badges from simEngine.metrics.lastTickStats. */
+    /** Updates per-tick event telemetry badges with explanatory ecological tooltips. */
     _refreshTelemetry() {
       const host = this.refs.grammarBadges;
       if (!host) return;
       const stats = (this.simEngine.getMetrics().lastTickStats) || {};
-      const badge = (cls, label, val) =>
-        `<span class="g-badge ${cls}">${label}: <b>${val || 0}</b></span>`;
+      const badge = (cls, label, val, tip) =>
+        `<span class="g-badge ${cls}" title="${tip}">${label}: <b>${val || 0}</b></span>`;
       host.innerHTML =
-        badge('g-grow', 'Crecidos', stats.grown) +
-        badge('g-grow', 'Bifurcados', stats.branched) +
-        badge('g-shade', 'Dormantes (sombra)', stats.dormantShade) +
-        badge('g-coral', 'Sin nutrientes', stats.dormantNutrients) +
-        badge('g-coral', 'Bloqueados', stats.blocked);
+        badge('g-grow', 'Crecidos', stats.grown,
+          'Segmentos nuevos consolidados al avanzar símbolos F en este tick.') +
+        badge('g-grow', 'Bifurcados', stats.branched,
+          'Ramas hijas creadas al ejecutar bloques [ ] de la gramática.') +
+        badge('g-shade', 'Dormantes (sombra)', stats.dormantShade,
+          'Ápices en pausa reversible por poca luz (< minLight); gira el sol con Vector [4] para despertarlos.') +
+        badge('g-coral', 'Sin nutrientes', stats.dormantNutrients,
+          'Ápices en pausa por falta de energía; aplica Abono [3] sobre el sustrato para reactivarlos.') +
+        badge('g-coral', 'Bloqueados', stats.blocked,
+          'Brotes detenidos al chocar contra una roca, borde del canvas o sustrato incompatible.');
+    }
+
+    /** Loads a curated experiment, syncs UI state, and shows an actionable ecological toast. */
+    _activateExperiment(exp) {
+      if (!exp) return;
+      this.simEngine.loadExperiment(exp.id);
+      this.appState.activeBiomeId = exp.biomeId;
+      this._refreshSpeciesOptions();
+      this._refreshGrammar();
+      const hints = {
+        canopy_competition: 'Experimento cargado: gira el sol con Vector [4] para despertar los helechos',
+        reef_current: 'Experimento cargado: arrastra Vector [4] en el agua para orientar los corales',
+        arid_oasis: 'Experimento cargado: pulsa [H] Heatmap para ver las raíces buscando el abono'
+      };
+      this.showToast('🧪 ' + (hints[exp.id] || exp.label), 'positive');
     }
 
     // --- Prebuilt ecological experiments ---
@@ -505,13 +796,7 @@
         const b = document.createElement('button');
         b.className = 'hud-btn';
         b.textContent = exp.label;
-        b.addEventListener('click', () => {
-          this.simEngine.loadExperiment(exp.id);
-          // Sync biome and species selectors to match the loaded experiment.
-          this.appState.activeBiomeId = exp.biomeId;
-          this._refreshSpeciesOptions();
-          this._refreshGrammar();
-        });
+        b.addEventListener('click', () => this._activateExperiment(exp));
         wrap.appendChild(b);
       });
       return wrap;
@@ -520,19 +805,19 @@
     _toolButtons() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-tools';
-      // [tool, label, Neo-Brutalist color variant]
       const tools = [
-        [CONFIG.TOOLS.SEED, '🌰 Semilla', 'positive'],
-        [CONFIG.TOOLS.OBSTACLE, '🪨 Obstáculo', 'danger'],
-        [CONFIG.TOOLS.FERTILIZER, '💧 Fertilizar', ''],
-        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '']
+        [CONFIG.TOOLS.SEED, '🌰 Semilla', 'positive', 'Plantar semilla de la especie activa [1]'],
+        [CONFIG.TOOLS.OBSTACLE, '🪨 Obstáculo', 'danger', 'Pintar rocas que proyectan sombra [2]'],
+        [CONFIG.TOOLS.FERTILIZER, '💧 Fertilizar', '', 'Añadir nutrientes al sustrato o agua [3]'],
+        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '', 'Arrastrar para orientar el sol o la corriente [4]']
       ];
       this.refs.toolButtons = {};
-      tools.forEach(([tool, label, variant]) => {
+      tools.forEach(([tool, label, variant, tip]) => {
         const b = document.createElement('button');
         b.className = 'hud-btn tool-btn' + (variant ? ' ' + variant : '');
         b.textContent = label;
         b.dataset.tool = tool;
+        b.title = tip;
         b.addEventListener('click', () => { this.appState.activeTool = tool; });
         this.refs.toolButtons[tool] = b;
         wrap.appendChild(b);
@@ -541,10 +826,25 @@
     }
 
     _syncToolButtons() {
-      const map = this.refs.toolButtons || {};
-      Object.entries(map).forEach(([tool, btn]) => {
-        btn.classList.toggle('active', tool === this.appState.activeTool);
+      const active = this.appState.activeTool;
+      Object.entries(this.refs.toolButtons || {}).forEach(([tool, btn]) => {
+        btn.classList.toggle('active', tool === active);
       });
+      Object.entries(this.refs.quickToolButtons || {}).forEach(([tool, btn]) => {
+        btn.classList.toggle('active', tool === active);
+      });
+    }
+
+    _syncPlayButtons() {
+      const txt = this.appState.isPaused ? '▶️ Play' : '⏸️ Pause';
+      if (this.refs.playBtn) this.refs.playBtn.textContent = txt;
+      if (this.refs.quickPlayBtn) this.refs.quickPlayBtn.textContent = txt;
+    }
+
+    _syncHeatmapControls() {
+      const on = Boolean(this.appState.showHeatmap);
+      if (this.refs.heatmapCheckbox) this.refs.heatmapCheckbox.checked = on;
+      if (this.refs.quickHeatmapBtn) this.refs.quickHeatmapBtn.classList.toggle('active', on);
     }
 
     _simControls() {
@@ -553,25 +853,28 @@
 
       const playBtn = document.createElement('button');
       playBtn.className = 'hud-btn positive';
-      const syncPlay = () => {
-        playBtn.textContent = this.appState.isPaused ? '▶️ Play' : '⏸️ Pause';
-      };
+      playBtn.title = 'Pausar o reanudar la simulación [Espacio]';
       playBtn.addEventListener('click', () => {
         this.simEngine.setPaused(!this.appState.isPaused);
-        syncPlay();
+        this._syncPlayButtons();
       });
-      syncPlay();
       this.refs.playBtn = playBtn;
+      this._syncPlayButtons();
 
       const stepBtn = document.createElement('button');
       stepBtn.className = 'hud-btn';
       stepBtn.textContent = '⏭️ Step';
+      stepBtn.title = 'Avanzar exactamente un tick';
       stepBtn.addEventListener('click', () => this.simEngine.stepOnce());
 
       const resetBtn = document.createElement('button');
       resetBtn.className = 'hud-btn danger';
       resetBtn.textContent = '🔄 Reset';
-      resetBtn.addEventListener('click', () => this.simEngine.reset(this.appState.activeBiomeId));
+      resetBtn.title = 'Reiniciar el bioma actual [R]';
+      resetBtn.addEventListener('click', () => {
+        this.simEngine.reset(this.appState.activeBiomeId);
+        this.showToast('🔄 Bioma reiniciado', 'info');
+      });
 
       wrap.append(playBtn, stepBtn, resetBtn);
       return wrap;
@@ -580,20 +883,24 @@
     _heatmapToggle() {
       const wrap = document.createElement('label');
       wrap.className = 'hud-check';
+      wrap.title = 'Muestra concentración de nutrientes (magenta) y zonas de sombra [H]';
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = this.appState.showHeatmap;
       cb.addEventListener('change', () => { this.appState.showHeatmap = cb.checked; });
+      this.refs.heatmapCheckbox = cb;
       const span = document.createElement('span');
       span.textContent = 'Mostrar Heatmap';
       wrap.append(cb, span);
       return wrap;
     }
 
-    _slider(prop, label, min, max, step) {
+    _slider(prop, label, min, max, step, tooltip = '') {
       const wrap = document.createElement('div');
       wrap.className = 'hud-field';
+      if (tooltip) wrap.title = tooltip;
       const l = document.createElement('label');
+      if (tooltip) l.title = tooltip;
       const val = document.createElement('span');
       val.className = 'slider-val';
       const input = document.createElement('input');
@@ -602,12 +909,19 @@
       input.max = String(max);
       input.step = String(step);
       input.value = String(this.appState[prop]);
+      if (tooltip) input.title = tooltip;
       val.textContent = Number(this.appState[prop]).toFixed(2);
       input.addEventListener('input', () => {
         this.appState[prop] = parseFloat(input.value);
         val.textContent = Number(this.appState[prop]).toFixed(2);
       });
-      l.append(document.createTextNode(label + ' '), val);
+      if (!this.refs.sliders) this.refs.sliders = {};
+      this.refs.sliders[prop] = input;
+      const hint = document.createElement('span');
+      hint.className = 'hud-tip-icon';
+      hint.textContent = tooltip ? 'ⓘ' : '';
+      if (tooltip) hint.title = tooltip;
+      l.append(document.createTextNode(label + ' '), hint, document.createTextNode(' '), val);
       wrap.append(l, input);
       return wrap;
     }
@@ -710,12 +1024,13 @@
       }
     }
 
-    /** Copies text to clipboard and flashes brief button feedback. */
+    /** Copies text to clipboard and flashes brief button + toast feedback. */
     _copyToClipboard(text, btn) {
       const original = btn.textContent;
       const done = () => {
         btn.textContent = '✅ ¡Copiado!';
         btn.classList.add('active');
+        this.showToast('🔗 ¡Enlace copiado!', 'positive');
         setTimeout(() => { btn.textContent = original; btn.classList.remove('active'); }, 1400);
       };
       try {
@@ -1037,9 +1352,7 @@
           `<div><span>Segmentos</span><b>${m.totalSegments}</b></div>` +
           `<div><span>Ticks</span><b>${m.tickCount}</b></div>`;
       }
-      if (this.refs.playBtn) {
-        this.refs.playBtn.textContent = this.appState.isPaused ? '▶️ Play' : '⏸️ Pause';
-      }
+      this._syncPlayButtons();
       // Update Grammar Inspector telemetry badges for the latest tick.
       this._refreshTelemetry();
     }

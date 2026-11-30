@@ -36,7 +36,7 @@
     MAX_BRANCH_DEPTH: 8,
     MAX_ROOT_DEPTH: 4,
     MAX_SEGMENTS_PER_TICK: 100,
-    MAX_PLANT_AGE: 60,
+    MAX_PLANT_AGE: 180,
     MAX_PARTICLES: 300,
 
     // --- Enums ---

@@ -424,7 +424,7 @@
       return out;
     }
 
-    // --- Terrain rendering (light cross-section scenes, pixel-art aesthetic) ---
+    // --- Terrain rendering (layered atmospheric cross-sections, pixel-art aesthetic) ---
     drawTerrain() {
       const B = CONFIG.BIOMES;
       switch (this.biomeId) {
@@ -434,71 +434,118 @@
         default: this._drawForest(); break;
       }
       this._drawObstacles();
-      // Visible physical fields (no Heatmap required): fertilizer pockets on the
-      // ground always, directional sun beams for terrestrial biomes, and marine
-      // current streaks for reefs. Deterministic + translucent (flicker-free, cheap).
+      // Subtle atmospheric shadow veil + organic fertilizer pockets visible even
+      // without enabling the Heatmap (deterministic, flicker-free, cheap).
+      this._drawAmbientShadows();
       this._drawFertilizerPockets();
       this._drawSurfaceLine();
+      if (this.biomeId === B.FOREST) {
+        this._drawGrassTufts(this._surfaceRow() * this.cell);
+      }
     }
 
     /**
-     * Tints SOIL/SAND cells whose nutrient concentration is high (>= 0.75) with a
-     * subtle damp-organic green overlay, so fertilized pockets are visible without
-     * enabling the Heatmap. Alpha scales with concentration; no per-frame random.
+     * Renders a subtle cool shadow veil over AIR/WATER and topsoil cells where
+     * trees or rocks attenuate incident light (`light < 0.72`), making canopy
+     * shade competition and sun rotation immediately legible without Heatmap.
+     */
+    _drawAmbientShadows() {
+      const cell = this.cell;
+      const maxRow = Math.min(this.rows, this._surfaceRow() + 2);
+      noStroke();
+      for (let y = 1; y < maxRow; y++) {
+        for (let x = 0; x < this.cols; x++) {
+          const c = this.cells[this._idx(x, y)];
+          if (!c || c.isObstacle) continue;
+          const shade = y >= this._surfaceRow() ? (0.58 - c.light) : (0.74 - c.light);
+          if (shade <= 0.04) continue;
+          const alpha = Math.min(48, Math.floor(shade * 72));
+          fill(15, 23, 42, alpha);
+          rect(x * cell, y * cell, cell, cell);
+        }
+      }
+    }
+
+    /**
+     * Highlights nutrient-enriched pockets (`>= 0.72`) with soft organic patches
+     * and deterministic mineral/humus granules in SOIL/SAND (or cyan plankton
+     * shimmer in WATER) so fertilization is clearly visible without Heatmap.
      */
     _drawFertilizerPockets() {
       const S = CONFIG.SUBSTRATES;
       const cell = this.cell;
       noStroke();
-      for (let y = this._surfaceRow(); y < this.rows; y++) {
+      for (let y = 0; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
           if (!c || c.isObstacle) continue;
+          if (c.substrateType === S.WATER) {
+            if (c.nutrients < 0.45) continue;
+            const a = Math.min(70, Math.floor((c.nutrients - 0.45) * 130));
+            fill(165, 243, 252, a);
+            rect(x * cell, y * cell, cell, cell);
+            continue;
+          }
           if (c.substrateType !== S.SOIL && c.substrateType !== S.SAND) continue;
-          if (c.nutrients < 0.75) continue;
-          // Damp organic green; alpha grows from ~45 to ~95 across [0.75, 1.0].
-          const a = Math.floor(45 + (c.nutrients - 0.75) * 200);
-          fill(34, 94, 54, Math.min(110, a)); // #225e36 tone
-          rect(x * cell, y * cell, cell, cell);
+          if (c.nutrients < 0.72) continue;
+          const strength = Math.min(1, (c.nutrients - 0.72) / 0.28);
+          fill(187, 247, 208, Math.floor(32 + strength * 68));
+          rect(x * cell + 1, y * cell + 1, cell - 2, cell - 2, 2);
+          const h = this._cellHash(x, y, 79);
+          if (h > 0.45) {
+            fill(74, 222, 128, Math.floor(90 + strength * 110));
+            rect(x * cell + ((h * 29) % 6) + 2, y * cell + ((h * 53) % 6) + 2, 2, 2);
+          }
         }
       }
+    }
+
+    /** Helper: stepped horizontal gradient bands (fast pixel-art sky/water). */
+    _drawGradientBands(y0, y1, rgbTop, rgbMid, rgbBot, bands = 20) {
+      const totalH = y1 - y0;
+      const stepH = Math.ceil(totalH / bands);
       noStroke();
+      for (let i = 0; i < bands; i++) {
+        const t = i / Math.max(1, bands - 1);
+        const a = t < 0.5 ? rgbTop : rgbMid;
+        const b = t < 0.5 ? rgbMid : rgbBot;
+        const u = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+        const r = Math.round(a[0] + (b[0] - a[0]) * u);
+        const g = Math.round(a[1] + (b[1] - a[1]) * u);
+        const bl = Math.round(a[2] + (b[2] - a[2]) * u);
+        const yy = y0 + i * stepH;
+        const hh = Math.min(stepH + 1, y1 - yy);
+        if (hh <= 0) break;
+        fill(r, g, bl);
+        rect(0, yy, CONFIG.CANVAS_WIDTH, hh);
+      }
     }
 
     /**
-     * Draws 3-4 soft translucent diagonal sun beams in the sky, aligned with the
-     * global light vector (lightDirX, lightDirY). Dragging the VECTOR brush rotates
-     * the sun and these beams follow immediately. Used by FOREST and ARID_CAVE.
-     * @param {number} surfaceY Pixel Y of the substrate surface (sky height).
+     * Draws soft diagonal sunbeams in the sky aligned with `(lightDirX, lightDirY)`.
+     * Dragging the VECTOR brush rotates the sun and beams follow immediately.
      */
-    _drawSunBeams(surfaceY) {
+    _drawSunBeams(surfaceY, alpha = 30) {
       const W = CONFIG.CANVAS_WIDTH;
-      // Horizontal shift per vertical unit along the light direction.
       const slope = this.lightDirX / (this.lightDirY || 1);
-      const beamW = 46;      // beam band width (px)
-      const gap = W / 4;     // spacing between beams
+      const beamW = 52;
+      const gap = W / 4;
       noStroke();
-      fill(255, 244, 186, 26); // warm translucent sunlight
+      fill(255, 248, 198, alpha);
       for (let i = 0; i < 4; i++) {
-        // Beam entry point on the top edge, offset so a rotated sun sweeps across.
-        const topX = gap * i + gap * 0.5 + this.lightDirX * 120;
-        const dxBottom = slope * surfaceY; // horizontal drift from top to surface
+        const topX = gap * i + gap * 0.42 - slope * 90;
+        const dxBottom = slope * surfaceY;
         const bx = topX;
         const bxB = topX + dxBottom;
-        // Parallelogram beam from the top edge down to the surface line.
-        quad(bx, 0, bx + beamW, 0, bxB + beamW, surfaceY, bxB, surfaceY);
+        quad(bx, 0, bx + beamW, 0, bxB + beamW * 1.25, surfaceY, bxB, surfaceY);
       }
-      noStroke();
     }
 
     /**
-     * Draws subtle marine current streaks across the water column oriented with
-     * the average water flow vector (flowX, flowY). Responds to the VECTOR brush.
-     * Deterministic placement (no per-frame random) keeps rendering flicker-free.
-     * @param {number} surfaceY Pixel Y of the seabed surface (water height).
+     * Draws smoothly drifting marine current streaks across the water column
+     * oriented with `(flowX, flowY)`. Deterministic phase (zero Math.random()).
      */
     _drawCurrentStreaks(surfaceY) {
-      // Average flow vector across WATER cells (cheap single pass).
       const S = CONFIG.SUBSTRATES;
       let fx = 0;
       let fy = 0;
@@ -510,21 +557,27 @@
         }
       }
       if (n === 0) return;
-      fx /= n; fy /= n;
+      fx /= n;
+      fy /= n;
       const mag = Math.hypot(fx, fy);
       if (mag < 0.01) return;
       const ux = fx / mag;
       const uy = fy / mag;
-      const len = 40; // streak length (px)
-      stroke(255, 255, 255, 48);
+      const len = 34 + Math.min(26, mag * 28);
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const phase = (fc * (0.4 + mag * 1.1)) % 140;
+
       strokeWeight(2);
-      // Deterministic grid of streak anchors (flicker-free).
-      for (let gy = 40; gy < surfaceY - 10; gy += 70) {
-        for (let gx = 50; gx < CONFIG.CANVAS_WIDTH - 10; gx += 150) {
-          const ox = ((gx + gy) % 37); // stable per-anchor offset
-          const sx = gx + ox;
-          const sy = gy;
+      for (let row = 0, gy = 48; gy < surfaceY - 28; gy += 62, row++) {
+        for (let gx = -80; gx < CONFIG.CANVAS_WIDTH + 80; gx += 140) {
+          const ox = ((row * 47) % 70);
+          const sx = gx + ox + ux * phase;
+          const sy = gy + ((gx * 13) % 19) + uy * phase * 0.35;
+          if (sy < 12 || sy > surfaceY - 14) continue;
+          stroke(224, 247, 255, 68);
           line(sx, sy, sx + ux * len, sy + uy * len);
+          stroke(255, 255, 255, 110);
+          line(sx + ux * len * 0.55, sy + uy * len * 0.55, sx + ux * len, sy + uy * len);
         }
       }
       noStroke();
@@ -544,51 +597,125 @@
       noStroke();
     }
 
-    /** Draws obstacle cells (rocks) with pixel-art black outlines. */
+    /** Draws obstacle cells (rocks) with layered pixel-art facets and outlines. */
     _drawObstacles() {
+      const cell = this.cell;
       for (let y = 0; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
           if (!c.isObstacle) continue;
+          const h = this._cellHash(x, y, 31);
+          const shade = h > 0.66 ? 138 : (h < 0.33 ? 104 : 120);
           stroke(26, 26, 26);
           strokeWeight(1);
-          fill(120, 116, 110);
-          rect(x * this.cell, y * this.cell, this.cell, this.cell);
+          fill(shade, shade - 4, shade - 10);
+          rect(x * cell, y * cell, cell, cell);
+          // Top highlight bevel if cell above is open space.
+          const above = y > 0 ? this.cells[this._idx(x, y - 1)] : null;
+          if (!above || !above.isObstacle) {
+            noStroke();
+            fill(214, 211, 209, 170);
+            rect(x * cell + 1, y * cell + 1, cell - 2, 2);
+          }
         }
       }
       noStroke();
     }
 
-    // --- FOREST: light blue sky + pixel clouds + grass strip + warm brown soil ---
+    // ------------------------------------------------------------------
+    // FOREST: stepped sky gradient + distant hills/treeline + sunbeams + grass tufts
+    // ------------------------------------------------------------------
     _drawForest() {
       const surfaceY = this._surfaceRow() * this.cell;
-      // Sky
+      // Soft atmospheric sky gradient: sky blue -> pale cyan -> warm mist horizon.
+      this._drawGradientBands(0, surfaceY, [147, 213, 253], [198, 236, 255], [222, 247, 232], 18);
+
+      // Soft sun disc tracking `-lightDirX` near the upper sky.
+      const sunX = CONFIG.CANVAS_WIDTH * 0.5 - this.lightDirX * 320;
       noStroke();
-      fill(191, 232, 255); // #bfe8ff
-      rect(0, 0, CONFIG.CANVAS_WIDTH, surfaceY);
+      fill(254, 249, 195, 130);
+      circle(sunX, 68, 92);
+      fill(253, 224, 71, 150);
+      circle(sunX, 68, 54);
+
       this._drawClouds();
-      // Directional sun beams aligned with the live light vector.
-      this._drawSunBeams(surfaceY);
-      // Grass strip (~12px) with top and bottom black borders
-      fill(56, 193, 114); // #38c172
+      this._drawForestHorizon(surfaceY);
+      this._drawSunBeams(surfaceY, 28);
+
+      // Rich turf band + layered forest loam below y = 480.
+      noStroke();
+      fill(34, 166, 92);
       rect(0, surfaceY, CONFIG.CANVAS_WIDTH, 12);
       stroke(26, 26, 26);
       strokeWeight(2);
       line(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, surfaceY + 12);
       noStroke();
-      // Warm brown soil
-      fill(141, 73, 28); // #8d491c
-      rect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 12);
+      fill(124, 65, 26);
+      rect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, 34);
+      fill(102, 52, 20);
+      rect(0, surfaceY + 46, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 46);
       this._drawSoilDetail(surfaceY);
     }
 
-    /**
-     * Deterministic pebbles and organic specks in forest soil (below grass strip).
-     * Colors #713f12 / #a16207, pixel-art style.
-     */
-    _drawSoilDetail(surfaceY) {
+    /** Pale blue-green distant rolling hills & pixel-art treeline silhouette. */
+    _drawForestHorizon(surfaceY) {
+      const W = CONFIG.CANVAS_WIDTH;
+      noStroke();
+      // Far misty ridge (#b5dfd6).
+      fill(176, 221, 212);
+      const farHills = [
+        [0, 74, 240], [180, 92, 280], [410, 68, 250], [610, 88, 260], [810, 72, 220]
+      ];
+      for (const [hx, hh, hw] of farHills) {
+        ellipse(hx + hw * 0.5, surfaceY, hw * 1.25, hh * 2);
+      }
+
+      // Closer blue-green forested ridge (#8cc9b5) + pixel conifer silhouettes.
+      fill(140, 201, 181);
+      const nearHills = [
+        [-30, 48, 230], [160, 56, 240], [360, 42, 220], [540, 58, 250], [750, 46, 250]
+      ];
+      for (const [hx, hh, hw] of nearHills) {
+        ellipse(hx + hw * 0.5, surfaceY, hw * 1.2, hh * 1.9);
+      }
+
+      // Stepped distant treeline silhouettes along horizon.
+      fill(112, 179, 156);
+      for (let x = 12; x < W; x += 28) {
+        const h = this._cellHash(x, 3, 61);
+        if (h < 0.25) continue;
+        const th = 16 + Math.floor(h * 24);
+        triangle(x, surfaceY, x + 14, surfaceY, x + 7, surfaceY - th);
+        triangle(x + 2, surfaceY - th * 0.45, x + 12, surfaceY - th * 0.45, x + 7, surfaceY - th - 7);
+      }
+    }
+
+    /** Deterministic pixel-art grass blades rising above the surface line (`y = 480`). */
+    _drawGrassTufts(surfaceY) {
+      noStroke();
+      for (let cx = 0; cx < this.cols; cx++) {
+        const cAbove = this.cells[this._idx(cx, this._surfaceRow() - 1)];
+        const cSoil = this.cells[this._idx(cx, this._surfaceRow())];
+        if ((cAbove && cAbove.isObstacle) || (cSoil && cSoil.isObstacle)) continue;
+        const h = this._cellHash(cx, 0, 91);
+        if (h < 0.32) continue;
+        const bx = cx * this.cell + 2;
+        const bh = 4 + Math.floor(h * 5);
+        fill(22, 101, 52);
+        rect(bx, surfaceY - bh, 2, bh);
+        fill(74, 222, 128);
+        rect(bx + 3, surfaceY - bh + 1, 2, Math.max(2, bh - 1));
+        if (h > 0.72) {
+          fill(34, 197, 94);
+          rect(bx + 6, surfaceY - bh + 2, 2, Math.max(2, bh - 2));
+        }
+      }
+    }
+
+    /** Deterministic pebbles and organic specks in forest soil (below grass strip). */
+    _drawSoilDetail() {
       const cell = this.cell;
-      const startRow = this._surfaceRow() + 2; // below grass strip
+      const startRow = this._surfaceRow() + 2;
       noStroke();
       for (let y = startRow; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
@@ -596,14 +723,12 @@
           if (!c || c.isObstacle) continue;
           const h = this._cellHash(x, y, 11);
           if (h < 0.14) {
-            // Dark pebble.
-            fill(113, 63, 18); // #713f12
-            const px = x * cell + (h * 10 % (cell - 4));
+            fill(82, 43, 14);
+            const px = x * cell + ((h * 10) % (cell - 4));
             const py = y * cell + ((h * 37) % (cell - 4));
             rect(px, py, 4, 3);
-          } else if (h > 0.9) {
-            // Light organic speck.
-            fill(161, 98, 7); // #a16207
+          } else if (h > 0.90) {
+            fill(161, 98, 7);
             const px = x * cell + ((h * 53) % (cell - 2));
             const py = y * cell + ((h * 19) % (cell - 2));
             rect(px, py, 2, 2);
@@ -616,10 +741,10 @@
     _drawClouds() {
       const t = (typeof frameCount !== 'undefined' ? frameCount : 0) * 0.15;
       const clouds = [
-        { x: 120, y: 70, s: 16 },
-        { x: 420, y: 120, s: 20 },
-        { x: 680, y: 60, s: 14 },
-        { x: 860, y: 150, s: 12 }
+        { x: 120, y: 64, s: 15 },
+        { x: 420, y: 108, s: 18 },
+        { x: 690, y: 54, s: 14 },
+        { x: 860, y: 136, s: 12 }
       ];
       for (const cl of clouds) {
         const cx = (cl.x + t) % (CONFIG.CANVAS_WIDTH + 120) - 60;
@@ -630,42 +755,64 @@
     /** Stepped pixel-art cloud: #93c5fd base shadow + white stacked blocks. */
     _pixelCloud(x, y, s) {
       noStroke();
-      // shadow/base
-      fill(147, 197, 253); // #93c5fd
+      fill(147, 197, 253, 180);
       rect(x, y + s * 0.6, s * 3, s * 0.8);
-      // stepped white body
-      fill(255, 255, 255);
+      fill(255, 255, 255, 235);
       rect(x, y + s * 0.4, s * 3, s * 0.8);
       rect(x + s * 0.6, y, s * 1.8, s * 0.8);
       rect(x + s * 1.4, y + s * 0.2, s * 1.2, s * 0.8);
     }
 
-    // --- CORAL_REEF: turquoise gradient water + golden sand + reef outcrops ---
+    // ------------------------------------------------------------------
+    // CORAL_REEF: rich ocean depth gradient + distant reef silhouettes + currents
+    // ------------------------------------------------------------------
     _drawReef() {
       const surfaceY = this._surfaceRow() * this.cell;
-      noStroke();
-      // Vertical water gradient #bae6fd -> #7dd3fc
-      for (let y = 0; y < surfaceY; y++) {
-        const tt = y / surfaceY;
-        const r = Math.round(186 + (125 - 186) * tt);
-        const g = Math.round(230 + (211 - 230) * tt);
-        const b = Math.round(253 + (252 - 253) * tt);
-        fill(r, g, b);
-        rect(0, y, CONFIG.CANVAS_WIDTH, 1);
-      }
-      // Subtle marine current streaks oriented with the average flow vector.
+      // Rich stepped turquoise-to-cerulean ocean depth gradient (20 bands).
+      this._drawGradientBands(0, surfaceY, [165, 243, 252], [56, 189, 248], [14, 116, 144], 20);
+
+      // Sunlit underwater caustic shafts from water surface.
+      this._drawSunBeams(surfaceY * 0.82, 20);
+
+      // Distant soft reef ridge & coral head silhouettes on the horizon.
+      this._drawReefHorizon(surfaceY);
+
+      // Animated marine current lines aligned with `(flowX, flowY)`.
       this._drawCurrentStreaks(surfaceY);
-      // Light golden seabed sand
-      fill(253, 230, 138); // #fde68a
-      rect(0, surfaceY, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY);
-      // Seabed texture: shells/pebbles + rocky reef speckles.
-      this._drawReefFloorDetail(surfaceY);
-      // Outlined background reef rock formations
+
+      // Layered reef seabed sand + coralline sub-layer.
+      noStroke();
+      fill(253, 230, 138);
+      rect(0, surfaceY, CONFIG.CANVAS_WIDTH, 18);
+      fill(234, 197, 102);
+      rect(0, surfaceY + 18, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 18);
+      this._drawReefFloorDetail();
       this._reefFormations(surfaceY);
     }
 
+    /** Soft distant reef seamounts and coral head silhouettes in deep teal. */
+    _drawReefHorizon(surfaceY) {
+      noStroke();
+      fill(12, 92, 118, 135);
+      const mounts = [
+        [20, 96, 210], [210, 74, 180], [420, 108, 240], [650, 82, 200], [820, 94, 180]
+      ];
+      for (const [mx, mh, mw] of mounts) {
+        rect(mx, surfaceY - mh, mw, mh, 28, 28, 0, 0);
+      }
+      // Distant branching/table coral silhouettes along reef crest.
+      fill(8, 74, 98, 150);
+      const tables = [
+        [70, 112, 54], [280, 92, 46], [510, 124, 62], [735, 98, 50]
+      ];
+      for (const [tx, tyOff, tw] of tables) {
+        rect(tx + tw * 0.38, surfaceY - tyOff, tw * 0.24, tyOff);
+        ellipse(tx + tw * 0.5, surfaceY - tyOff, tw, 14);
+      }
+    }
+
     /** Shells and pebbles in seabed sand + rocky speckles in REEF cells. */
-    _drawReefFloorDetail(surfaceY) {
+    _drawReefFloorDetail() {
       const cell = this.cell;
       const S = CONFIG.SUBSTRATES;
       const startRow = this._surfaceRow();
@@ -675,17 +822,14 @@
           const c = this.cells[this._idx(x, y)];
           if (!c || c.isObstacle) continue;
           const h = this._cellHash(x, y, 23);
-          if (c.substrateType === S.REEF && h > 0.82) {
-            // Light gray rocky reef speckle.
-            fill(148, 163, 184); // #94a3b8
-            rect(x * cell + ((h * 31) % (cell - 3)), y * cell + ((h * 17) % (cell - 3)), 3, 3);
-          } else if (h < 0.1) {
-            // Pale shell/pebble.
-            fill(255, 251, 235); // pale cream
+          if (c.substrateType === S.REEF && h > 0.80) {
+            fill(148, 163, 184);
+            rect(x * cell + ((h * 31) % (cell - 3)), y * cell + ((h * 17) % (cell - 3)), 4, 3);
+          } else if (h < 0.11) {
+            fill(255, 251, 235);
             rect(x * cell + ((h * 71) % (cell - 3)), y * cell + ((h * 41) % (cell - 2)), 3, 2);
-          } else if (h > 0.93) {
-            // Golden pebble.
-            fill(202, 138, 4); // #ca8a04
+          } else if (h > 0.92) {
+            fill(180, 120, 8);
             rect(x * cell + ((h * 53) % (cell - 2)), y * cell + ((h * 29) % (cell - 2)), 2, 2);
           }
         }
@@ -694,10 +838,10 @@
 
     _reefFormations(surfaceY) {
       const rocks = [
-        { x: 90, w: 70, h: 46, c: [203, 213, 225] },  // #cbd5e1
-        { x: 300, w: 110, h: 64, c: [148, 163, 184] }, // #94a3b8
-        { x: 560, w: 80, h: 40, c: [203, 213, 225] },
-        { x: 760, w: 120, h: 58, c: [148, 163, 184] }
+        { x: 84, w: 68, h: 36, c: [148, 163, 184] },
+        { x: 305, w: 96, h: 48, c: [100, 116, 139] },
+        { x: 565, w: 76, h: 32, c: [148, 163, 184] },
+        { x: 775, w: 104, h: 44, c: [100, 116, 139] }
       ];
       stroke(26, 26, 26);
       strokeWeight(2);
@@ -708,62 +852,113 @@
       noStroke();
     }
 
-    // --- ARID_CAVE: warm cream sky + ochre sand + rocky outcrops ---
+    // ------------------------------------------------------------------
+    // ARID_CAVE: warm canyon walls + skylight sunbeams + cave vault stalactites + dunes
+    // ------------------------------------------------------------------
     _drawArid() {
       const surfaceY = this._surfaceRow() * this.cell;
+      // Warm amber canyon backdrop illuminated from an upper cave skylight opening.
+      this._drawGradientBands(0, surfaceY, [254, 243, 199], [253, 230, 138], [235, 192, 112], 18);
+
+      // Skylight glow + directional sunbeams pouring into the cave chamber.
+      const skyX = CONFIG.CANVAS_WIDTH * 0.5 - this.lightDirX * 220;
       noStroke();
-      // Warm cream sky backdrop
-      fill(254, 249, 195); // #fef9c3
-      rect(0, 0, CONFIG.CANVAS_WIDTH, surfaceY);
-      // Soft desert sun disc
-      fill(250, 204, 21, 120);
-      circle(820, 110, 120);
-      // Directional sun beams aligned with the live light vector.
-      this._drawSunBeams(surfaceY);
-      // Ochre/golden sand substrate with brighter topsoil band
-      fill(234, 179, 8); // #eab308
+      fill(255, 251, 235, 160);
+      ellipse(skyX, 18, 340, 110);
+      this._drawSunBeams(surfaceY, 36);
+
+      // Distant canyon strata walls & rolling sand dunes on the floor horizon.
+      this._drawAridCanyonBackdrop(surfaceY);
+
+      // Subtle upper-left and upper-right cave ceiling vault with stalactites
+      // framing the central overhead skylight opening (purely atmospheric).
+      this._drawCaveVault();
+
+      // Stratified desert sand below y = 480.
+      noStroke();
+      fill(234, 179, 8);
       rect(0, surfaceY, CONFIG.CANVAS_WIDTH, 14);
-      fill(202, 138, 4); // #ca8a04
-      rect(0, surfaceY + 14, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 14);
-      // Light limestone/sandstone rock outcrops
+      fill(202, 138, 4);
+      rect(0, surfaceY + 14, CONFIG.CANVAS_WIDTH, 38);
+      fill(168, 108, 6);
+      rect(0, surfaceY + 52, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 52);
+      this._drawSandStrata();
+    }
+
+    /** Layered warm sandstone canyon ledges and desert dunes along the horizon. */
+    _drawAridCanyonBackdrop(surfaceY) {
+      const W = CONFIG.CANVAS_WIDTH;
+      noStroke();
+      // Back canyon sandstone wall strata.
+      fill(217, 164, 88, 135);
+      rect(0, surfaceY - 120, 210, 120, 0, 26, 0, 0);
+      rect(W - 220, surfaceY - 135, 220, 135, 28, 0, 0, 0);
+
+      // Soft warm sand dunes rolling across the cave floor horizon.
+      fill(224, 168, 46, 175);
+      ellipse(180, surfaceY, 380, 64);
+      ellipse(520, surfaceY, 440, 52);
+      ellipse(830, surfaceY, 340, 68);
+
+      // Decorative limestone boulders resting on the surface.
       const rocks = [
-        { x: 160, w: 90, h: 40 },
-        { x: 430, w: 120, h: 54 },
-        { x: 700, w: 80, h: 36 }
+        { x: 150, w: 78, h: 32 },
+        { x: 435, w: 102, h: 42 },
+        { x: 705, w: 72, h: 28 }
       ];
       stroke(26, 26, 26);
       strokeWeight(2);
-      fill(214, 211, 209); // #d6d3d1
+      fill(214, 211, 209);
       for (const r of rocks) rect(r.x, surfaceY - r.h, r.w, r.h, 6, 6, 0, 0);
       noStroke();
-      this._drawSandStrata(surfaceY);
     }
 
-    /**
-     * Subtle horizontal sandstone strata + gravel in the SAND layer.
-     * Deterministic per row/cell (no flickering).
-     */
-    _drawSandStrata(surfaceY) {
+    /** Draws atmospheric cave ceiling arches & stalactites on upper left/right corners. */
+    _drawCaveVault() {
+      const W = CONFIG.CANVAS_WIDTH;
+      noStroke();
+      // Dark warm sandstone ceiling shoulders leaving central skylight wide open.
+      fill(120, 92, 68);
+      quad(0, 0, 290, 0, 150, 42, 0, 92);
+      quad(W - 290, 0, W, 0, W, 96, W - 150, 44);
+
+      fill(87, 65, 47);
+      quad(0, 0, 220, 0, 105, 26, 0, 64);
+      quad(W - 220, 0, W, 0, W, 68, W - 105, 28);
+
+      // Deterministic pixel-art stalactites hanging from both cave shoulders.
+      const stalactites = [
+        [24, 68, 16, 46], [62, 54, 12, 34], [108, 38, 14, 38], [164, 26, 10, 24], [218, 14, 8, 18],
+        [W - 36, 70, 16, 48], [W - 78, 52, 12, 36], [W - 126, 38, 14, 34], [W - 182, 24, 10, 22], [W - 232, 14, 8, 16]
+      ];
+      stroke(26, 26, 26);
+      strokeWeight(1.5);
+      fill(120, 92, 68);
+      for (const [sx, sy, sw, sh] of stalactites) {
+        triangle(sx, 0, sx + sw, 0, sx + sw * 0.5, sy + sh * 0.45);
+      }
+      noStroke();
+    }
+
+    /** Subtle horizontal sandstone strata + gravel in the SAND layer. */
+    _drawSandStrata() {
       const cell = this.cell;
       const startRow = this._surfaceRow() + 2;
       noStroke();
-      // Horizontal sandstone bands every 2 rows.
       for (let y = startRow; y < this.rows; y++) {
         if ((y - startRow) % 2 === 0) {
-          fill(180, 120, 10, 60); // subtle ochre band
+          fill(146, 92, 8, 65);
           rect(0, y * cell, CONFIG.CANVAS_WIDTH, 2);
         }
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
           if (!c || c.isObstacle) continue;
           const h = this._cellHash(x, y, 47);
-          if (h > 0.9) {
-            // Light gravel.
-            fill(254, 240, 138); // #fef08a
+          if (h > 0.90) {
+            fill(254, 240, 138);
             rect(x * cell + ((h * 61) % (cell - 2)), y * cell + ((h * 23) % (cell - 2)), 2, 2);
           } else if (h < 0.08) {
-            // Dark gravel.
-            fill(133, 77, 14);
+            fill(120, 63, 12);
             rect(x * cell + ((h * 83) % (cell - 2)), y * cell + ((h * 13) % (cell - 2)), 2, 2);
           }
         }

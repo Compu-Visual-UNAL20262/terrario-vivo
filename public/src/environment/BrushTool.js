@@ -125,8 +125,8 @@
         }
       } else {
         // FOREST / ARID_CAVE: rotate the global sun light direction vector.
-        // setLightDirection enforces downward component and recomputes shadows.
-        this.envGrid.setLightDirection(vx, vy || 1);
+        // Keep a healthy downward component so horizontal drags tilt sun smoothly.
+        this.envGrid.setLightDirection(vx, Math.max(0.38, vy));
       }
     }
 

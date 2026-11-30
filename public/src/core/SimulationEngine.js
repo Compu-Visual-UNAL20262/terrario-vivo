@@ -107,6 +107,10 @@
       for (const plant of this.plants) {
         if (!plant.alive || !plant.growing) continue;
 
+        // (2b) Continuous root nutrient pumping from consolidated root network
+        // so mature roots sustain upper canopy development in healthy substrates.
+        this._pumpRootNutrients(plant);
+
         // (3) Gather segment proposals (WITHOUT passing the live grid).
         const proposals = plant.step(snapshot, appParams) || [];
         proposedTotal += proposals.length;
@@ -126,13 +130,19 @@
 
         if (accepted.length) {
           turtleRenderer.buildGeometry(plant, accepted);
+          const baseOp = plant.preset?.segmentOpacity ?? 0.25;
+          const castsFoliageCrown = baseOp >= 0.35 && plant.preset?.terminal === 'leaf';
           for (const p of accepted) {
             // Only aerial/marine shoots (not roots) cast shadows onto the light map.
             if (!p.isRoot) {
-              // Species base opacity (segmentOpacity) scaled by segment width.
-              const base = plant.preset?.segmentOpacity ?? 0.25;
-              const opacity = Math.min(1, base + (p.width || 2) * 0.02);
+              const opacity = Math.min(1, baseOp + (p.width || 2) * 0.02);
               envGrid.addOpacity(p.x1, p.y1, p.x2, p.y2, opacity);
+              // Leafy upper canopy shoots (`depth >= 3`) cast wider foliage cluster shade.
+              if (castsFoliageCrown && p.depth >= 3) {
+                const leafOp = Math.min(0.65, baseOp * 0.58);
+                const c = envGrid.cell;
+                envGrid.addOpacity(p.x2 - c, p.y2, p.x2 + c, p.y2, leafOp);
+              }
               opacityChanged = true;
             }
           }
@@ -222,8 +232,73 @@
     }
 
     // ------------------------------------------------------------------
-    // Physical boundaries + root / marine nutrient consumption
+    // Continuous root uptake + physical segment validation
     // ------------------------------------------------------------------
+
+    /**
+     * Continuously pumps a sustainable fraction of substrate nutrients through
+     * consolidated underground `plant.rootNodes` (plus basal collar) so mature
+     * root networks keep feeding upper crown development when soil is healthy.
+     */
+    _pumpRootNutrients(plant) {
+      const envGrid = this.envGrid;
+      const B = CONFIG.BIOMES;
+      const S = CONFIG.SUBSTRATES;
+
+      if (plant.biomeId === B.CORAL_REEF) {
+        if (plant.energy < 0.85) {
+          const cx = Math.floor(plant.x / envGrid.cell);
+          const cy = Math.max(0, Math.floor((plant.y - envGrid.cell) / envGrid.cell));
+          const taken = envGrid.consumeNutrients(cx, cy, 0.03, plant.biomeId);
+          plant.addEnergy(taken * 1.4);
+        }
+        return;
+      }
+
+      if (plant.maxRootDepth <= 0) {
+        // Rootless lithophytes (e.g. arid_lichen on ROCK) absorb trace moisture slowly.
+        if (plant.energy < 0.55) {
+          const avail = this.appState ? this.appState.nutrientAvailability : 0.7;
+          if (avail > 0.05) plant.addEnergy(0.016 * avail);
+        }
+        return;
+      }
+
+      if (plant.energy >= 1.35) return;
+
+      const cell = envGrid.cell;
+      const nodes = Array.isArray(plant.rootNodes) ? plant.rootNodes : [];
+      let totalTaken = 0;
+      const maxPerTick = 0.14;
+
+      // Basal root collar directly beneath seed.
+      const baseCx = Math.floor(plant.x / cell);
+      const baseCy = Math.floor(plant.y / cell);
+      for (let dy = 0; dy <= 2 && totalTaken < maxPerTick; dy++) {
+        const c = envGrid.inBounds(baseCx, baseCy + dy)
+          ? envGrid.cells[envGrid._idx(baseCx, baseCy + dy)]
+          : null;
+        if (c && !c.isObstacle && (c.substrateType === S.SOIL || c.substrateType === S.SAND)) {
+          totalTaken += envGrid.consumeNutrients(baseCx, baseCy + dy, 0.016, plant.biomeId);
+        }
+      }
+
+      // Consolidated subterranean root network nodes.
+      for (let i = 0; i < nodes.length && totalTaken < maxPerTick; i++) {
+        const rn = nodes[i];
+        const cx = Math.floor(rn.x / cell);
+        const cy = Math.floor(rn.y / cell);
+        const c = envGrid.inBounds(cx, cy) ? envGrid.cells[envGrid._idx(cx, cy)] : null;
+        if (!c || c.isObstacle) continue;
+        if (c.substrateType !== S.SOIL && c.substrateType !== S.SAND) continue;
+        totalTaken += envGrid.consumeNutrients(cx, cy, 0.014, plant.biomeId);
+      }
+
+      if (totalTaken > 0) {
+        plant.addEnergy(totalTaken * 1.45);
+      }
+    }
+
     /**
      * Validates a segment proposal by type and performs atomic resource uptake.
      * @returns {{ok: boolean, reason?: string}}
@@ -503,19 +578,20 @@
       const px = (cx) => cx * cell + cell / 2; // cell center in pixels
 
       if (id === 'canopy_competition') {
-        // 2 spaced canopy trees + 3 interleaved pioneer ferns.
+        // 2 canopy trees + 3 pioneer ferns (2 positioned in down-sun understory shade,
+        // 1 in the sunlit central clearing so shade dormancy + sun-rotation awakening
+        // are immediately observable).
         const flows = [];
-        // Slightly angled sun vector: lightDir (0.25, 0.96).
         return {
           version: 1,
           biomeId: 'FOREST',
-          environment: { biomeId: 'FOREST', obstacles: [], nutrients: [], flows, lightDir: [0.25, 0.96] },
+          environment: { biomeId: 'FOREST', obstacles: [], nutrients: [], flows, lightDir: [0.28, 0.96] },
           seeds: [
-            { x: 260, y: 560, speciesId: 'forest_canopy' },
-            { x: 700, y: 560, speciesId: 'forest_canopy' },
-            { x: 420, y: 560, speciesId: 'forest_pioneer' },
-            { x: 540, y: 560, speciesId: 'forest_pioneer' },
-            { x: 820, y: 560, speciesId: 'forest_pioneer' }
+            { x: 250, y: 560, speciesId: 'forest_canopy' },
+            { x: 640, y: 560, speciesId: 'forest_canopy' },
+            { x: 320, y: 560, speciesId: 'forest_pioneer' },
+            { x: 475, y: 560, speciesId: 'forest_pioneer' },
+            { x: 710, y: 560, speciesId: 'forest_pioneer' }
           ],
           customSpecies: []
         };

@@ -55,6 +55,7 @@ function setup() {
 
   // --- Automatic scene load from URL hash (#scene=...) ---
   let loadedFromHash = false;
+  let hasGalleryId = false;
   try {
     const hash = window.location && window.location.hash ? window.location.hash : '';
     const m = hash.match(/#scene=([^&]+)/);
@@ -63,11 +64,27 @@ function setup() {
       if (scene) {
         simEngine.importScene(scene);
         uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
+        uiManager._refreshGrammar && uiManager._refreshGrammar();
         loadedFromHash = true;
       }
     }
+    const search = window.location && window.location.search ? window.location.search : '';
+    hasGalleryId = Boolean(new URLSearchParams(search).get('id'));
   } catch (e) {
     console.warn('[sketch] no se pudo cargar la escena del hash:', e);
+  }
+
+  // --- First-run living welcome scene (when opened without #scene= or ?id=) ---
+  if (!loadedFromHash && !hasGalleryId) {
+    simEngine.loadExperiment('canopy_competition');
+    // Pre-step a few initial ticks so saplings & ferns are visibly sprouting on frame 1.
+    for (let i = 0; i < 4; i++) simEngine.stepOnce();
+    uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
+    uiManager._refreshGrammar && uiManager._refreshGrammar();
+    uiManager.showToast && uiManager.showToast(
+      '🌿 Terrario en vivo: haz clic para plantar o usa Vector [4] para girar el sol',
+      'positive'
+    );
   }
 
   // --- Backend health probe (non-blocking; graceful degradation) ---

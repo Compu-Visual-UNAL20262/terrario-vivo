@@ -2,25 +2,24 @@
 // LSystemEngine + PlantInstance — dual parametric Open L-System growth engine.
 // Classic script: exposes `window.LSystemEngine` and `window.PlantInstance`.
 //
-// L-SYSTEM ENGINE v3.1 — dual stack-based parametric grammar:
-//   - Shared plant energy pool (`energy`).
-//   - Dual initial apices:
-//       * aerial/marine shoot 'A' pointing upward   (-PI/2)
-//       * underground root    'R' pointing downward (+PI/2) when rootDepth > 0
-//   - step(envSnapshot, appParams) evaluates active apices with forward growth (F)
-//     and stack-based branching [ ] with +/- rotation angles.
-//   - Reversible dormancy: low light or energy puts an apex into DORMANT state;
-//     it awakens when light returns (sun rotation) or energy rises (fertilizer).
-//   - Tropisms scaled by appParams.tropismStrength:
-//       * Phototropism (shoots): toward -lightDir and brighter lateral side.
-//       * Marine current (corals): perpendicular or oblique to (flowX, flowY).
-//       * Chemotropism + gravitropism (roots): toward nutrient-richer soil.
-//   - Emits tickEvents: grown, branched, dormantShade, dormantNutrients,
-//     blocked, matured, awake.
-//
-// Segment proposal contract (validated and consumed by SimulationEngine):
-//   { x1, y1, x2, y2, width, depth, isRoot, isTerminal, kind,
-//     nutrientCost, energyCost, apexRef, newModules }
+// L-SYSTEM ENGINE v3.2 — genuine symbol-stream Open L-System + sustainable energy:
+//   - Executes each species' real `axiom` and `rules` over `{F, X, +, -, [, ], &}`:
+//       * `F` : draw forward internode segment along current turtle heading.
+//       * `X` : meristematic production symbol expanded recursively via `rules.X`.
+//       * `+` / `-` : yaw rotations by `+angle` / `-angle`.
+//       * `[` `]` : push/pop turtle state, spawning real child apices at segment nodes.
+//       * `&` : gravitational droop / outward arch (weeping trees, fern fronds, lichens).
+//   - Shared plant energy pool (`energy`) sustained by continuous root pumping
+//     (`rootNodes`) plus mild photosynthetic recovery on sunlit aerial shoots.
+//   - Differential tropisms scaled by `appParams.tropismStrength`:
+//       * Overhead sun (`|lightDirX| < 0.15`, low lateral shade gradient): gentle
+//         phototropism (`0.12–0.22`) that preserves wide natural crown spread.
+//       * Tilted sun or strong lateral shadow gradient (`|L_R - L_L| > 0.08`):
+//         marked directional curvature toward light / away from shade.
+//       * Marine current (corals): crisp perpendicular (`coral_fan`) or oblique
+//         (`coral_branch`) alignment to `(flowX, flowY)`.
+//       * Chemotropism + gravitropism (roots): steers toward nutrient-rich pockets.
+//   - Reversible dormancy (`DORMANT` <-> `ACTIVE`) on shade or nutrient depletion.
 
 (function (global) {
   'use strict';
@@ -40,6 +39,59 @@
   function steer(from, to, t) {
     const d = normAngle(to - from);
     return from + d * t;
+  }
+
+  // ------------------------------------------------------------------
+  // Formal L-System string tokenizer over {F, X, +, -, [, ], &}
+  // ------------------------------------------------------------------
+
+  /**
+   * Parses an L-System expression into top-level instructions, grouping
+   * matching `[ ... ]` brackets into `{ op: 'BRANCH', sub }` nodes.
+   * Tolerates unbalanced brackets safely.
+   * @param {string} expr
+   * @returns {Array<object>}
+   */
+  function tokenizeExpr(expr) {
+    const str = typeof expr === 'string' ? expr : '';
+    const ops = [];
+    let i = 0;
+    while (i < str.length) {
+      const ch = str[i];
+      if (ch === '+') {
+        ops.push({ op: 'TURN', dir: 1 });
+        i += 1;
+      } else if (ch === '-') {
+        ops.push({ op: 'TURN', dir: -1 });
+        i += 1;
+      } else if (ch === '&') {
+        ops.push({ op: 'DROOP' });
+        i += 1;
+      } else if (ch === 'F') {
+        ops.push({ op: 'F' });
+        i += 1;
+      } else if (ch === 'X') {
+        ops.push({ op: 'X' });
+        i += 1;
+      } else if (ch === '[') {
+        let depth = 1;
+        let j = i + 1;
+        while (j < str.length && depth > 0) {
+          if (str[j] === '[') depth += 1;
+          else if (str[j] === ']') depth -= 1;
+          j += 1;
+        }
+        const end = depth === 0 ? j - 1 : str.length;
+        const sub = str.slice(i + 1, end);
+        if (sub.length > 0) {
+          ops.push({ op: 'BRANCH', sub });
+        }
+        i = j;
+      } else {
+        i += 1;
+      }
+    }
+    return ops;
   }
 
   class PlantInstance {
@@ -63,8 +115,8 @@
       this.growing = true;     // plant still has potentially active apices
       this.moduleCount = 1;    // seed counts as initial module
 
-      // Shared energy reserve; recharged by roots/fertilizer, spent by shoots.
-      this.energy = 0.5;
+      // Shared energy reserve; recharged by continuous root uptake + photosynthesis.
+      this.energy = 0.65;
 
       // Effective depth caps (strictly bounded by CONFIG safety limits).
       this.maxBranchDepth = Math.min(
@@ -76,28 +128,47 @@
         CONFIG.MAX_ROOT_DEPTH
       );
 
+      // Deterministic per-plant PRNG seed for reproducible organic variation.
+      this._rng = ((_plantSeq * 2654435761) ^ (Math.round(x) * 73856093)) >>> 0;
+
+      // Normalized grammar definition for this plant.
+      this._grammar = this._normalizeGrammar(this.preset);
+
+      // Consolidated underground root coordinates for continuous nutrient uptake.
+      this.rootNodes = [];
+
       // Active apices. heading is in radians; -PI/2 points straight upward.
       // state: 'ACTIVE' | 'DORMANT'. Dormant apices can reversibly awaken.
       this.apices = [
         {
           id: 'A',
-          x, y,
+          x,
+          y,
           heading: -Math.PI / 2,
+          droop: 0,
+          side: this._rand() < 0.5 ? 1 : -1,
           depth: 0,
           kind: 'shoot',
           state: 'ACTIVE',
-          cooldown: 0
+          cooldown: 0,
+          ops: this._compileInitialTape(this._grammar.axiom),
+          pc: 0
         }
       ];
       if (this.maxRootDepth > 0) {
         this.apices.push({
           id: 'R',
-          x, y,
+          x,
+          y,
           heading: Math.PI / 2,
+          droop: 0,
+          side: 1,
           depth: 0,
           kind: 'root',
           state: 'ACTIVE',
-          cooldown: 0
+          cooldown: 0,
+          ops: null,
+          pc: 0
         });
       }
 
@@ -106,12 +177,9 @@
       this._lastProposals = [];
       // Events emitted during the last tick (consumed by HUD telemetry/debug).
       this.tickEvents = [];
-      // Deterministic per-plant PRNG seed for reproducible branching.
-      this._rng = (this.id.length * 2654435761) >>> 0;
 
-      // Stimulus memory for reactive rebudding: last observed light/flow vector
-      // at the plant base plus a budget of reactivations so a mature plant can
-      // wake 1-2 lateral/root shoots when the environment changes strongly.
+      // Stimulus memory for reactive rebudding when mature plants experience
+      // a strong nutrient surge or light/current vector rotation.
       this._lastLightDirX = null;
       this._lastLightDirY = null;
       this._lastFlowX = null;
@@ -131,10 +199,285 @@
     }
 
     // ------------------------------------------------------------------
+    // L-System Grammar Compilation & Stepwise Interpretation
+    // ------------------------------------------------------------------
+
+    _normalizeGrammar(preset) {
+      const rawRules = preset && preset.rules && typeof preset.rules === 'object'
+        ? preset.rules
+        : null;
+      const hasAnyRule = rawRules && (typeof rawRules.X === 'string' || typeof rawRules.F === 'string');
+      const rules = hasAnyRule ? rawRules : { X: 'F[+X][-X]FX', F: 'FF' };
+      const hasX = typeof rules.X === 'string' && rules.X.length > 0;
+      const hasF = typeof rules.F === 'string' && rules.F.length > 0;
+      const axiom = (preset && typeof preset.axiom === 'string' && preset.axiom.length > 0)
+        ? preset.axiom
+        : (hasX ? 'X' : 'F');
+      const elongatesInternodes = hasX && rules.F === 'FF';
+      const hasDroopInGrammar =
+        axiom.indexOf('&') !== -1 ||
+        (hasX && rules.X.indexOf('&') !== -1) ||
+        (hasF && rules.F.indexOf('&') !== -1);
+      return { axiom, rules, hasX, hasF, elongatesInternodes, hasDroopInGrammar };
+    }
+
+    /**
+     * Compiles an initial or bracketed sub-expression into executable instructions.
+     * In `F`-only grammars (`!hasX`), terminal `F` symbols become `EXPAND_F` meristems
+     * so each generation expands `rules.F` faithfully up to `maxBranchDepth`.
+     */
+    _compileInitialTape(expr) {
+      const g = this._grammar;
+      const ops = tokenizeExpr(expr);
+      if (ops.length === 0) {
+        return [{ op: g.hasX ? 'X' : 'EXPAND_F' }];
+      }
+      if (g.hasX) {
+        return ops;
+      }
+      // F-rewriting grammar: identify meristematic F positions.
+      const fIndices = [];
+      let branchCount = 0;
+      for (let i = 0; i < ops.length; i++) {
+        if (ops[i].op === 'F') fIndices.push(i);
+        else if (ops[i].op === 'BRANCH') branchCount += 1;
+      }
+      if (fIndices.length === 1 && branchCount === 0) {
+        // Single F in `+F` / `&F` / `F`: rewrite immediately via rules.F.
+        ops[fIndices[0]] = { op: 'EXPAND_F' };
+      } else if (fIndices.length >= 1) {
+        // Multi-segment motif (e.g. `+F-F-F` or `[+F][-F]F`): draw explicit Fs,
+        // and if the expression ends with F (or has no branches), continue meristem at tip.
+        const lastOp = ops[ops.length - 1];
+        if (lastOp.op === 'F' && fIndices.length === 1) {
+          ops[ops.length - 1] = { op: 'EXPAND_F' };
+        } else if (lastOp.op === 'F' || branchCount === 0) {
+          ops.push({ op: 'EXPAND_F' });
+        }
+      }
+      return ops;
+    }
+
+    /** Compiles one expansion of `rules.X`, guaranteeing at least one `F` step. */
+    _compileXExpansion() {
+      const body = this._grammar.rules.X || 'F';
+      const ops = tokenizeExpr(body);
+      const hasDraw = ops.some((o) => o.op === 'F');
+      if (!hasDraw) ops.unshift({ op: 'F' });
+      return ops;
+    }
+
+    /** Compiles one expansion of `rules.F` for F-only grammars. */
+    _compileFExpansion() {
+      const body = this._grammar.rules.F || 'F';
+      const ops = tokenizeExpr(body);
+      let drawCount = 0;
+      let branchCount = 0;
+      for (const o of ops) {
+        if (o.op === 'F') drawCount += 1;
+        else if (o.op === 'BRANCH') branchCount += 1;
+      }
+      if (drawCount === 0) {
+        ops.unshift({ op: 'F' });
+        drawCount = 1;
+      }
+      const lastOp = ops[ops.length - 1];
+      // Continue apical meristem when rule ends with top-level F or has no brackets (e.g. FF, +F).
+      if (lastOp.op === 'F' || branchCount === 0) {
+        ops.push({ op: 'EXPAND_F' });
+      }
+      return ops;
+    }
+
+    /**
+     * Advances a working copy of an apex's grammar tape to its next `F` (`DRAW`)
+     * segment, collecting any `[ ... ]` branches attached before (`at: 'start'`)
+     * or immediately after (`at: 'end'`) that segment.
+     * Does NOT mutate `apex` directly so DORMANT/rejected ticks stay clean.
+     */
+    _planNextGrammarStep(apex, theta, maxDepth) {
+      const g = this._grammar;
+      const ops = (apex.ops || this._compileInitialTape(g.axiom)).slice();
+      let pc = apex.pc || 0;
+      let heading = apex.heading;
+      let droop = apex.droop || 0;
+      let side = apex.side || 1;
+      const preBranches = [];
+      const postBranches = [];
+
+      const applyDroop = (h, d, s) => {
+        let nh = h;
+        // Break symmetry if pointing almost straight up (-PI/2) so droop arches smoothly.
+        if (Math.abs(normAngle(nh + Math.PI / 2)) < 0.06) {
+          nh = normAngle(nh + s * 0.16);
+        }
+        const nd = Math.min(1.2, d + 0.30);
+        // Steer smoothly toward downward gravity (+PI/2) along shortest outward arc.
+        nh = normAngle(steer(nh, Math.PI / 2, 0.26));
+        return { heading: nh, droop: nd };
+      };
+
+      // Phase 1: advance until the next `F` segment is reached.
+      let foundDraw = false;
+      let guard = 0;
+      while (pc < ops.length && guard++ < 48) {
+        const ins = ops[pc];
+        if (ins.op === 'TURN') {
+          heading = normAngle(heading + ins.dir * theta);
+          side = ins.dir;
+          pc += 1;
+        } else if (ins.op === 'DROOP') {
+          const res = applyDroop(heading, droop, side);
+          heading = res.heading;
+          droop = res.droop;
+          pc += 1;
+        } else if (ins.op === 'BRANCH') {
+          preBranches.push({ sub: ins.sub, heading, droop, side });
+          pc += 1;
+        } else if (ins.op === 'X') {
+          if (g.hasX && apex.depth < maxDepth) {
+            const exp = this._compileXExpansion();
+            ops.splice(pc, 1, ...exp);
+          } else if (apex.depth < maxDepth) {
+            ops[pc] = { op: 'F' };
+          } else {
+            pc += 1;
+          }
+        } else if (ins.op === 'EXPAND_F') {
+          if (apex.depth < maxDepth) {
+            const exp = this._compileFExpansion();
+            ops.splice(pc, 1, ...exp);
+          } else {
+            pc += 1;
+          }
+        } else if (ins.op === 'F') {
+          foundDraw = true;
+          pc += 1;
+          break;
+        } else {
+          pc += 1;
+        }
+      }
+
+      // If only branches existed with no F left, unwrap the first branch into this apex.
+      if (!foundDraw && preBranches.length > 0 && apex.depth < maxDepth) {
+        const first = preBranches.shift();
+        const unwrapped = this._compileInitialTape(first.sub);
+        apex.ops = unwrapped;
+        apex.pc = 0;
+        apex.heading = first.heading;
+        apex.droop = first.droop;
+        return this._planNextGrammarStep(apex, theta, maxDepth);
+      }
+
+      if (!foundDraw) return null;
+
+      // Capture the heading used to draw THIS segment before post-segment turns.
+      const drawHeading = heading;
+      const drawDroop = droop;
+
+      // Phase 2: consume trailing TURN / DROOP / BRANCH ops attached to this segment's tip
+      // up to the next F / X / EXPAND_F so child `[ ... ]` buds spawn right at `(x2, y2)`.
+      let postHeading = drawHeading;
+      let postDroop = drawDroop;
+      let postSide = side;
+      let lookGuard = 0;
+      while (pc < ops.length && lookGuard++ < 32) {
+        const next = ops[pc];
+        if (next.op === 'TURN') {
+          postHeading = normAngle(postHeading + next.dir * theta);
+          postSide = next.dir;
+          pc += 1;
+        } else if (next.op === 'DROOP') {
+          const res = applyDroop(postHeading, postDroop, postSide);
+          postHeading = res.heading;
+          postDroop = res.droop;
+          pc += 1;
+        } else if (next.op === 'BRANCH') {
+          postBranches.push({ sub: next.sub, heading: postHeading, droop: postDroop, side: postSide });
+          pc += 1;
+        } else {
+          break;
+        }
+      }
+
+      // Check whether the parent apex still has any future segments to draw.
+      const nextDepth = apex.depth + 1;
+      let hasFutureStep = false;
+      if (nextDepth < maxDepth) {
+        for (let k = pc; k < ops.length; k++) {
+          const op = ops[k].op;
+          if (op === 'F' || op === 'X' || op === 'EXPAND_F' || op === 'BRANCH') {
+            hasFutureStep = true;
+            break;
+          }
+        }
+      }
+
+      return {
+        drawHeading,
+        drawDroop,
+        postHeading,
+        postDroop,
+        postSide,
+        ops,
+        pc,
+        preBranches,
+        postBranches,
+        hasFutureStep
+      };
+    }
+
+    // ------------------------------------------------------------------
     // Environment sampling through read-only snapshot (pixel coordinates).
     // ------------------------------------------------------------------
     _readAt(snapshot, px, py) {
       return snapshot.readAtPixel ? snapshot.readAtPixel(px, py) : null;
+    }
+
+    /** Computes species-calibrated internode length at a given depth. */
+    _segmentLengthFor(apex, isRoot, maxDepth) {
+      const base = this.preset.segmentLength || 12;
+      if (isRoot) {
+        return Math.max(7, Math.min(13, base * 0.68));
+      }
+      const ratio = maxDepth > 1 ? apex.depth / (maxDepth - 1) : 0;
+      if (this._grammar.elongatesInternodes) {
+        // Basal trunk elongation (`F -> FF` alongside `X`): longer lower trunk clears
+        // the ground before primary boughs fork, tapering smoothly to fine crown twigs.
+        return base * (1.42 - 0.56 * ratio);
+      }
+      return base * (1.08 - 0.20 * ratio);
+    }
+
+    /** Computes species-calibrated stem/root stroke width at a given depth. */
+    _segmentWidthFor(apex, isRoot, maxDepth) {
+      if (isRoot) {
+        return Math.max(0.8, 1.85 - apex.depth * 0.30);
+      }
+      const preset = this.preset;
+      if (preset.terminal === 'flower' && maxDepth >= 6) {
+        // Plump columnar cactus stems & saguaro arms (`10-14 px` thick).
+        return Math.max(9.5, 13.8 - apex.depth * 0.65);
+      }
+      if (maxDepth >= 7 && (!preset.flowAlignment || preset.flowAlignment === 'none')) {
+        // Woody canopy trees (`12 px` trunk base tapering smoothly to `1.8 px` twigs).
+        return Math.max(1.7, 12.2 * Math.pow(0.76, apex.depth));
+      }
+      if (preset.flowAlignment === 'oblique') {
+        // Staghorn branching coral (`9.5 px` calcified base tapering to `2.4 px` tips).
+        return Math.max(2.2, 9.4 * Math.pow(0.80, apex.depth));
+      }
+      if (preset.flowAlignment === 'perpendicular') {
+        // Gorgonian sea fan (`6.2 px` holdfast tapering to fine reticulated fan).
+        return Math.max(1.4, 6.2 * Math.pow(0.76, apex.depth));
+      }
+      if (preset.isAnchorable && this.maxRootDepth === 0) {
+        // Rock-hugging crustose/foliose lichen cushion.
+        return Math.max(2.0, 4.4 * Math.pow(0.84, apex.depth));
+      }
+      // Ferns, shrubs, and compact custom AI species.
+      return Math.max(1.3, (3.4 + maxDepth * 0.38) * Math.pow(0.77, apex.depth));
     }
 
     /**
@@ -162,38 +505,40 @@
       }
 
       const preset = this.preset;
-      const segLen = preset.segmentLength || 8;
       const theta = ((preset.angle || 22) * Math.PI) / 180;
       const tropism = appParams?.tropismStrength ?? 0.5;
       const minLight = preset.minLight ?? 0.15;
       const branchProb = preset.branchProb ?? 0.5;
-      const interval = Math.max(1, preset.growthIntervalTicks || 1);
 
-      // Reactive rebudding: a plant whose apices all hit maxDepth would otherwise
-      // freeze. Detect a strong local stimulus change (fertilizer surge or a
-      // rotated light/current vector) and wake 1-2 lateral/root buds so the plant
-      // visibly responds to FERTILIZER and VECTOR interactions.
+      // Wake lateral/root buds on mature plants if strong environmental shift occurs.
       this._maybeReawaken(envSnapshot);
 
       const proposals = [];
+      let photoGain = 0;
 
       for (const apex of this.apices) {
         const isRoot = apex.kind === 'root';
         const maxDepth = isRoot ? this.maxRootDepth : this.maxBranchDepth;
 
-        // Exhausted apex: skip (cleaned up during commit).
-        if (apex.depth >= maxDepth) continue;
+        // Exhausted apex: mark for cleanup on commit.
+        if (apex.depth >= maxDepth) {
+          apex.depth = Infinity;
+          continue;
+        }
 
-        // Species growth cadence (e.g., cactus grows every 2 ticks).
-        if (apex.cooldown > 0) { apex.cooldown -= 1; continue; }
+        // Species growth cadence cooldown.
+        if (apex.cooldown > 0) {
+          apex.cooldown -= 1;
+          continue;
+        }
+
+        const segLen = this._segmentLengthFor(apex, isRoot, maxDepth);
 
         // --- Environmental evaluation at apex tip ---
         const cellHere = this._readAt(envSnapshot, apex.x, apex.y);
         let light = cellHere ? cellHere.light : 1.0;
 
-        // Rock-anchored base shoots (depth 0 inside an obstacle) must not be
-        // shade-gated by the very rock they anchor to: sample light just ahead of
-        // the apex (where the shoot will actually emerge into AIR/WATER).
+        // Rock-anchored base shoots (depth 0 inside an obstacle) sample open space ahead.
         if (!isRoot && apex.depth === 0 && cellHere && cellHere.isObstacle) {
           const ax = apex.x + Math.cos(apex.heading) * segLen;
           const ay = apex.y + Math.sin(apex.heading) * segLen;
@@ -202,12 +547,18 @@
         }
 
         // --- Reversible dormancy check ---
-        // Shoots require both light and energy; roots depend on energy only.
-        const energyCost = isRoot ? (preset.rootCost ?? 0.02) : (preset.energyCost ?? 0.02);
+        const energyCost = isRoot ? (preset.rootCost ?? 0.018) : (preset.energyCost ?? 0.02);
         const shaded = !isRoot && light < minLight;
         const starved = this.energy < energyCost * 0.5;
 
         if (shaded) {
+          // High-order inner twigs inside an already-established dense plant self-prune
+          // cleanly instead of leaving self-shade dots on healthy mature plants, whereas
+          // suppressed understory plants (`segments <= 45`) stay reversibly DORMANT.
+          if (apex.depth >= Math.max(4, maxDepth - 2) && this.segments.length > 45) {
+            apex.depth = Infinity;
+            continue;
+          }
           apex.state = 'DORMANT';
           this.tickEvents.push({ type: 'dormantShade', apex: apex.id, light });
           continue;
@@ -217,29 +568,108 @@
           this.tickEvents.push({ type: 'dormantNutrients', apex: apex.id, energy: this.energy });
           continue;
         }
-        // Apex is (or has returned to) ACTIVE state.
         if (apex.state === 'DORMANT') {
           apex.state = 'ACTIVE';
           this.tickEvents.push({ type: 'awake', apex: apex.id });
         }
 
-        // --- Tropisms: steer apex heading prior to proposing segment ---
-        const desired = this._tropismHeading(apex, envSnapshot, isRoot, segLen);
-        // Steering rate proportional to configured tropism strength. The gain is
-        // boosted (and clamped below 1) so that bending toward the sun, the marine
-        // current, or fertilizer pockets is clearly observable on the canvas.
-        const turn = Math.min(0.95, 0.85 * tropism);
-        apex.heading = normAngle(steer(apex.heading, desired, turn));
+        // Mild photosynthetic energy recovery on well-lit aerial shoots (`light > 0.6`)
+        // when the plant already has non-starved baseline sap/moisture.
+        if (!isRoot && light > 0.6 && this.energy >= energyCost * 0.5) {
+          photoGain += 0.008 * (light - 0.5);
+        }
 
-        const x2 = apex.x + Math.cos(apex.heading) * segLen;
-        const y2 = apex.y + Math.sin(apex.heading) * segLen;
+        if (isRoot) {
+          // --- Underground root growth (chemotropism + gravitropism, subtle density) ---
+          const desired = this._rootTropismHeading(apex, envSnapshot, segLen);
+          const turn = Math.min(0.92, 0.80 * tropism);
+          const rootHeading = normAngle(steer(apex.heading, desired, turn));
 
-        const width = Math.max(
-          1,
-          (isRoot ? 2.2 : (preset.maxDepth ? 4.2 : 3.5)) - apex.depth * 0.45
+          const x2 = apex.x + Math.cos(rootHeading) * segLen;
+          const y2 = apex.y + Math.sin(rootHeading) * segLen;
+          const width = this._segmentWidthFor(apex, true, maxDepth);
+          const nextDepth = apex.depth + 1;
+          const isTerminal = nextDepth >= maxDepth;
+          // Subtle root branching: lower probability than aerial crown to prevent root wigs.
+          const rootBranchProb = Math.min(0.38, branchProb * 0.52);
+
+          proposals.push({
+            x1: apex.x,
+            y1: apex.y,
+            x2,
+            y2,
+            width,
+            depth: apex.depth,
+            isRoot: true,
+            isTerminal,
+            kind: 'root',
+            droop: 0,
+            nutrientCost: preset.rootCost ?? 0.018,
+            energyCost: (preset.rootCost ?? 0.018) * 0.5,
+            apexRef: apex,
+            newModules: 1,
+            _commitHeading: rootHeading,
+            _rootBranch: !isTerminal && this._rand() < rootBranchProb,
+            _theta: Math.min(0.52, theta)
+          });
+          continue;
+        }
+
+        // --- Aerial / marine shoot: execute genuine L-System grammar step ---
+        const plan = this._planNextGrammarStep(apex, theta, maxDepth);
+        if (!plan) {
+          apex.depth = Infinity;
+          continue;
+        }
+
+        // Apply differential tropism to the grammar-determined heading.
+        const trop = this._shootTropismSteering(
+          apex,
+          plan.drawHeading,
+          plan.drawDroop,
+          envSnapshot,
+          segLen,
+          tropism
         );
+        let segHeading = trop.heading;
+
+        // Prevent aerial shoots with `&` droop from diving below horizontal into ground
+        // at shallow depths; keep lichen/weeping tips gracefully above or skimming substrate.
+        if (apex.depth === 0 && Math.sin(segHeading) > -0.25) {
+          segHeading = -Math.PI / 2 + (segHeading > -Math.PI / 2 ? 0.9 : -0.9);
+        }
+
+        const x2 = apex.x + Math.cos(segHeading) * segLen;
+        const y2 = apex.y + Math.sin(segHeading) * segLen;
+        const width = this._segmentWidthFor(apex, false, maxDepth);
         const nextDepth = apex.depth + 1;
-        const isTerminal = nextDepth >= maxDepth;
+
+        // Filter planned `[ ... ]` child branches by `branchProb` while guaranteeing
+        // structural fidelity at basal forks (`depth <= 1`) or dichotomous splits.
+        const selectedPre = [];
+        for (const b of plan.preBranches) {
+          if (apex.depth <= 1 || this._rand() < 0.35 + 0.65 * branchProb) {
+            selectedPre.push(b);
+          }
+        }
+        const selectedPost = [];
+        if (nextDepth < maxDepth) {
+          for (let bi = 0; bi < plan.postBranches.length; bi++) {
+            const b = plan.postBranches[bi];
+            const mustKeepOne = !plan.hasFutureStep && selectedPost.length === 0 && bi === plan.postBranches.length - 1;
+            const pKeep = apex.depth <= 1 ? Math.max(0.88, branchProb) : (0.35 + 0.65 * branchProb);
+            if (mustKeepOne || this._rand() < pKeep) {
+              selectedPost.push(b);
+            }
+          }
+        }
+
+        const isTerminal =
+          nextDepth >= maxDepth || (!plan.hasFutureStep && selectedPost.length === 0);
+
+        // Preserve any post-segment grammar turn delta on top of tropism curvature.
+        const postTurnDelta = normAngle(plan.postHeading - plan.drawHeading);
+        const nextApexHeading = normAngle(segHeading + postTurnDelta);
 
         proposals.push({
           x1: apex.x,
@@ -248,30 +678,46 @@
           y2,
           width,
           depth: apex.depth,
-          isRoot,
+          isRoot: false,
           isTerminal,
-          kind: apex.kind,
-          nutrientCost: isRoot ? (preset.rootCost ?? 0.02) : 0,
+          kind: 'shoot',
+          droop: plan.drawDroop,
+          nutrientCost: 0,
           energyCost,
           apexRef: apex,
           newModules: 1,
-          // Internal metadata for stack-based branching on commit.
-          _branch: !isTerminal && this._rand() < branchProb,
-          _theta: theta
+          _grammarPlan: {
+            ops: plan.ops,
+            pc: plan.pc,
+            nextHeading: nextApexHeading,
+            nextDroop: plan.postDroop,
+            nextSide: plan.postSide,
+            hasFutureStep: plan.hasFutureStep,
+            preBranches: selectedPre,
+            postBranches: selectedPost,
+            tropismDelta: normAngle(segHeading - plan.drawHeading)
+          }
         });
       }
 
+      if (photoGain > 0) {
+        this.addEnergy(Math.min(0.03, photoGain));
+      }
+
+      // Prune apices that discovered they had no remaining grammar steps.
+      this.apices = this.apices.filter((a) => Number.isFinite(a.depth));
+
       this._lastProposals = proposals.slice(0, CONFIG.MAX_SEGMENTS_PER_TICK);
+      if (this._lastProposals.length === 0 && this.apices.length === 0) {
+        this.growing = false;
+        this.tickEvents.push({ type: 'matured', plant: this.id });
+      }
       return this._lastProposals;
     }
 
     /**
      * Reactivates up to 1-2 dormant/exhausted buds when the environment changes
-     * strongly around the plant base: a nutrient surge (nutrients >= 0.85 at the
-     * base or root tips) or a rotated light/current vector. Spawns a fresh lateral
-     * shoot (or root) apex so a mature plant keeps responding to FERTILIZER and
-     * VECTOR brushes instead of freezing once every apex reached maxDepth.
-     * @param {object} snapshot Immutable environment snapshot.
+     * strongly around the plant base (fertilizer surge or rotated sun/flow vector).
      */
     _maybeReawaken(snapshot) {
       if (!this.alive || this._reawakenBudget <= 0) return;
@@ -281,10 +727,8 @@
       const baseCell = snapshot.readAtPixel(this.x, this.y);
       if (!baseCell) return;
 
-      // --- Detect a strong stimulus change since the last observation ---
       let nutrientSurge = baseCell.nutrients >= 0.85;
 
-      // Light vector rotation (phototropism trigger for terrestrial shoots).
       let vectorChanged = false;
       if (this._lastLightDirX !== null) {
         const dLight = Math.hypot(
@@ -293,7 +737,6 @@
         );
         if (dLight > 0.2) vectorChanged = true;
       }
-      // Flow vector rotation (current trigger for corals).
       if (this._lastFlowX !== null) {
         const dFlow = Math.hypot(
           baseCell.flowX - this._lastFlowX,
@@ -302,16 +745,13 @@
         if (dFlow > 0.2) vectorChanged = true;
       }
 
-      // Also inspect root tips for a local nutrient surge (fertilizer pockets).
       if (!nutrientSurge) {
-        for (const apex of this.apices) {
-          if (apex.kind !== 'root') continue;
-          const c = snapshot.readAtPixel(apex.x, apex.y);
+        for (const rn of this.rootNodes) {
+          const c = snapshot.readAtPixel(rn.x, rn.y);
           if (c && c.nutrients >= 0.85) { nutrientSurge = true; break; }
         }
       }
 
-      // Update stimulus memory for the next tick (always, so transitions register once).
       this._lastLightDirX = baseCell.lightDirX;
       this._lastLightDirY = baseCell.lightDirY;
       this._lastFlowX = baseCell.flowX;
@@ -319,33 +759,37 @@
 
       if (!nutrientSurge && !vectorChanged) return;
 
-      // Find an exhausted apex (depth >= its cap) with room to rebud. Prefer a
-      // root bud for nutrient surges, a shoot bud for vector changes.
-      const wantRoot = nutrientSurge && this.maxRootDepth > 0 && !vectorChanged;
-      let source = null;
+      // Only rebud when no existing active apices remain below their depth cap.
       for (const apex of this.apices) {
-        const isRoot = apex.kind === 'root';
-        const cap = isRoot ? this.maxRootDepth : this.maxBranchDepth;
-        if (apex.depth < cap) return; // plant can still grow normally; no rebud needed
-        if (!source && ((wantRoot && isRoot) || (!wantRoot && !isRoot))) source = apex;
+        const cap = apex.kind === 'root' ? this.maxRootDepth : this.maxBranchDepth;
+        if (apex.depth < cap) return;
       }
-      // Fall back to any exhausted apex if the preferred kind is unavailable.
-      if (!source) source = this.apices[0];
-      if (!source) return;
+
+      const wantRoot = nutrientSurge && this.maxRootDepth > 0 && !vectorChanged;
+      const segs = this.segments.filter((s) => (wantRoot ? s.isRoot : !s.isRoot));
+      const anchorSeg = segs.length ? segs[segs.length - 1] : null;
+      const bx = anchorSeg ? anchorSeg.x2 : this.x;
+      const by = anchorSeg ? anchorSeg.y2 : this.y;
+      const baseH = anchorSeg
+        ? Math.atan2(anchorSeg.y2 - anchorSeg.y1, anchorSeg.x2 - anchorSeg.x1)
+        : (wantRoot ? Math.PI / 2 : -Math.PI / 2);
 
       const theta = ((this.preset.angle || 22) * Math.PI) / 180;
-      // New bud starts one depth below its cap so it has room to extend.
-      const cap = source.kind === 'root' ? this.maxRootDepth : this.maxBranchDepth;
+      const cap = wantRoot ? this.maxRootDepth : this.maxBranchDepth;
+      const dir = this._rand() < 0.5 ? 1 : -1;
       const bud = {
-        id: source.id + '*',
-        x: source.x,
-        y: source.y,
-        // Deflect to a fresh lateral side so the new growth is visibly distinct.
-        heading: normAngle(source.heading + (this._rand() < 0.5 ? theta : -theta)),
+        id: (wantRoot ? 'R*' : 'A*') + this._reawakenBudget,
+        x: bx,
+        y: by,
+        heading: normAngle(baseH + dir * theta),
+        droop: 0,
+        side: dir,
         depth: Math.max(0, cap - 2),
-        kind: source.kind,
+        kind: wantRoot ? 'root' : 'shoot',
         state: 'ACTIVE',
-        cooldown: 0
+        cooldown: 0,
+        ops: wantRoot ? null : this._compileInitialTape(this._grammar.axiom),
+        pc: 0
       };
       this.apices.push(bud);
       this.growing = true;
@@ -354,75 +798,87 @@
     }
 
     /**
-     * Computes the desired tropism target heading for an apex.
-     * @returns {number} Target angle in radians.
+     * Root chemotropism + gravitropism: probes down-left, straight-down, and down-right
+     * ~2.5 cells ahead to bend roots visibly toward underground fertilizer pockets.
      */
-    _tropismHeading(apex, snapshot, isRoot, segLen) {
-      const preset = this.preset;
+    _rootTropismHeading(apex, snapshot, segLen) {
       const cell = snapshot.cell || CONFIG.CELL_SIZE;
-
-      if (isRoot) {
-        // Chemotropism + gravitropism: sample nutrients down-left / center / down-right.
-        // Look-ahead ~2.5 cells to sense lateral fertilizer gradients.
-        const ahead = Math.max(segLen * 2.2, cell * 2.5);
-        const spread = 0.85; // wide lateral probe spread (radians)
-        const samples = [
-          { ang: Math.PI / 2 - spread, w: 0 }, // down-left
-          { ang: Math.PI / 2, w: 0 },          // straight down
-          { ang: Math.PI / 2 + spread, w: 0 }  // down-right
-        ];
-        let best = samples[1];
-        let bestVal = -1;
-        for (const s of samples) {
-          const sx = apex.x + Math.cos(s.ang) * ahead;
-          const sy = apex.y + Math.sin(s.ang) * ahead;
-          const c = snapshot.readAtPixel ? snapshot.readAtPixel(sx, sy) : null;
-          s.w = c ? c.nutrients : 0;
-          // Slight center bias (gravitropism) to break nutrient ties.
-          if (s.ang === Math.PI / 2) s.w += 0.02;
-          if (s.w > bestVal) { bestVal = s.w; best = s; }
-        }
-        // No nutrient gradient signal: pure downward gravitropism.
-        if (bestVal <= 0.021) return Math.PI / 2;
-        return best.ang;
+      const ahead = Math.max(segLen * 2.2, cell * 2.5);
+      const spread = 0.85;
+      const samples = [
+        { ang: Math.PI / 2 - spread, w: 0 },
+        { ang: Math.PI / 2, w: 0 },
+        { ang: Math.PI / 2 + spread, w: 0 }
+      ];
+      let best = samples[1];
+      let bestVal = -1;
+      for (const s of samples) {
+        const sx = apex.x + Math.cos(s.ang) * ahead;
+        const sy = apex.y + Math.sin(s.ang) * ahead;
+        const c = snapshot.readAtPixel ? snapshot.readAtPixel(sx, sy) : null;
+        s.w = c ? c.nutrients : 0;
+        if (s.ang === Math.PI / 2) s.w += 0.02;
+        if (s.w > bestVal) { bestVal = s.w; best = s; }
       }
+      if (bestVal <= 0.021) return Math.PI / 2;
+      return best.ang;
+    }
 
-      // --- Corals: marine current alignment ---
+    /**
+     * Differential shoot tropism:
+     *   - Corals (`perpendicular` / `oblique`): strong alignment to marine current `(flowX, flowY)`
+     *     while preserving branching spread so fans open broadly (`150-210 px`).
+     *   - Terrestrial overhead sun (`|lightDirX| < 0.15` and `|L_R - L_L| <= 0.08`):
+     *     gentle phototropism (`0.12-0.22` scaled by `tropism`) so `±angle` branches keep
+     *     wide crowns (`160-240 px`) and `&` droop arches naturally.
+     *   - Tilted sun (`|lightDirX| >= 0.15`) or strong lateral shade (`|L_R - L_L| > 0.08`):
+     *     boosted directional steering toward light / away from shadows.
+     */
+    _shootTropismSteering(apex, grammarHeading, droop, snapshot, segLen, tropism) {
+      if (tropism <= 0.001) return { heading: grammarHeading };
+
+      const preset = this.preset;
       const align = preset.flowAlignment;
+
+      // --- Marine corals: current alignment ---
       if (align === 'perpendicular' || align === 'oblique') {
         const c = snapshot.readAtPixel ? snapshot.readAtPixel(apex.x, apex.y) : null;
         const fx = c ? c.flowX : 0;
         const fy = c ? c.flowY : 0;
         const fmag = Math.hypot(fx, fy);
+        let target = -Math.PI / 2;
         if (fmag > 0.01) {
           if (align === 'perpendicular') {
-            // Compute both normals to the flow; select the upward-facing one (smaller y).
             const n1 = { x: -fy, y: fx };
             const n2 = { x: fy, y: -fx };
-            const up = n1.y < n2.y ? n1 : n2; // lower y points higher on canvas
-            return Math.atan2(up.y, up.x);
+            const up = n1.y < n2.y ? n1 : n2;
+            target = Math.atan2(up.y, up.x);
+            // Trunk aligns firmly to normal; fan branches keep ±28°-40° spread around normal
+            // so >=75% of segments stay perpendicular (`|dy|>=|dx|`) while opening a wide fan.
+            const gain = apex.depth === 0
+              ? Math.min(0.9, 0.75 * tropism)
+              : Math.min(0.52, (0.18 + 0.34 * tropism));
+            return { heading: normAngle(steer(grammarHeading, target, gain)) };
           }
-          // Oblique: lean with the current while still spreading upward.
+          // Oblique (`coral_branch`): lean clearly along the marine current vector.
           const flowAng = Math.atan2(fy, fx);
-          // Blend 60% upward + 40% along the flow vector.
-          const upAng = -Math.PI / 2;
-          return steer(upAng, flowAng, 0.4);
+          target = steer(-Math.PI / 2, flowAng, 0.48);
+          const gain = Math.min(0.62, 0.24 + 0.42 * tropism);
+          return { heading: normAngle(steer(grammarHeading, target, gain)) };
         }
-        // Zero current: grow straight upward.
-        return -Math.PI / 2;
+        return { heading: normAngle(steer(grammarHeading, target, 0.2 * tropism)) };
       }
 
-      // --- Phototropism (terrestrial shoots) ---
+      // --- Terrestrial phototropism ---
       const here = snapshot.readAtPixel ? snapshot.readAtPixel(apex.x, apex.y) : null;
-      // Direction toward light source = -lightDir (light arrives from that direction).
-      let toLightAng = -Math.PI / 2;
-      if (here) {
-        toLightAng = Math.atan2(-here.lightDirY, -here.lightDirX);
-      }
-      // Sample left/right probes to bend toward the brighter lateral side.
-      const probe = segLen * 1.5;
-      const leftAng = apex.heading - 0.6;
-      const rightAng = apex.heading + 0.6;
+      const ldx = here ? here.lightDirX : 0;
+      const ldy = here ? here.lightDirY : 1;
+      const toLightAng = Math.atan2(-ldy, -ldx);
+
+      // Lateral brightness probes ahead-left and ahead-right of current heading.
+      const probe = Math.max(14, segLen * 1.6);
+      const leftAng = grammarHeading - 0.65;
+      const rightAng = grammarHeading + 0.65;
       const lc = snapshot.readAtPixel
         ? snapshot.readAtPixel(apex.x + Math.cos(leftAng) * probe, apex.y + Math.sin(leftAng) * probe)
         : null;
@@ -431,11 +887,35 @@
         : null;
       const ll = lc ? lc.light : 1;
       const rl = rc ? rc.light : 1;
-      let lateralBias = 0;
-      if (Math.abs(ll - rl) > 0.02) lateralBias = rl > ll ? 0.4 : -0.4;
+      const grad = rl - ll;
+      const absGrad = Math.abs(grad);
 
-      // Target: steer toward global light direction with lateral brightness bias.
-      return normAngle(steer(toLightAng, apex.heading + lateralBias, 0.35));
+      const sunTilted = Math.abs(ldx) >= 0.15;
+      const strongShadeEdge = absGrad > 0.08;
+
+      if (!sunTilted && !strongShadeEdge) {
+        // Overhead sun + uniform light: gentle upward tropism (`0.12-0.22` range)
+        // so branches keep their natural ±angle crown architecture!
+        if (preset.isAnchorable && this.maxRootDepth === 0) {
+          // Rock-hugging lichen: stay low and spread laterally over the boulder.
+          return { heading: normAngle(steer(grammarHeading, toLightAng, 0.04 * tropism)) };
+        }
+        if (droop > 0.05) {
+          // Weeping (`&`) or arched fern fronds preserve their graceful downward arch.
+          return { heading: normAngle(steer(grammarHeading, toLightAng, 0.06 * tropism)) };
+        }
+        const gentleGain = (0.12 + 0.10 * tropism) * (apex.depth === 0 ? 1.2 : 0.75);
+        return { heading: normAngle(steer(grammarHeading, toLightAng, gentleGain)) };
+      }
+
+      // Tilted sun (`VECTOR`) or strong lateral shadow edge: marked phototropic bending!
+      let target = toLightAng;
+      if (strongShadeEdge) {
+        const escapeAng = grammarHeading + (grad > 0 ? 0.72 : -0.72);
+        target = sunTilted ? steer(toLightAng, escapeAng, 0.55) : escapeAng;
+      }
+      const activeGain = Math.min(0.78, (0.26 + 0.48 * tropism) * (droop > 0.2 ? 0.65 : 1.0));
+      return { heading: normAngle(steer(grammarHeading, target, activeGain)) };
     }
 
     /**
@@ -450,63 +930,139 @@
       for (const p of accepted) {
         const apex = p.apexRef;
         if (apex) {
+          const originX = p.x1;
+          const originY = p.y1;
           apex.x = p.x2;
           apex.y = p.y2;
           apex.depth += 1;
           apex.cooldown = interval - 1;
-          // Stack-based bifurcation: spawn child apex (+theta) and deflect parent (-0.5*theta).
-          if (p._branch && this.moduleCount < CONFIG.MAX_MODULES_PER_PLANT) {
-            const child = {
-              id: apex.id + '[',
-              x: p.x2,
-              y: p.y2,
-              heading: normAngle(apex.heading + p._theta),
-              depth: apex.depth,
-              kind: apex.kind,
-              state: 'ACTIVE',
-              cooldown: interval - 1
-            };
-            newApices.push(child);
-            // Parent branch deflects toward the opposite side.
-            apex.heading = normAngle(apex.heading - p._theta * 0.5);
-            this.tickEvents.push({ type: 'branched', apex: apex.id, depth: apex.depth });
-          } else {
-            this.tickEvents.push({ type: 'grown', apex: apex.id, depth: apex.depth });
+
+          if (p.isRoot) {
+            apex.heading = p._commitHeading ?? apex.heading;
+            // Register consolidated underground root node for continuous uptake.
+            if (this.rootNodes.length < 28) {
+              this.rootNodes.push({ x: p.x2, y: p.y2, depth: apex.depth });
+            }
+            if (p._rootBranch && this.moduleCount < CONFIG.MAX_MODULES_PER_PLANT) {
+              const sign = this._rand() < 0.5 ? 1 : -1;
+              newApices.push({
+                id: apex.id + '[',
+                x: p.x2,
+                y: p.y2,
+                heading: normAngle(apex.heading + sign * p._theta),
+                droop: 0,
+                side: sign,
+                depth: apex.depth,
+                kind: 'root',
+                state: 'ACTIVE',
+                cooldown: interval - 1,
+                ops: null,
+                pc: 0
+              });
+              apex.heading = normAngle(apex.heading - sign * p._theta * 0.45);
+              this.tickEvents.push({ type: 'branched', apex: apex.id, depth: apex.depth });
+            } else {
+              this.tickEvents.push({ type: 'grown', apex: apex.id, depth: apex.depth });
+            }
+          } else if (p._grammarPlan) {
+            const gp = p._grammarPlan;
+            apex.ops = gp.ops;
+            apex.pc = gp.pc;
+            apex.heading = gp.nextHeading;
+            apex.droop = gp.nextDroop;
+            apex.side = gp.nextSide;
+
+            let spawnedAny = false;
+            // Spawn pre-segment `[ ... ]` branches anchored at `(x1, y1)` (e.g. basal rosettes).
+            for (let i = 0; i < gp.preBranches.length; i++) {
+              if (this.moduleCount + newApices.length >= CONFIG.MAX_MODULES_PER_PLANT) break;
+              const b = gp.preBranches[i];
+              newApices.push({
+                id: `${apex.id}[${i}`,
+                x: originX,
+                y: originY,
+                heading: normAngle(b.heading + gp.tropismDelta * 0.35),
+                droop: b.droop,
+                side: b.side,
+                depth: Math.max(0, apex.depth - 1),
+                kind: 'shoot',
+                state: 'ACTIVE',
+                cooldown: interval - 1,
+                ops: this._compileInitialTape(b.sub),
+                pc: 0
+              });
+              spawnedAny = true;
+            }
+            // Spawn post-segment `[ ... ]` branches anchored at `(x2, y2)`.
+            for (let i = 0; i < gp.postBranches.length; i++) {
+              if (this.moduleCount + newApices.length >= CONFIG.MAX_MODULES_PER_PLANT) break;
+              const b = gp.postBranches[i];
+              newApices.push({
+                id: `${apex.id}[${i}`,
+                x: p.x2,
+                y: p.y2,
+                heading: normAngle(b.heading + gp.tropismDelta * 0.5),
+                droop: b.droop,
+                side: b.side,
+                depth: apex.depth,
+                kind: 'shoot',
+                state: 'ACTIVE',
+                cooldown: interval - 1,
+                ops: this._compileInitialTape(b.sub),
+                pc: 0
+              });
+              spawnedAny = true;
+            }
+
+            if (!gp.hasFutureStep || apex.depth >= this.maxBranchDepth) {
+              apex.depth = Infinity; // parent tape completed
+            }
+
+            if (spawnedAny) {
+              this.tickEvents.push({ type: 'branched', apex: apex.id, depth: apex.depth });
+            } else {
+              this.tickEvents.push({ type: 'grown', apex: apex.id, depth: apex.depth });
+            }
           }
         }
+
         this.segments.push({
-          x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2,
-          width: p.width, isRoot: p.isRoot, depth: p.depth,
-          isTerminal: p.isTerminal, kind: p.kind
+          x1: p.x1,
+          y1: p.y1,
+          x2: p.x2,
+          y2: p.y2,
+          width: p.width,
+          isRoot: p.isRoot,
+          depth: p.depth,
+          isTerminal: p.isTerminal,
+          kind: p.kind,
+          droop: p.droop || 0
         });
         this.moduleCount += p.newModules || 1;
-        // Deduct internal energy balance for accepted growth segment.
         if (p.energyCost) this.energy = Math.max(0, this.energy - p.energyCost);
       }
 
       for (const p of rejected) {
         const apex = p.apexRef;
         if (apex) {
-          apex.depth = Infinity; // marks apex for removal
+          apex.depth = Infinity;
         }
         this.tickEvents.push({ type: 'blocked', isRoot: p.isRoot });
       }
 
-      // Append newly spawned child apices.
       for (const a of newApices) this.apices.push(a);
 
-      // Prune blocked/exhausted apices (non-finite depth).
+      // Prune blocked or completed apices.
       this.apices = this.apices.filter((a) => Number.isFinite(a.depth));
-      // No ACTIVE or recoverable DORMANT apices remaining => plant matures.
       if (this.apices.length === 0) {
         this.growing = false;
         this.tickEvents.push({ type: 'matured', plant: this.id });
       }
     }
 
-    /** Adds energy to the shared reserve (from root uptake or fertilization). */
+    /** Adds energy to the shared reserve (from root uptake, photosynthesis, or fertilizer). */
     addEnergy(amount) {
-      this.energy = Math.max(0, Math.min(1.5, this.energy + amount));
+      this.energy = Math.max(0, Math.min(1.6, this.energy + amount));
     }
 
     /** Minimal serializable representation (for exportScene). */
@@ -523,7 +1079,7 @@
 
   class LSystemEngine {
     constructor() {
-      this.version = '3.1';
+      this.version = '3.2';
     }
 
     /** Instantiates a PlantInstance from a species preset. */

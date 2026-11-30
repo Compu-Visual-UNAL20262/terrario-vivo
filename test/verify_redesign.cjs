@@ -1,0 +1,461 @@
+// Verification suite for Botanical, L-System, Physics & UX Redesign (R1-R6).
+// Runs headlessly in Node.js via test/harness.cjs with zero external dependencies.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { bootSimWorld, makeGraphics } = require('./harness.cjs');
+
+const ROOT = path.resolve(__dirname, '..');
+
+let passed = 0;
+let failed = 0;
+const rubric = { R1: true, R2: true, R3: true, R4: true, R5: true, R6: true };
+
+function assert(cond, msg, rId) {
+  if (cond) {
+    passed += 1;
+    return true;
+  }
+  failed += 1;
+  if (rId) rubric[rId] = false;
+  console.error(`  ✗ [${rId || '?'}] ${msg}`);
+  return false;
+}
+
+function makeSim(biomeId = 'FOREST') {
+  const w = bootSimWorld();
+  const appState = new w.AppState();
+  const envGrid = new w.EnvironmentGrid();
+  const lsystemEngine = new w.LSystemEngine();
+  const turtleRenderer = new w.TurtleRenderer();
+  turtleRenderer.plantLayer = makeGraphics(960, 600);
+  turtleRenderer._ready = true;
+  const particleSystem = new w.ParticleSystem();
+  const sim = new w.SimulationEngine({
+    envGrid,
+    appState,
+    lsystemEngine,
+    turtleRenderer,
+    particleSystem
+  });
+  appState.activeBiomeId = biomeId;
+  sim.reset(biomeId);
+  return { w, appState, envGrid, lsystemEngine, turtleRenderer, particleSystem, sim };
+}
+
+function runTicks(sim, n) {
+  for (let i = 0; i < n; i++) sim.stepOnce();
+}
+
+function measurePlant(plant) {
+  const shoots = plant.segments.filter((s) => !s.isRoot);
+  let minY = plant.y;
+  let minX = plant.x;
+  let maxX = plant.x;
+  let dxSum = 0;
+  for (const s of shoots) {
+    minY = Math.min(minY, s.y1, s.y2);
+    minX = Math.min(minX, s.x1, s.x2);
+    maxX = Math.max(maxX, s.x1, s.x2);
+    dxSum += (s.x2 - plant.x);
+  }
+  return {
+    shoots: shoots.length,
+    roots: plant.segments.filter((s) => s.isRoot).length,
+    height: plant.y - minY,
+    span: maxX - minX,
+    meanDx: shoots.length ? dxSum / shoots.length : 0
+  };
+}
+
+// ---------------------------------------------------------------------------
+// R1 — Documented Technical & UX Audit (docs/UX_AND_LSYSTEM_AUDIT.md)
+// ---------------------------------------------------------------------------
+console.log('\n[R1] Documented Audit');
+{
+  const auditPath = path.join(ROOT, 'docs', 'UX_AND_LSYSTEM_AUDIT.md');
+  assert(fs.existsSync(auditPath), 'docs/UX_AND_LSYSTEM_AUDIT.md exists', 'R1');
+  const content = fs.existsSync(auditPath) ? fs.readFileSync(auditPath, 'utf8') : '';
+  assert(content.length > 3500, 'audit document contains thorough technical analysis', 'R1');
+  assert(
+    content.includes('LSystemEngine.js') &&
+    content.includes('SimulationEngine.js') &&
+    content.includes('TurtleRenderer.js') &&
+    content.includes('EnvironmentGrid.js') &&
+    content.includes('UIManager.js') &&
+    content.includes('Traceability Matrix'),
+    'audit covers all core modules and traceability matrix in English',
+    'R1'
+  );
+}
+
+// ---------------------------------------------------------------------------
+// R2 — L-System Grammatical Authenticity (+, -, [, ], &, X, F, custom_*)
+// ---------------------------------------------------------------------------
+console.log('\n[R2] L-System Grammatical Authenticity');
+{
+  const { w, appState, sim } = makeSim('FOREST');
+  appState.tropismStrength = 0.0; // isolate pure grammar geometry first
+
+  // 1. Right-branching (+ only) vs Left-branching (- only) custom AI species
+  const baseCustom = {
+    biomeId: 'FOREST',
+    maxDepth: 5,
+    branchDepth: 5,
+    rootDepth: 2,
+    angle: 28,
+    segmentLength: 14,
+    branchProb: 0.65,
+    minLight: 0.1,
+    energyCost: 0.015,
+    rootCost: 0.015,
+    growthIntervalTicks: 1,
+    segmentOpacity: 0.12,
+    flowAlignment: 'none',
+    terminal: 'leaf',
+    colorStem: '#6b4226',
+    colorLeaf: '#22c55e',
+    colorRoot: '#92400e',
+    colorTerminal: '#86efac'
+  };
+
+  w.Ecosystems.registerCustomSpecies('FOREST', {
+    ...baseCustom,
+    id: 'custom_right',
+    label: 'Asimétrica Derecha',
+    axiom: 'F',
+    rules: { F: 'F[+F]+F' }
+  });
+  w.Ecosystems.registerCustomSpecies('FOREST', {
+    ...baseCustom,
+    id: 'custom_left',
+    label: 'Asimétrica Izquierda',
+    axiom: 'F',
+    rules: { F: 'F[-F]-F' }
+  });
+  w.Ecosystems.registerCustomSpecies('FOREST', {
+    ...baseCustom,
+    id: 'custom_column',
+    label: 'Columna Pura',
+    axiom: 'F',
+    rules: { F: 'FF' }
+  });
+  w.Ecosystems.registerCustomSpecies('FOREST', {
+    ...baseCustom,
+    id: 'custom_weeping',
+    label: 'Sauce Llorón IA',
+    axiom: 'X',
+    rules: { X: 'F[+&&X][-&&X]FX', F: 'FF' }
+  });
+  w.Ecosystems.registerCustomSpecies('FOREST', {
+    ...baseCustom,
+    id: 'custom_upright',
+    label: 'Árbol Erguido IA',
+    axiom: 'X',
+    rules: { X: 'F[+X][-X]FX', F: 'FF' }
+  });
+
+  const pRight = sim.spawnPlant(220, 300, 'custom_right');
+  const pLeft = sim.spawnPlant(480, 300, 'custom_left');
+  const pCol = sim.spawnPlant(740, 300, 'custom_column');
+  runTicks(sim, 20);
+
+  const mRight = measurePlant(pRight);
+  const mLeft = measurePlant(pLeft);
+  const mCol = measurePlant(pCol);
+  console.log(`  right meanDx=${mRight.meanDx.toFixed(1)}px | left meanDx=${mLeft.meanDx.toFixed(1)}px | col span=${mCol.span.toFixed(1)}px`);
+
+  assert(mRight.meanDx > 15, `F[+F]+F leans markedly right (meanDx=${mRight.meanDx.toFixed(1)})`, 'R2');
+  assert(mLeft.meanDx < -15, `F[-F]-F leans markedly left (meanDx=${mLeft.meanDx.toFixed(1)})`, 'R2');
+  assert(mCol.span < 2, `FF without brackets stays unbranched (span=${mCol.span.toFixed(1)})`, 'R2');
+  assert(mRight.span > mCol.span + 25, 'bracketed [ ] rules create real lateral branches', 'R2');
+
+  // 2. Weeping `&` rule vs upright rule without `&`
+  const simW = makeSim('FOREST');
+  simW.appState.tropismStrength = 0.35;
+  simW.w.Ecosystems.registerCustomSpecies('FOREST', {
+    ...baseCustom,
+    id: 'custom_weeping',
+    label: 'Sauce Llorón IA',
+    axiom: 'X',
+    rules: { X: 'F[+&&X][-&&X]FX', F: 'FF' }
+  });
+  simW.w.Ecosystems.registerCustomSpecies('FOREST', {
+    ...baseCustom,
+    id: 'custom_upright',
+    label: 'Árbol Erguido IA',
+    axiom: 'X',
+    rules: { X: 'F[+X][-X]FX', F: 'FF' }
+  });
+  const weep = simW.sim.spawnPlant(300, 300, 'custom_weeping');
+  const up = simW.sim.spawnPlant(660, 300, 'custom_upright');
+  runTicks(simW.sim, 20);
+
+  const weepDroopSegs = weep.segments.filter((s) => !s.isRoot && s.droop > 0).length;
+  const upDroopSegs = up.segments.filter((s) => !s.isRoot && s.droop > 0).length;
+  const weepAvgTipY = weep.segments.filter((s) => !s.isRoot).reduce((a, s) => a + s.y2, 0) /
+    Math.max(1, weep.segments.filter((s) => !s.isRoot).length);
+  const upAvgTipY = up.segments.filter((s) => !s.isRoot).reduce((a, s) => a + s.y2, 0) /
+    Math.max(1, up.segments.filter((s) => !s.isRoot).length);
+  console.log(`  weeping droopSegs=${weepDroopSegs}, avgY=${weepAvgTipY.toFixed(1)} vs upright avgY=${upAvgTipY.toFixed(1)}`);
+
+  assert(weepDroopSegs > 4 && upDroopSegs === 0, '`&` symbol activates branch droop state', 'R2');
+  assert(weepAvgTipY > upAvgTipY + 8, '`&` weeping grammar arches branches lower than upright grammar', 'R2');
+}
+
+// ---------------------------------------------------------------------------
+// R3 — Energy Economy, Continuous Root Pumping, Scale & Shade Awakening
+// ---------------------------------------------------------------------------
+console.log('\n[R3] Energy Economy, Root Pumping & Real Botanical Scale');
+{
+  // 1. forest_canopy scale & sustainable energy in healthy soil
+  const { sim, envGrid } = makeSim('FOREST');
+  const tree = sim.spawnPlant(480, 300, 'forest_canopy');
+  let starvedEvents = 0;
+  for (let t = 0; t < 40; t++) {
+    sim.stepOnce();
+    starvedEvents += sim.getMetrics().lastTickStats.dormantNutrients || 0;
+  }
+  const mTree = measurePlant(tree);
+  console.log(`  forest_canopy: height=${mTree.height.toFixed(0)}px, span=${mTree.span.toFixed(0)}px, rootNodes=${tree.rootNodes.length}, starvedEvents=${starvedEvents}`);
+
+  assert(mTree.height >= 180, `forest_canopy height >= 180 px (got ${mTree.height.toFixed(0)})`, 'R3');
+  assert(mTree.span >= 90, `forest_canopy crown span >= 90 px (got ${mTree.span.toFixed(0)})`, 'R3');
+  assert(tree.rootNodes.length >= 3, `consolidated plant.rootNodes registered (got ${tree.rootNodes.length})`, 'R3');
+  assert(starvedEvents === 0, `forest_canopy completes crown with 0 Sin nutrientes events in healthy soil`, 'R3');
+
+  // Verify continuous root pumping replenishes depleted plant energy even after roots matured
+  tree.energy = 0.1;
+  tree.growing = true;
+  sim._pumpRootNutrients(tree);
+  assert(tree.energy > 0.1, `mature rootNodes continue pumping soil nutrients (${tree.energy.toFixed(3)})`, 'R3');
+
+  // 2. arid_cactus >= 100 px height & arid_lichen rock growth
+  const arid = makeSim('ARID_CAVE');
+  arid.sim.loadExperiment('arid_oasis');
+  runTicks(arid.sim, 40);
+  const cactus = arid.sim.plants.find((p) => p.speciesId === 'arid_cactus');
+  const lichen = arid.sim.plants.find((p) => p.speciesId === 'arid_lichen');
+  const mCactus = measurePlant(cactus);
+  const mLichen = measurePlant(lichen);
+  console.log(`  arid_cactus: height=${mCactus.height.toFixed(0)}px, span=${mCactus.span.toFixed(0)}px | arid_lichen: shoots=${mLichen.shoots}, span=${mLichen.span.toFixed(0)}px`);
+
+  assert(mCactus.height >= 100, `arid_cactus height >= 100 px (got ${mCactus.height.toFixed(0)})`, 'R3');
+  assert(mLichen.shoots > 5 && mLichen.span >= 25, `arid_lichen spreads over ROCK (shoots=${mLichen.shoots})`, 'R3');
+
+  // 3. Coral reef scale
+  const reef = makeSim('CORAL_REEF');
+  reef.sim.loadExperiment('reef_current');
+  runTicks(reef.sim, 35);
+  const fan = reef.sim.plants.find((p) => p.speciesId === 'coral_fan');
+  const branch = reef.sim.plants.find((p) => p.speciesId === 'coral_branch');
+  const mFan = measurePlant(fan);
+  const mBranch = measurePlant(branch);
+  console.log(`  coral_fan: height=${mFan.height.toFixed(0)}px, span=${mFan.span.toFixed(0)}px | coral_branch: height=${mBranch.height.toFixed(0)}px`);
+  assert(mFan.height >= 130 && mBranch.height >= 130, 'corals reach realistic reef scale', 'R3');
+
+  // 4. Real canopy shade competition: understory fern enters DORMANT & awakens on sun rotation
+  const comp = makeSim('FOREST');
+  comp.sim.loadExperiment('canopy_competition');
+  runTicks(comp.sim, 30);
+  const ferns = comp.sim.plants.filter((p) => p.speciesId === 'forest_pioneer');
+  const shadedFern = ferns.find((f) => f.apices.some((a) => a.kind === 'shoot' && a.state === 'DORMANT'));
+  assert(Boolean(shadedFern), 'canopy_competition naturally shades understory fern into DORMANT state', 'R3');
+
+  if (shadedFern) {
+    const segsBeforeSunShift = shadedFern.segments.length;
+    // Rotate sun opposite so canopy shadow swings away from the shaded fern
+    comp.envGrid.setLightDirection(-0.65, 0.75);
+    runTicks(comp.sim, 8);
+    const wokeOrGrew =
+      shadedFern.segments.length > segsBeforeSunShift ||
+      shadedFern.apices.some((a) => a.kind === 'shoot' && a.state === 'ACTIVE');
+    assert(wokeOrGrew, 'shaded understory fern awakens and grows when lightDir rotates', 'R3');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// R4 — Rich Incremental Botanical Renderer & Deterministic 3-Biome Terrain
+// ---------------------------------------------------------------------------
+console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
+{
+  for (const biomeId of ['FOREST', 'CORAL_REEF', 'ARID_CAVE']) {
+    const { sim, envGrid, turtleRenderer, w } = makeSim(biomeId);
+    const speciesList = w.Ecosystems.getSpeciesByBiome(biomeId);
+    let x = 240;
+    for (const sp of speciesList) {
+      if (sp.id === 'arid_lichen') {
+        envGrid.paintObstacle(70, envGrid._surfaceRow(), true);
+        sim.spawnPlant(705, 420, sp.id);
+      } else {
+        sim.spawnPlant(x, 300, sp.id);
+        x += 300;
+      }
+    }
+    envGrid.addNutrients(48, envGrid._surfaceRow() + 2, 0.9);
+    runTicks(sim, 20);
+
+    // Verify buildGeometry populated rich shapes onto plantLayer
+    const calls = turtleRenderer.plantLayer._calls;
+    assert(calls.line > 10 && (calls.circle + calls.ellipse) > 5,
+      `${biomeId}: TurtleRenderer draws stems + botanical ornaments (lines=${calls.line}, ornaments=${calls.circle + calls.ellipse})`, 'R4');
+
+    // Verify drawAll() never mutates plantLayer
+    const snap = { ...calls };
+    // Force a dormant shoot to exercise dormancy overlay too
+    const anyPlant = sim.plants[0];
+    if (anyPlant) {
+      anyPlant.apices.push({ id: 'testD', x: 300, y: 300, kind: 'shoot', state: 'DORMANT', depth: 1 });
+    }
+    sim.draw();
+    assert(
+      calls.line === snap.line && calls.circle === snap.circle && calls.ellipse === snap.ellipse,
+      `${biomeId}: drawAll() leaves plantLayer 100% untouched`,
+      'R4'
+    );
+
+    // Verify drawTerrain() and drawHeatmap() execute cleanly without Math.random()
+    const origRandom = w.Math.random;
+    let randomCalls = 0;
+    w.Math.random = () => { randomCalls += 1; return origRandom(); };
+    let terrainOk = true;
+    try {
+      envGrid.drawTerrain();
+      envGrid.drawHeatmap();
+    } catch (e) {
+      terrainOk = false;
+      console.error(`  drawTerrain error in ${biomeId}:`, e);
+    }
+    w.Math.random = origRandom;
+    assert(terrainOk, `${biomeId}: drawTerrain() & drawHeatmap() render without error`, 'R4');
+    assert(randomCalls === 0, `${biomeId}: drawTerrain() uses 0 Math.random() calls per frame`, 'R4');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// R5 — Balanced Layout, Quick Control Bar, Shortcuts, Tooltips & Toasts
+// ---------------------------------------------------------------------------
+console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
+{
+  const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
+  assert(/#hud-root\s*\{[^}]*height:\s*600px/s.test(css), 'style.css aligns #hud-root to 600px canvas height', 'R5');
+  assert(/\.quick-bar\s*\{[^}]*grid-area:\s*dock/s.test(css), 'style.css positions .quick-bar directly beneath canvas', 'R5');
+
+  const { w, appState, sim } = makeSim('FOREST');
+  const api = new w.ApiClient('');
+  api.isAvailable = true;
+  api.aiEnabled = true;
+  api.dbConfigured = true;
+  const ui = new w.UIManager({ appState, simEngine: sim, apiClient: api });
+  ui.build();
+
+  assert(Boolean(ui.refs.quickBar && ui.refs.quickPlayBtn && ui.refs.quickHeatmapBtn),
+    'UIManager builds under-canvas quick control bar', 'R5');
+  assert(Boolean(ui.refs.hudTabs && ui.refs.hudTabs.control && ui.refs.hudTabs.grammar),
+    'UIManager builds compact Control / Gramática & Info tabs', 'R5');
+
+  // Switch HUD tabs cleanly
+  ui.switchHudTab('grammar');
+  assert(ui._activeHudTab === 'grammar', 'switches to grammar tab', 'R5');
+  ui.switchHudTab('control');
+  assert(ui._activeHudTab === 'control', 'switches back to control tab', 'R5');
+
+  // Verify tooltips on sliders and telemetry badges
+  assert(Boolean(ui.refs.sliders.tropismStrength.title), 'sliders expose ecological tooltip text', 'R5');
+  assert(/title=/.test(ui.refs.grammarBadges.innerHTML), 'telemetry badges expose explanatory tooltips', 'R5');
+
+  // Verify keyboard shortcuts: 1-4, Space, H, R, Esc
+  ui.handleKeyDown({ key: '2', code: 'Digit2' });
+  assert(appState.activeTool === 'OBSTACLE', 'key [2] selects OBSTACLE brush', 'R5');
+  ui.handleKeyDown({ key: '3', code: 'Digit3' });
+  assert(appState.activeTool === 'FERTILIZER', 'key [3] selects FERTILIZER brush', 'R5');
+  ui.handleKeyDown({ key: '4', code: 'Digit4' });
+  assert(appState.activeTool === 'VECTOR', 'key [4] selects VECTOR brush', 'R5');
+  ui.handleKeyDown({ key: '1', code: 'Digit1' });
+  assert(appState.activeTool === 'SEED', 'key [1] selects SEED brush', 'R5');
+
+  const pausedBefore = appState.isPaused;
+  ui.handleKeyDown({ key: ' ', code: 'Space', preventDefault() {} });
+  assert(appState.isPaused === !pausedBefore, 'key [Space] toggles Play/Pause', 'R5');
+
+  ui.handleKeyDown({ key: 'h', code: 'KeyH' });
+  assert(appState.showHeatmap === true, 'key [H] toggles Heatmap on', 'R5');
+
+  // Shortcuts ignored while typing in <input> or <textarea>
+  ui.handleKeyDown({ key: '2', code: 'Digit2', target: { tagName: 'INPUT' } });
+  assert(appState.activeTool === 'SEED', 'shortcuts ignored when typing inside <input>', 'R5');
+  ui.handleKeyDown({ key: 'h', code: 'KeyH', target: { tagName: 'TEXTAREA' } });
+  assert(appState.showHeatmap === true, 'shortcuts ignored when typing inside <textarea>', 'R5');
+
+  // Escape closes open AI and Gallery modals
+  ui._openAiModal();
+  assert(ui.refs.aiModal.style.display === 'flex', 'AI modal opens', 'R5');
+  ui.handleKeyDown({ key: 'Escape', code: 'Escape' });
+  assert(ui.refs.aiModal.style.display === 'none', 'key [Esc] closes AI modal', 'R5');
+
+  // Toast notification renders cleanly in mock DOM
+  ui.showToast('¡Enlace copiado!', 'positive');
+  assert(
+    ui.refs.toastEl.textContent === '¡Enlace copiado!' && ui.refs.toastEl.style.display === 'block',
+    'Neo-Brutalist toast displays notification message',
+    'R5'
+  );
+}
+
+// ---------------------------------------------------------------------------
+// R6 — Architectural Integrity (@owner headers + index.html 13-script order)
+// ---------------------------------------------------------------------------
+console.log('\n[R6] Architectural Integrity');
+{
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const scripts = [...html.matchAll(/<script\s+defer\s+src="([^"]+)"/g)].map((m) => m[1]);
+  const expectedOrder = [
+    './lib/p5.min.js',
+    './src/config.js',
+    './src/ui/AppState.js',
+    './src/lsystem/Ecosystems.js',
+    './src/environment/EnvironmentGrid.js',
+    './src/lsystem/LSystemEngine.js',
+    './src/lsystem/TurtleRenderer.js',
+    './src/ui/ParticleSystem.js',
+    './src/core/ApiClient.js',
+    './src/core/SimulationEngine.js',
+    './src/environment/BrushTool.js',
+    './src/ui/UIManager.js',
+    './sketch.js'
+  ];
+  assert(
+    scripts.length === 13 && scripts.every((s, i) => s === expectedOrder[i]),
+    `public/index.html preserves exact 13 <script defer> order (got ${scripts.length})`,
+    'R6'
+  );
+
+  const ownedFiles = [
+    ['public/index.html', 'Ángel'],
+    ['public/sketch.js', 'Ángel'],
+    ['public/style.css', 'Ariadna'],
+    ['public/src/config.js', 'Ángel'],
+    ['public/src/core/ApiClient.js', 'Ángel'],
+    ['public/src/core/SimulationEngine.js', 'Ángel'],
+    ['public/src/environment/EnvironmentGrid.js', 'Deivid'],
+    ['public/src/environment/BrushTool.js', 'Deivid'],
+    ['public/src/lsystem/Ecosystems.js', 'Nicolas'],
+    ['public/src/lsystem/LSystemEngine.js', 'Nicolas'],
+    ['public/src/lsystem/TurtleRenderer.js', 'Nicolas'],
+    ['public/src/ui/AppState.js', 'Ariadna'],
+    ['public/src/ui/ParticleSystem.js', 'Ariadna'],
+    ['public/src/ui/UIManager.js', 'Ariadna']
+  ];
+  for (const [rel, owner] of ownedFiles) {
+    const head = fs.readFileSync(path.join(ROOT, rel), 'utf8').slice(0, 120);
+    assert(head.includes(`@owner ${owner}`), `${rel} preserves @owner ${owner}`, 'R6');
+  }
+}
+
+console.log('\n============================');
+console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
+for (const k of ['R1', 'R2', 'R3', 'R4', 'R5', 'R6']) {
+  console.log(`  ${k}: ${rubric[k] ? 'PASS' : 'FAIL'}`);
+}
+process.exit(failed === 0 ? 0 : 1);
