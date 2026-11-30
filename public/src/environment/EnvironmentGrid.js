@@ -434,7 +434,100 @@
         default: this._drawForest(); break;
       }
       this._drawObstacles();
+      // Visible physical fields (no Heatmap required): fertilizer pockets on the
+      // ground always, directional sun beams for terrestrial biomes, and marine
+      // current streaks for reefs. Deterministic + translucent (flicker-free, cheap).
+      this._drawFertilizerPockets();
       this._drawSurfaceLine();
+    }
+
+    /**
+     * Tints SOIL/SAND cells whose nutrient concentration is high (>= 0.75) with a
+     * subtle damp-organic green overlay, so fertilized pockets are visible without
+     * enabling the Heatmap. Alpha scales with concentration; no per-frame random.
+     */
+    _drawFertilizerPockets() {
+      const S = CONFIG.SUBSTRATES;
+      const cell = this.cell;
+      noStroke();
+      for (let y = this._surfaceRow(); y < this.rows; y++) {
+        for (let x = 0; x < this.cols; x++) {
+          const c = this.cells[this._idx(x, y)];
+          if (!c || c.isObstacle) continue;
+          if (c.substrateType !== S.SOIL && c.substrateType !== S.SAND) continue;
+          if (c.nutrients < 0.75) continue;
+          // Damp organic green; alpha grows from ~45 to ~95 across [0.75, 1.0].
+          const a = Math.floor(45 + (c.nutrients - 0.75) * 200);
+          fill(34, 94, 54, Math.min(110, a)); // #225e36 tone
+          rect(x * cell, y * cell, cell, cell);
+        }
+      }
+      noStroke();
+    }
+
+    /**
+     * Draws 3-4 soft translucent diagonal sun beams in the sky, aligned with the
+     * global light vector (lightDirX, lightDirY). Dragging the VECTOR brush rotates
+     * the sun and these beams follow immediately. Used by FOREST and ARID_CAVE.
+     * @param {number} surfaceY Pixel Y of the substrate surface (sky height).
+     */
+    _drawSunBeams(surfaceY) {
+      const W = CONFIG.CANVAS_WIDTH;
+      // Horizontal shift per vertical unit along the light direction.
+      const slope = this.lightDirX / (this.lightDirY || 1);
+      const beamW = 46;      // beam band width (px)
+      const gap = W / 4;     // spacing between beams
+      noStroke();
+      fill(255, 244, 186, 26); // warm translucent sunlight
+      for (let i = 0; i < 4; i++) {
+        // Beam entry point on the top edge, offset so a rotated sun sweeps across.
+        const topX = gap * i + gap * 0.5 + this.lightDirX * 120;
+        const dxBottom = slope * surfaceY; // horizontal drift from top to surface
+        const bx = topX;
+        const bxB = topX + dxBottom;
+        // Parallelogram beam from the top edge down to the surface line.
+        quad(bx, 0, bx + beamW, 0, bxB + beamW, surfaceY, bxB, surfaceY);
+      }
+      noStroke();
+    }
+
+    /**
+     * Draws subtle marine current streaks across the water column oriented with
+     * the average water flow vector (flowX, flowY). Responds to the VECTOR brush.
+     * Deterministic placement (no per-frame random) keeps rendering flicker-free.
+     * @param {number} surfaceY Pixel Y of the seabed surface (water height).
+     */
+    _drawCurrentStreaks(surfaceY) {
+      // Average flow vector across WATER cells (cheap single pass).
+      const S = CONFIG.SUBSTRATES;
+      let fx = 0;
+      let fy = 0;
+      let n = 0;
+      for (let y = 0; y < this._surfaceRow(); y++) {
+        for (let x = 0; x < this.cols; x += 6) {
+          const c = this.cells[this._idx(x, y)];
+          if (c && c.substrateType === S.WATER) { fx += c.flowX; fy += c.flowY; n++; }
+        }
+      }
+      if (n === 0) return;
+      fx /= n; fy /= n;
+      const mag = Math.hypot(fx, fy);
+      if (mag < 0.01) return;
+      const ux = fx / mag;
+      const uy = fy / mag;
+      const len = 40; // streak length (px)
+      stroke(255, 255, 255, 48);
+      strokeWeight(2);
+      // Deterministic grid of streak anchors (flicker-free).
+      for (let gy = 40; gy < surfaceY - 10; gy += 70) {
+        for (let gx = 50; gx < CONFIG.CANVAS_WIDTH - 10; gx += 150) {
+          const ox = ((gx + gy) % 37); // stable per-anchor offset
+          const sx = gx + ox;
+          const sy = gy;
+          line(sx, sy, sx + ux * len, sy + uy * len);
+        }
+      }
+      noStroke();
     }
 
     /** Grid row where the substrate starts (consistent with reset()). */
@@ -474,6 +567,8 @@
       fill(191, 232, 255); // #bfe8ff
       rect(0, 0, CONFIG.CANVAS_WIDTH, surfaceY);
       this._drawClouds();
+      // Directional sun beams aligned with the live light vector.
+      this._drawSunBeams(surfaceY);
       // Grass strip (~12px) with top and bottom black borders
       fill(56, 193, 114); // #38c172
       rect(0, surfaceY, CONFIG.CANVAS_WIDTH, 12);
@@ -558,13 +653,8 @@
         fill(r, g, b);
         rect(0, y, CONFIG.CANVAS_WIDTH, 1);
       }
-      // Subtle caustic sunbeams near the water surface
-      noStroke();
-      for (let i = 0; i < 6; i++) {
-        const bx = 80 + i * 150;
-        fill(255, 255, 255, 40);
-        quad(bx, 0, bx + 24, 0, bx + 60, surfaceY * 0.6, bx + 44, surfaceY * 0.6);
-      }
+      // Subtle marine current streaks oriented with the average flow vector.
+      this._drawCurrentStreaks(surfaceY);
       // Light golden seabed sand
       fill(253, 230, 138); // #fde68a
       rect(0, surfaceY, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY);
@@ -628,6 +718,8 @@
       // Soft desert sun disc
       fill(250, 204, 21, 120);
       circle(820, 110, 120);
+      // Directional sun beams aligned with the live light vector.
+      this._drawSunBeams(surfaceY);
       // Ochre/golden sand substrate with brighter topsoil band
       fill(234, 179, 8); // #eab308
       rect(0, surfaceY, CONFIG.CANVAS_WIDTH, 14);
@@ -743,11 +835,24 @@
       const cx = Math.floor(px / this.cell);
       if (cx < 0 || cx >= this.cols) return null;
       const plantable = this.plantableSubstrates(this.biomeId);
+      const rockAnchors = plantable.includes(CONFIG.SUBSTRATES.ROCK);
       const startCy = Math.max(0, Math.floor(fromPy / this.cell));
       for (let cy = startCy; cy < this.rows; cy++) {
         const c = this.cells[this._idx(cx, cy)];
         if (!c) continue;
-        if (c.isObstacle) continue; // covered by obstacle: keep scanning down
+        if (c.isObstacle) {
+          // Rock-anchoring biomes (coral/arid): anchor on the EXPOSED top of a rock
+          // whose upper neighbor is open (AIR/WATER), so lichens/corals seed ON the
+          // rock instead of being pushed to the substrate buried beneath it.
+          if (rockAnchors && c.isAnchorable) {
+            const above = cy > 0 ? this.cells[this._idx(cx, cy - 1)] : null;
+            const openAbove = !above || !above.isObstacle;
+            if (openAbove) {
+              return { x: cx * this.cell + this.cell / 2, y: cy * this.cell + this.cell / 2, cx, cy };
+            }
+          }
+          continue; // covered by obstacle: keep scanning down
+        }
         if (plantable.includes(c.substrateType)) {
           // Anchor on the top edge of this substrate cell.
           return {

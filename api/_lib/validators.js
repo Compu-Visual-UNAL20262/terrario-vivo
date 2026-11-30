@@ -106,7 +106,7 @@ export const SpeciesPresetSchema = z
     branchDepth: z.number().int().min(2).max(7),
     rootDepth: z.number().int().min(0).max(4),
     angle: z.number().min(8).max(55),
-    segmentLength: z.number().min(5).max(14),
+    segmentLength: z.number().min(5).max(20),
     branchProb: z.number().min(0.15).max(0.65),
     minLight: z.number().min(0.05).max(0.55),
     energyCost: z.number().min(0.01).max(0.05),
@@ -206,7 +206,7 @@ export function sanitizeSpeciesPreset(raw, biomeId) {
     branchDepth: maxDepth, // synchronized with maxDepth
     rootDepth,
     angle: clampNum(src.angle, 8, 55, 22),
-    segmentLength: clampNum(src.segmentLength, 5, 14, 8),
+    segmentLength: clampNum(src.segmentLength, 5, 20, 8),
     branchProb: clampNum(src.branchProb, 0.15, 0.65, 0.5),
     minLight: clampNum(src.minLight, 0.05, 0.55, 0.2),
     energyCost: clampNum(src.energyCost, 0.01, 0.05, 0.02),

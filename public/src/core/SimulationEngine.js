@@ -256,11 +256,31 @@
       }
 
       // --- Aerial / marine shoots ---
+      if (outOfBounds) return { ok: false, reason: 'oob' };
+
+      // Rock-anchored species (lichens, corals) are seeded ON a ROCK cell, so the
+      // very first shoot segment originates inside an obstacle. Accept a base
+      // segment (depth === 0) whose origin sits on an anchorable rock when the
+      // destination escapes into open space (AIR/WATER), instead of killing the
+      // plant at tick 1 against its own anchor rock.
+      const anchors = plant.preset?.anchorSubstrates;
+      const originCell = envGrid.getCellAt(p.x1, p.y1);
+      const anchoredOnRock =
+        p.depth === 0 &&
+        Array.isArray(anchors) && anchors.includes(S.ROCK) &&
+        originCell && originCell.isObstacle;
+      const destFree = !dest.isObstacle;
+
+      if (anchoredOnRock && destFree &&
+          dest.substrateType !== S.SOIL && dest.substrateType !== S.SAND) {
+        // Grows from the anchor rock toward AIR/WATER: allowed.
+        return { ok: true };
+      }
+
       // Trajectory intersects an obstacle cell.
       if (this.segmentHitsObstacle(p.x1, p.y1, p.x2, p.y2)) {
         return { ok: false, reason: 'obstacle' };
       }
-      if (outOfBounds) return { ok: false, reason: 'oob' };
       // Attempts to penetrate underground (SOIL/SAND): block.
       if (dest.substrateType === S.SOIL || dest.substrateType === S.SAND) {
         return { ok: false, reason: 'buried' };

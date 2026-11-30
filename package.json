@@ -19,6 +19,6 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "vercel": "^37.0.0"
+    "vercel": "^68.0.0"
   }
 }

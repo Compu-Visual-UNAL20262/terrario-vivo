@@ -108,6 +108,15 @@
       this.tickEvents = [];
       // Deterministic per-plant PRNG seed for reproducible branching.
       this._rng = (this.id.length * 2654435761) >>> 0;
+
+      // Stimulus memory for reactive rebudding: last observed light/flow vector
+      // at the plant base plus a budget of reactivations so a mature plant can
+      // wake 1-2 lateral/root shoots when the environment changes strongly.
+      this._lastLightDirX = null;
+      this._lastLightDirY = null;
+      this._lastFlowX = null;
+      this._lastFlowY = null;
+      this._reawakenBudget = 2;
     }
 
     /** Deterministic linear congruential PRNG in [0, 1). */
@@ -160,6 +169,12 @@
       const branchProb = preset.branchProb ?? 0.5;
       const interval = Math.max(1, preset.growthIntervalTicks || 1);
 
+      // Reactive rebudding: a plant whose apices all hit maxDepth would otherwise
+      // freeze. Detect a strong local stimulus change (fertilizer surge or a
+      // rotated light/current vector) and wake 1-2 lateral/root buds so the plant
+      // visibly responds to FERTILIZER and VECTOR interactions.
+      this._maybeReawaken(envSnapshot);
+
       const proposals = [];
 
       for (const apex of this.apices) {
@@ -174,7 +189,17 @@
 
         // --- Environmental evaluation at apex tip ---
         const cellHere = this._readAt(envSnapshot, apex.x, apex.y);
-        const light = cellHere ? cellHere.light : 1.0;
+        let light = cellHere ? cellHere.light : 1.0;
+
+        // Rock-anchored base shoots (depth 0 inside an obstacle) must not be
+        // shade-gated by the very rock they anchor to: sample light just ahead of
+        // the apex (where the shoot will actually emerge into AIR/WATER).
+        if (!isRoot && apex.depth === 0 && cellHere && cellHere.isObstacle) {
+          const ax = apex.x + Math.cos(apex.heading) * segLen;
+          const ay = apex.y + Math.sin(apex.heading) * segLen;
+          const ahead = this._readAt(envSnapshot, ax, ay);
+          if (ahead) light = Math.max(light, ahead.light);
+        }
 
         // --- Reversible dormancy check ---
         // Shoots require both light and energy; roots depend on energy only.
@@ -200,8 +225,10 @@
 
         // --- Tropisms: steer apex heading prior to proposing segment ---
         const desired = this._tropismHeading(apex, envSnapshot, isRoot, segLen);
-        // Steering rate proportional to configured tropism strength.
-        const turn = 0.5 * tropism;
+        // Steering rate proportional to configured tropism strength. The gain is
+        // boosted (and clamped below 1) so that bending toward the sun, the marine
+        // current, or fertilizer pockets is clearly observable on the canvas.
+        const turn = Math.min(0.95, 0.85 * tropism);
         apex.heading = normAngle(steer(apex.heading, desired, turn));
 
         const x2 = apex.x + Math.cos(apex.heading) * segLen;
@@ -236,6 +263,94 @@
 
       this._lastProposals = proposals.slice(0, CONFIG.MAX_SEGMENTS_PER_TICK);
       return this._lastProposals;
+    }
+
+    /**
+     * Reactivates up to 1-2 dormant/exhausted buds when the environment changes
+     * strongly around the plant base: a nutrient surge (nutrients >= 0.85 at the
+     * base or root tips) or a rotated light/current vector. Spawns a fresh lateral
+     * shoot (or root) apex so a mature plant keeps responding to FERTILIZER and
+     * VECTOR brushes instead of freezing once every apex reached maxDepth.
+     * @param {object} snapshot Immutable environment snapshot.
+     */
+    _maybeReawaken(snapshot) {
+      if (!this.alive || this._reawakenBudget <= 0) return;
+      if (this.moduleCount >= CONFIG.MAX_MODULES_PER_PLANT) return;
+      if (!snapshot.readAtPixel) return;
+
+      const baseCell = snapshot.readAtPixel(this.x, this.y);
+      if (!baseCell) return;
+
+      // --- Detect a strong stimulus change since the last observation ---
+      let nutrientSurge = baseCell.nutrients >= 0.85;
+
+      // Light vector rotation (phototropism trigger for terrestrial shoots).
+      let vectorChanged = false;
+      if (this._lastLightDirX !== null) {
+        const dLight = Math.hypot(
+          baseCell.lightDirX - this._lastLightDirX,
+          baseCell.lightDirY - this._lastLightDirY
+        );
+        if (dLight > 0.2) vectorChanged = true;
+      }
+      // Flow vector rotation (current trigger for corals).
+      if (this._lastFlowX !== null) {
+        const dFlow = Math.hypot(
+          baseCell.flowX - this._lastFlowX,
+          baseCell.flowY - this._lastFlowY
+        );
+        if (dFlow > 0.2) vectorChanged = true;
+      }
+
+      // Also inspect root tips for a local nutrient surge (fertilizer pockets).
+      if (!nutrientSurge) {
+        for (const apex of this.apices) {
+          if (apex.kind !== 'root') continue;
+          const c = snapshot.readAtPixel(apex.x, apex.y);
+          if (c && c.nutrients >= 0.85) { nutrientSurge = true; break; }
+        }
+      }
+
+      // Update stimulus memory for the next tick (always, so transitions register once).
+      this._lastLightDirX = baseCell.lightDirX;
+      this._lastLightDirY = baseCell.lightDirY;
+      this._lastFlowX = baseCell.flowX;
+      this._lastFlowY = baseCell.flowY;
+
+      if (!nutrientSurge && !vectorChanged) return;
+
+      // Find an exhausted apex (depth >= its cap) with room to rebud. Prefer a
+      // root bud for nutrient surges, a shoot bud for vector changes.
+      const wantRoot = nutrientSurge && this.maxRootDepth > 0 && !vectorChanged;
+      let source = null;
+      for (const apex of this.apices) {
+        const isRoot = apex.kind === 'root';
+        const cap = isRoot ? this.maxRootDepth : this.maxBranchDepth;
+        if (apex.depth < cap) return; // plant can still grow normally; no rebud needed
+        if (!source && ((wantRoot && isRoot) || (!wantRoot && !isRoot))) source = apex;
+      }
+      // Fall back to any exhausted apex if the preferred kind is unavailable.
+      if (!source) source = this.apices[0];
+      if (!source) return;
+
+      const theta = ((this.preset.angle || 22) * Math.PI) / 180;
+      // New bud starts one depth below its cap so it has room to extend.
+      const cap = source.kind === 'root' ? this.maxRootDepth : this.maxBranchDepth;
+      const bud = {
+        id: source.id + '*',
+        x: source.x,
+        y: source.y,
+        // Deflect to a fresh lateral side so the new growth is visibly distinct.
+        heading: normAngle(source.heading + (this._rand() < 0.5 ? theta : -theta)),
+        depth: Math.max(0, cap - 2),
+        kind: source.kind,
+        state: 'ACTIVE',
+        cooldown: 0
+      };
+      this.apices.push(bud);
+      this.growing = true;
+      this._reawakenBudget -= 1;
+      this.tickEvents.push({ type: 'awake', apex: bud.id, reason: nutrientSurge ? 'nutrients' : 'vector' });
     }
 
     /**

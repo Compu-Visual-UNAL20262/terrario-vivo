@@ -27,3 +27,4 @@ Thumbs.db
 # Build output (no debería existir en zero-build, pero por seguridad)
 dist/
 build/
+.env*

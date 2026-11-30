@@ -6,7 +6,8 @@
 //   2. Validate body with GenerateSpeciesSchema -> 400 if invalid.
 //   3. Obtain RAW output from the LLM:
 //        - Injected test mock (setSpeciesGeneratorForTest), or
-//        - Gemini 2.5 Flash (GEMINI_API_KEY) with fallback to OpenAI (OPENAI_API_KEY).
+//        - Gemini (GEMINI_API_KEY) over an ordered list of fallback models,
+//          then fallback to OpenAI (OPENAI_API_KEY).
 //      If neither mock nor API keys exist -> controlled 503.
 //   4. Clamp output with sanitizeSpeciesPreset (hard bounds) and validate with
 //      SpeciesPresetSchema. If validation fails -> 400.
@@ -125,7 +126,7 @@ function buildInstruction({ prompt, biomeId }) {
     'label (string), axiom (string, solo F X + - [ ] &), rules (objeto con claves F y/o X,',
     'cada producción solo F X + - [ ] & y máx 28 chars), maxDepth (entero 2..7),',
     'branchDepth (= maxDepth), rootDepth (entero 0..4), angle (8..55),',
-    'segmentLength (5..14), branchProb (0.15..0.65), minLight (0.05..0.55),',
+    'segmentLength (5..20), branchProb (0.15..0.65), minLight (0.05..0.55),',
     'energyCost (0.01..0.05), rootCost (0.0..0.04), growthIntervalTicks (entero 1..3),',
     'segmentOpacity (0.08..0.55), flowAlignment ("none"|"perpendicular"|"oblique"),',
     'terminal ("leaf"|"polyp"|"flower"), colorStem, colorLeaf, colorRoot, colorTerminal',
@@ -133,24 +134,54 @@ function buildInstruction({ prompt, biomeId }) {
   ].join(' ');
 }
 
-/** Calls Google Gemini 2.5 Flash (generateContent, JSON mode). */
+/** Calls Google Gemini (generateContent, JSON mode) over an ordered list of
+ * fallback models. The API key travels in the `X-goog-api-key` header (never in
+ * the query string). On a transient/availability error (404 / 429 / 503 / timeout)
+ * it advances to the next model; only when the whole list is exhausted does it
+ * rethrow, letting the caller fall back to OpenAI or return 502. */
 async function callGemini({ prompt, biomeId }) {
-  const key = process.env.GEMINI_API_KEY;
-  const url =
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' +
-    encodeURIComponent(key);
-  const resp = await fetchWithTimeout(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: buildInstruction({ prompt, biomeId }) }] }],
-      generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
-    })
-  });
-  if (!resp.ok) throw new Error('Gemini HTTP ' + resp.status);
-  const data = await resp.json();
-  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  return parseJsonLoose(text);
+  const apiKey = process.env.GEMINI_API_KEY;
+  // Ordered fallback chain: fast models first, resilient models last.
+  const models = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.0-flash'];
+  // HTTP statuses that justify trying the next model in the chain.
+  const RETRYABLE = new Set([404, 429, 503]);
+
+  let lastErr = null;
+  for (const model of models) {
+    const url =
+      'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
+    try {
+      const resp = await fetchWithTimeout(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: buildInstruction({ prompt, biomeId }) }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
+        })
+      });
+      if (!resp.ok) {
+        const err = new Error('Gemini HTTP ' + resp.status);
+        err.status = resp.status;
+        // Retryable status (unavailable / overloaded / model not found): try next model.
+        if (RETRYABLE.has(resp.status)) { lastErr = err; continue; }
+        throw err;
+      }
+      const data = await resp.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      return parseJsonLoose(text);
+    } catch (err) {
+      // Timeout (AbortError) or network error: treat as retryable, try next model.
+      lastErr = err;
+      const abort = err?.name === 'AbortError';
+      if (abort || err?.status === undefined || RETRYABLE.has(err.status)) continue;
+      throw err;
+    }
+  }
+  // Every model in the chain failed: surface the last error to the caller.
+  throw lastErr || new Error('Gemini sin modelos disponibles');
 }
 
 /** Calls OpenAI Chat Completions (JSON object mode). */
