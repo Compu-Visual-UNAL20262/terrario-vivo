@@ -30,6 +30,13 @@
 
       this._accumulator = 0;
 
+      // Last solar state applied to the grid by the diurnal cycle
+      // ({ step, deg } or null when the cycle has not driven the sun yet).
+      this._solarApplied = null;
+
+      /** Result of the most recent pruneAt() call (HUD/particle telemetry). */
+      this.lastPrune = { prunedCount: 0, cutSegments: 0, freedNutrients: 0 };
+
       this.metrics = {
         fps: 0,
         plantCount: 0,
@@ -85,6 +92,9 @@
     runTick(tickDt) {
       const { envGrid, appState, turtleRenderer, particleSystem } = this;
 
+      // (0) Optional diurnal solar progression (no-op while diurnalEnabled is false).
+      this._advanceDiurnal(tickDt);
+
       // (1) Advance environmental physics.
       envGrid.update(tickDt, appState);
 
@@ -130,21 +140,9 @@
 
         if (accepted.length) {
           turtleRenderer.buildGeometry(plant, accepted);
-          const baseOp = plant.preset?.segmentOpacity ?? 0.25;
-          const castsFoliageCrown = baseOp >= 0.35 && plant.preset?.terminal === 'leaf';
           for (const p of accepted) {
             // Only aerial/marine shoots (not roots) cast shadows onto the light map.
-            if (!p.isRoot) {
-              const opacity = Math.min(1, baseOp + (p.width || 2) * 0.02);
-              envGrid.addOpacity(p.x1, p.y1, p.x2, p.y2, opacity);
-              // Leafy upper canopy shoots (`depth >= 3`) cast wider foliage cluster shade.
-              if (castsFoliageCrown && p.depth >= 3) {
-                const leafOp = Math.min(0.65, baseOp * 0.58);
-                const c = envGrid.cell;
-                envGrid.addOpacity(p.x2 - c, p.y2, p.x2 + c, p.y2, leafOp);
-              }
-              opacityChanged = true;
-            }
+            if (this._stampSegmentOpacity(plant, p)) opacityChanged = true;
           }
         }
 
@@ -183,6 +181,324 @@
         // Legacy aggregate alias for backward compatibility with test suites.
         dormant: ev.dormantShade + ev.dormantNutrients
       };
+    }
+
+    // ------------------------------------------------------------------
+    // Canopy opacity stamping (shared by runTick and post-prune rebuilds)
+    // ------------------------------------------------------------------
+
+    /**
+     * Stamps one aerial/marine segment's shade onto the grid opacity field
+     * (stem opacity plus a wider foliage band on leafy crown shoots, depth >= 3).
+     * Roots cast no shade.
+     * @returns {boolean} True if opacity was added.
+     */
+    _stampSegmentOpacity(plant, s) {
+      if (s.isRoot) return false;
+      const envGrid = this.envGrid;
+      const baseOp = plant.preset?.segmentOpacity ?? 0.25;
+      const opacity = Math.min(1, baseOp + (s.width || 2) * 0.02);
+      envGrid.addOpacity(s.x1, s.y1, s.x2, s.y2, opacity);
+      const castsFoliageCrown = baseOp >= 0.35 && plant.preset?.terminal === 'leaf';
+      if (castsFoliageCrown && s.depth >= 3) {
+        const leafOp = Math.min(0.65, baseOp * 0.58);
+        const c = envGrid.cell;
+        envGrid.addOpacity(s.x2 - c, s.y2, s.x2 + c, s.y2, leafOp);
+      }
+      return true;
+    }
+
+    /**
+     * Rebuilds the plant-cast opacity field from every living plant's current
+     * segments. Used after discrete topology edits (pruning) so shade removal is
+     * exact (incremental subtraction is impossible once cells saturate at 1.0).
+     * Does not recompute light; the caller does it once.
+     */
+    rebuildCanopyOpacity() {
+      this.envGrid.clearCanopyOpacity();
+      for (const plant of this.plants) {
+        if (!plant.alive || !plant.segments) continue;
+        for (const s of plant.segments) this._stampSegmentOpacity(plant, s);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Diurnal solar cycle
+    // ------------------------------------------------------------------
+
+    /**
+     * Maps a solar phase (degrees, 0..360) to the sun angle in [0, 180]:
+     * day half (0..180) sweeps East -> zenith -> West; the night half sweeps
+     * back West -> East so the vector stays continuous at dawn.
+     */
+    static sunAngleForPhase(phaseDeg) {
+      const p = ((phaseDeg % 360) + 360) % 360;
+      return p <= 180 ? p : 360 - p;
+    }
+
+    /**
+     * Incident light for a solar phase: NIGHT_LIGHT_FLOOR at night, rising as
+     * sqrt(sin(elevation)) through twilight to 1.0 at solar noon.
+     */
+    static incidentLightForPhase(phaseDeg) {
+      const floor = CONFIG.DIURNAL.NIGHT_LIGHT_FLOOR;
+      const elev = Math.sin((phaseDeg * Math.PI) / 180);
+      if (elev <= 0) return floor;
+      return floor + (1 - floor) * Math.sqrt(elev);
+    }
+
+    /** Day-half solar time matching a sun angle (0 deg -> 0.0, 90 -> 0.25, 180 -> 0.5). */
+    static solarTimeForAngle(deg) {
+      return Math.max(0, Math.min(180, Number(deg) || 0)) / 360;
+    }
+
+    /**
+     * Advances `appState.solarTime` by `dt * diurnalSpeed / DAY_SECONDS` and
+     * drives the grid sun. The light map is recomputed only when the phase
+     * crosses a new ANGLE_QUANTUM_DEG (2 deg) step. External sun edits (VECTOR
+     * drag, Sun Compass, scene import) are adopted into solarTime so the cycle
+     * continues from the user's sun instead of snapping back.
+     * When the cycle is switched off, full daylight is restored once.
+     * @returns {boolean} True if the light map was recomputed.
+     */
+    _advanceDiurnal(dt) {
+      const { appState, envGrid } = this;
+      if (!appState.diurnalEnabled) {
+        if (this._solarApplied) {
+          this._solarApplied = null;
+          envGrid.setIncidentLight(1);
+          envGrid.recomputeLight();
+          return true;
+        }
+        return false;
+      }
+
+      if (this._solarApplied && Math.abs(envGrid.getLightAngleDeg() - this._solarApplied.deg) > 1e-6) {
+        appState.solarTime = SimulationEngine.solarTimeForAngle(envGrid.getLightAngleDeg());
+      }
+
+      const speed = appState.diurnalSpeed ?? 1;
+      appState.solarTime = appState.solarTime + (dt * speed) / CONFIG.DIURNAL.DAY_SECONDS;
+
+      const q = CONFIG.DIURNAL.ANGLE_QUANTUM_DEG;
+      const step = Math.floor((appState.solarTime * 360) / q);
+      if (this._solarApplied && step === this._solarApplied.step) return false;
+
+      const phaseDeg = step * q;
+      envGrid.setIncidentLight(SimulationEngine.incidentLightForPhase(phaseDeg));
+      envGrid.setLightAngleDeg(SimulationEngine.sunAngleForPhase(phaseDeg)); // single recompute
+      this._solarApplied = { step, deg: envGrid.getLightAngleDeg() };
+      return true;
+    }
+
+    /**
+     * Read-only solar telemetry for HUD widgets (Sun Compass, ambient tint).
+     * @returns {{ enabled: boolean, solarTime: number, angleDeg: number, incidentLight: number, isNight: boolean }}
+     */
+    getSolarState() {
+      const t = this.appState.solarTime ?? 0.25;
+      return {
+        enabled: Boolean(this.appState.diurnalEnabled),
+        solarTime: t,
+        angleDeg: this.envGrid.getLightAngleDeg(),
+        incidentLight: this.envGrid.getIncidentLight(),
+        isNight: Boolean(this.appState.diurnalEnabled) && t >= 0.5
+      };
+    }
+
+    // ------------------------------------------------------------------
+    // Interactive pruning
+    // ------------------------------------------------------------------
+
+    /**
+     * Cuts aerial/marine segments of living plants within `radius` px of
+     * (px, py), plus every segment that grows from a cut tip (descendant
+     * subtree). The collar segment that starts at the seed point is never cut so
+     * the plant survives. Afterwards it rebuilds the opacity field, recomputes
+     * light once (waking shaded understory), returns litter nutrients to the
+     * nearest substrate and redraws the plant layer once.
+     *
+     * Delegation: if a plant implements `pruneBranch(hitIndices, { x, y, radius })`
+     * it performs its own cascade and must return the removed segment objects
+     * (array) or their count (number).
+     *
+     * @param {number} px @param {number} py Canvas pixel coordinates.
+     * @param {number} [radius=CONFIG.PRUNE_RADIUS_PX] Cut radius in px (clamped 2..120).
+     * @returns {{ prunedCount: number, cutSegments: number, freedNutrients: number }}
+     */
+    pruneAt(px, py, radius = CONFIG.PRUNE_RADIUS_PX) {
+      const result = { prunedCount: 0, cutSegments: 0, freedNutrients: 0 };
+      const x = Number(px);
+      const y = Number(py);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return result;
+      const r = Math.max(2, Math.min(120, Number(radius) || CONFIG.PRUNE_RADIUS_PX));
+
+      let litter = 0;
+      for (const plant of this.plants) {
+        if (!plant.alive || !Array.isArray(plant.segments)) continue;
+        const hits = this._pruneHits(plant, x, y, r);
+        if (!hits.length) continue;
+
+        let removed;
+        if (typeof plant.pruneBranch === 'function') {
+          removed = plant.pruneBranch(hits, { x, y, radius: r });
+        } else {
+          removed = this._pruneSubtreeFallback(plant, hits, x, y, r);
+        }
+        const count = Array.isArray(removed) ? removed.length : Math.max(0, Number(removed) || 0);
+        if (count <= 0) continue;
+
+        result.prunedCount += 1;
+        result.cutSegments += count;
+        litter += Array.isArray(removed)
+          ? removed.reduce((acc, s) => acc + 0.004 * Math.max(1, s.width || 1), 0)
+          : 0.006 * count;
+      }
+
+      if (result.cutSegments > 0) {
+        this.rebuildCanopyOpacity();
+        this.envGrid.recomputeLight();
+        result.freedNutrients = this._returnLitterNutrients(x, y, Math.min(0.6, litter));
+        this._rebuildPlantLayer();
+        this._recomputeAggregateMetrics();
+      }
+      this.lastPrune = { ...result };
+      return result;
+    }
+
+    /** Indices of a plant's aerial segments within `r` px of (x, y), excluding the seed collar. */
+    _pruneHits(plant, x, y, r) {
+      const hits = [];
+      const segs = plant.segments;
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (s.isRoot) continue;
+        if (s.x1 === plant.x && s.y1 === plant.y) continue; // protected collar
+        const reach = r + (s.width || 0) * 0.5;
+        if (SimulationEngine._pointSegmentDistSq(x, y, s.x1, s.y1, s.x2, s.y2) <= reach * reach) {
+          hits.push(i);
+        }
+      }
+      return hits;
+    }
+
+    /** Squared distance from point (px, py) to segment (x1, y1)-(x2, y2). */
+    static _pointSegmentDistSq(px, py, x1, y1, x2, y2) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len2 = dx * dx + dy * dy;
+      let t = len2 > 0 ? ((px - x1) * dx + (py - y1) * dy) / len2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const ex = x1 + t * dx - px;
+      const ey = y1 + t * dy - py;
+      return ex * ex + ey * ey;
+    }
+
+    /**
+     * Engine-side cascade used until LSystemEngine ships `pruneBranch`.
+     * Segment connectivity is exact: a child segment starts at the precise
+     * coordinates where its parent ended (apex.x = p.x2 on commit), so the
+     * subtree is found by walking tip -> origin links. Shoot apices on removed
+     * tips or inside the cut zone are dropped too.
+     * @returns {object[]} Removed segments.
+     */
+    _pruneSubtreeFallback(plant, hits, x, y, r) {
+      const segs = plant.segments;
+      const key = (px, py) => px + ',' + py;
+      const byOrigin = new Map();
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (s.isRoot) continue;
+        const k = key(s.x1, s.y1);
+        let list = byOrigin.get(k);
+        if (!list) { list = []; byOrigin.set(k, list); }
+        list.push(i);
+      }
+
+      const removedIdx = new Set();
+      const queue = hits.slice();
+      while (queue.length) {
+        const i = queue.pop();
+        if (removedIdx.has(i)) continue;
+        removedIdx.add(i);
+        const children = byOrigin.get(key(segs[i].x2, segs[i].y2));
+        if (children) for (const c of children) if (!removedIdx.has(c)) queue.push(c);
+      }
+
+      const removed = [];
+      const kept = [];
+      const deadTips = new Set();
+      for (let i = 0; i < segs.length; i++) {
+        if (removedIdx.has(i)) {
+          removed.push(segs[i]);
+          deadTips.add(key(segs[i].x2, segs[i].y2));
+        } else {
+          kept.push(segs[i]);
+        }
+      }
+      // Tips still owned by surviving segments must keep their apices.
+      for (const s of kept) deadTips.delete(key(s.x2, s.y2));
+
+      const r2 = r * r;
+      plant.segments = kept;
+      plant.apices = (plant.apices || []).filter((a) => {
+        if (a.kind === 'root') return true;
+        if (deadTips.has(key(a.x, a.y))) return false;
+        const atSeed = a.x === plant.x && a.y === plant.y;
+        const ddx = a.x - x;
+        const ddy = a.y - y;
+        return atSeed || ddx * ddx + ddy * ddy > r2;
+      });
+      plant.moduleCount = Math.max(1, (plant.moduleCount || 1) - removed.length);
+      if (plant.apices.length === 0) plant.growing = false;
+      return removed;
+    }
+
+    /**
+     * Returns pruned litter to the first open substrate cell below (x, y) in the
+     * cut column and its two neighbors.
+     * @returns {number} Nutrients actually added (after the [0, 1] cell clamp).
+     */
+    _returnLitterNutrients(x, y, amount) {
+      if (!(amount > 0)) return 0;
+      const envGrid = this.envGrid;
+      const cell = envGrid.cell;
+      const cx0 = Math.floor(x / cell);
+      const cyStart = Math.max(0, Math.floor(y / cell));
+      const share = amount / 3;
+      let added = 0;
+      for (let cx = cx0 - 1; cx <= cx0 + 1; cx++) {
+        if (cx < 0 || cx >= envGrid.cols) continue;
+        for (let cy = cyStart; cy < envGrid.rows; cy++) {
+          const c = envGrid.cells[envGrid._idx(cx, cy)];
+          if (c.isObstacle || !c.isAnchorable) continue;
+          const before = c.nutrients;
+          envGrid.addNutrients(cx, cy, share);
+          added += c.nutrients - before;
+          break;
+        }
+      }
+      return added;
+    }
+
+    /**
+     * Redraws the cached plant layer after a topology edit. Prefers
+     * `turtleRenderer.rebuildAll(plants)` when available; otherwise clears the
+     * layer and replays every plant's committed segments through buildGeometry.
+     * Never called from the per-frame draw path.
+     */
+    _rebuildPlantLayer() {
+      const tr = this.turtleRenderer;
+      if (typeof tr.rebuildAll === 'function') {
+        tr.rebuildAll(this.plants);
+        return;
+      }
+      if (typeof tr.clearLayer === 'function') tr.clearLayer();
+      for (const plant of this.plants) {
+        if (plant.alive && plant.segments && plant.segments.length) {
+          tr.buildGeometry(plant, plant.segments);
+        }
+      }
     }
 
     _recomputeAggregateMetrics() {
@@ -352,8 +668,9 @@
         return { ok: true };
       }
 
-      // Trajectory intersects an obstacle cell.
-      if (this.segmentHitsObstacle(p.x1, p.y1, p.x2, p.y2)) {
+      // Trajectory intersects an obstacle cell. Skip the Bresenham raycast on
+      // open scenes with no rocks (identical result, much cheaper per segment).
+      if (envGrid.hasObstacles() && this.segmentHitsObstacle(p.x1, p.y1, p.x2, p.y2)) {
         return { ok: false, reason: 'obstacle' };
       }
       // Attempts to penetrate underground (SOIL/SAND): block.

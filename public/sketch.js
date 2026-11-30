@@ -20,6 +20,9 @@ let uiManager;
 
 let canvasEl = null; // actual <canvas> node used to filter pointer events
 let lastMs = 0;
+// Last pointer client position (window-level), used to map the hover cursor and
+// Cell Probe when the canvas is displayed at a CSS size other than 960x600.
+let lastPointer = null;
 
 function setup() {
   // --- Dependency injection (explicit construction order) ---
@@ -46,6 +49,7 @@ function setup() {
   const cnv = createCanvas(CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
   cnv.parent('canvas-root');
   canvasEl = cnv.elt;
+  _bindPointerTracking(canvasEl);
 
   pixelDensity(1);
   turtleRenderer.ensureLayer();
@@ -133,14 +137,75 @@ function draw() {
   simEngine.draw();                            // 3. plants (cached buffer)
   particleSystem.draw();                       // 4. particles
 
-  // 5. brush cursor (only while mouse is inside the canvas)
-  if (_mouseInsideCanvas()) {
-    brushTool.drawCursor(mouseX, mouseY);
+  // 5. brush cursor (only while the pointer is inside the canvas)
+  const pt = _toLogicalCoords(lastPointer, mouseX, mouseY);
+  if (_insideCanvas(pt)) {
+    brushTool.drawCursor(pt.x, pt.y, { erase: _shiftHeld() });
   }
 
   // 6. sync HUD metrics + environmental cell probe under cursor
   uiManager.sync();
-  uiManager.updateProbe(mouseX, mouseY);
+  uiManager.updateProbe(pt.x, pt.y);
+}
+
+// --- Responsive pointer mapping (display CSS box -> 960x600 logical pixels) ---
+
+/**
+ * Maps a pointer/mouse/touch event to logical canvas coordinates using the
+ * canvas' on-screen box, so brushes and the Cell Probe stay pixel-accurate when
+ * CSS scales or transforms the canvas (responsive layouts, pinch zoom).
+ * Falls back to (fallbackX, fallbackY) — normally p5's mouseX/mouseY — when no
+ * client coordinates or no measurable box exist (headless tests, 0x0 layout).
+ * @param {{clientX?: number, clientY?: number, touches?: any, changedTouches?: any}|null} event
+ * @param {number} fallbackX @param {number} fallbackY
+ * @param {Element} [el=canvasEl] Canvas element to measure.
+ * @returns {{x: number, y: number}}
+ */
+function _toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) {
+  const fallback = { x: fallbackX, y: fallbackY };
+  if (!el || typeof el.getBoundingClientRect !== 'function') return fallback;
+  const src = _pointerSource(event);
+  if (!src) return fallback;
+  const rect = el.getBoundingClientRect();
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return fallback;
+  return {
+    x: (src.clientX - rect.left) * (CONFIG.CANVAS_WIDTH / rect.width),
+    y: (src.clientY - rect.top) * (CONFIG.CANVAS_HEIGHT / rect.height)
+  };
+}
+
+/** Returns the object carrying finite clientX/clientY (first touch for TouchEvents) or null. */
+function _pointerSource(event) {
+  if (!event) return null;
+  const touch =
+    (event.changedTouches && event.changedTouches[0]) ||
+    (event.touches && event.touches[0]) ||
+    null;
+  const src = Number.isFinite(event.clientX) ? event : touch;
+  if (!src || !Number.isFinite(src.clientX) || !Number.isFinite(src.clientY)) return null;
+  return src;
+}
+
+/** Tracks the last pointer position window-wide and disables the canvas context menu (right click erases rocks). */
+function _bindPointerTracking(el) {
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    const track = (e) => { lastPointer = { clientX: e.clientX, clientY: e.clientY }; };
+    window.addEventListener('pointermove', track, { passive: true });
+    window.addEventListener('pointerdown', track, { passive: true });
+  }
+  if (el && typeof el.addEventListener === 'function') {
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+}
+
+/** True when Shift is held (p5 keyIsDown; false when unavailable). */
+function _shiftHeld() {
+  return typeof keyIsDown === 'function' && typeof SHIFT !== 'undefined' && keyIsDown(SHIFT);
+}
+
+/** Pointer options forwarded to BrushTool: Shift or right button erase rocks. */
+function _pointerOpts(event) {
+  return { erase: Boolean(event && (event.shiftKey || event.button === 2)) };
 }
 
 // --- Event filter: only delegate when pointer event targets the canvas ---
@@ -148,27 +213,28 @@ function _eventOnCanvas(event) {
   return Boolean(event) && event.target === canvasEl;
 }
 
-function _mouseInsideCanvas() {
+function _insideCanvas(pt) {
   return (
-    mouseX >= 0 &&
-    mouseX < CONFIG.CANVAS_WIDTH &&
-    mouseY >= 0 &&
-    mouseY < CONFIG.CANVAS_HEIGHT
+    Boolean(pt) &&
+    pt.x >= 0 &&
+    pt.x < CONFIG.CANVAS_WIDTH &&
+    pt.y >= 0 &&
+    pt.y < CONFIG.CANVAS_HEIGHT
   );
 }
 
-function _shouldHandle(event) {
-  return _eventOnCanvas(event) && _mouseInsideCanvas();
-}
-
 function mousePressed(event) {
-  if (!_shouldHandle(event)) return;
-  brushTool.onPointerDown(mouseX, mouseY);
+  if (!_eventOnCanvas(event)) return;
+  const pt = _toLogicalCoords(event, mouseX, mouseY);
+  if (!_insideCanvas(pt)) return;
+  brushTool.onPointerDown(pt.x, pt.y, _pointerOpts(event));
 }
 
 function mouseDragged(event) {
-  if (!_shouldHandle(event)) return;
-  brushTool.onPointerMove(mouseX, mouseY);
+  if (!_eventOnCanvas(event)) return;
+  const pt = _toLogicalCoords(event, mouseX, mouseY);
+  if (!_insideCanvas(pt)) return;
+  brushTool.onPointerMove(pt.x, pt.y, _pointerOpts(event));
 }
 
 function mouseReleased(event) {
@@ -179,5 +245,6 @@ function mouseReleased(event) {
     brushTool.dragStart = null;
     return;
   }
-  brushTool.onPointerUp(mouseX, mouseY);
+  const pt = _toLogicalCoords(event, mouseX, mouseY);
+  brushTool.onPointerUp(pt.x, pt.y);
 }

@@ -42,6 +42,15 @@ Before starting work on any branch, every team member must observe these workspa
 - Created zero-dependency [`scripts/dev-server.mjs`](../scripts/dev-server.mjs) loading `.env` and `.env.local` (`process.env` > `.env.local` > `.env`), serving `public/`, routing `/api/*` directly to `api/*.js`, and supporting optional offline `LOCAL_AI_MOCK=1`.
 - Wired `npm run dev`, `npm run dev:ai-mock`, and `npm test` in [`package.json`](../package.json), updated [`.env.example`](../.env.example), and added [`test/run_local_dev.cjs`](../test/run_local_dev.cjs) (`21 / 21 PASS`).
 
+### Completed in `feat/angel-core` (P0 Block)
+All five action items below are implemented and verified by [`test/benchmark_angel.cjs`](../test/benchmark_angel.cjs) (`89 / 89 PASS`, wired into `npm test`; full suite `828 / 828 PASS`). With `diurnalEnabled = false` and no calls to the new APIs, an 80-tick `canopy_competition` run is bit-identical to the previous pipeline, and the pre-existing grid fingerprint matches `main`.
+
+- ✅ **1. Sun angle & diurnal cycle:** `setLightAngleDeg` / `getLightAngleDeg`, `setIncidentLight`, `AppState.{diurnalEnabled, solarTime, diurnalSpeed}`, `SimulationEngine._advanceDiurnal` (recomputes light only on 2° steps, ≤ `181` passes per simulated day; night floor `0.35`).
+- ✅ **2. Wind & canopy snapshot:** `setWindVector` / `getWindVector`, snapshot `{ windX, windY, lightAngleDeg }`, `readCanopyDensity(px, py)` over a fixed `5×5` window.
+- ✅ **3. Pruning & rock eraser:** `CONFIG.TOOLS.PRUNE`, `simEngine.pruneAt()`, `BrushTool` PRUNE + scissor reticle, `paintObstacle(cx, cy, false)` now restores the original substrate (before, an erased rock stayed `ROCK`, so the cell could not be planted).
+- ✅ **4. Responsive pointer mapping:** `_toLogicalCoords()` in `sketch.js` for press/drag/release, cursor and Cell Probe.
+- ✅ **5. Benchmark & API:** 50 `forest_canopy` trees (`5,339` segments): `runTick(0.25)` averages `2.7–3.5 ms` during the growth burst and `~0.2–0.4 ms` at steady state (baseline `main`: `8.4–9.1 ms` / `4.8–5.0 ms`). Gallery `GET /api/terrariums?offset=` + `nextOffset` + `Server-Timing` header, identical through `scripts/dev-server.mjs`. `EnvironmentGrid` also tracks `_obstacleCount`/`hasObstacles()` so `_validateSegment` skips the obstacle raycast on rock-free scenes (same verdict).
+
 ### Concrete Action Plan
 1. **Direct Solar Azimuth/Angle & Diurnal Cycle Physics (`EnvironmentGrid.js`, `SimulationEngine.js`, `AppState.js`):**
    - Implement `envGrid.setLightAngleDeg(deg)` and `envGrid.getLightAngleDeg()` (`0°` East low morning $\rightarrow$ `90°` overhead zenith $\rightarrow$ `180°` West evening, keeping downward bias bounded safely for `recomputeLight()`).
@@ -53,7 +62,7 @@ Before starting work on any branch, every team member must observe these workspa
    - Add an `O(1)` neighborhood canopy lookup on snapshots (`readCanopyDensity(px, py)` or neighbor `opacity` check) derived from accumulated `opacity` so Nicolas's Crown Shyness algorithm never loops linearly across all `this.plants`.
 3. **Interactive Pruning & Obstacle Erasure Contracts (`config.js`, `SimulationEngine.js`, `BrushTool.js`):**
    - Add `PRUNE: 'PRUNE'` to `CONFIG.TOOLS` safely (verify zero breakage in existing enum checks).
-   - Implement `simEngine.pruneAt(px, py, radius)` returning `{ prunedCount, cutSegments, freedNutrients }` — severing targeted aerial segments from matching plants, subtracting pruned canopy opacity, immediately invoking `envGrid.recomputeLight()` to awaken shaded understory plants, and firing a `turtleRenderer.rebuildScene(this.plants)` or selective redraw callback implemented by Nicolas.
+   - Implement `simEngine.pruneAt(px, py, radius)` returning `{ prunedCount, cutSegments, freedNutrients }` — severing targeted aerial segments from matching plants, subtracting pruned canopy opacity, immediately invoking `envGrid.recomputeLight()` to awaken shaded understory plants, and firing `turtleRenderer.rebuildAll(this.plants)` implemented by Nicolas (engine falls back to `clearLayer()` + `buildGeometry()` replay until it exists).
    - Support erasing rocks cleanly in `BrushTool` / `EnvironmentGrid.paintObstacle(cx, cy, false)` (e.g., Shift+Click or right-click toggle on `OBSTACLE`, plus recomputing light).
 4. **Responsive Pointer Coordinate Mapping (`sketch.js` joint contract with Farid):**
    - Replace raw `mouseX` / `mouseY` canvas checks in [`public/sketch.js`](../public/sketch.js) with a display-to-logical scaling mapper (`(clientX - rect.left) * (CONFIG.CANVAS_WIDTH / rect.width)`) using `canvasEl.getBoundingClientRect()`. This guarantees pixel-accurate `SEED`, `OBSTACLE`, `FERTILIZER`, `PRUNE`, `VECTOR`, and Cell Probe sampling when Farid scales `#canvas-root` CSS dimensions on laptops, tablets, and phones.
@@ -152,12 +161,63 @@ Farid leads the visual uplift and end-to-end responsive experience so **Terrario
 
 ## 6. Shared Cross-Branch Integration Contracts
 
+### 6.1 Final Signatures Delivered by Ángel (`feat/angel-core`)
+
+**`EnvironmentGrid` (`envGrid`)**
+- `setLightAngleDeg(deg) -> number` — clamps to `[0, 180]` (`0` East/sunrise, `90` zenith, `180` West/sunset), ignores non-finite input, recomputes light immediately, returns the applied angle. Ray vector: `dy = max(0.15, sin θ)`, `dx = -sign(cos θ)·sqrt(1 - dy²)`.
+- `getLightAngleDeg() -> number` — the nominal angle; also refreshed by `setLightDirection()` (VECTOR drag, imports) as `atan2(dy, -dx)`.
+- `static EnvironmentGrid.vectorToAngleDeg(dx, dy) -> number`.
+- `setIncidentLight(v)` / `getIncidentLight()` — top-edge sun intensity `[0, 1]` (default `1`); does not recompute by itself.
+- `setWindVector(wx, wy)` / `getWindVector() -> { windX, windY }` — clamped to `[-1, 1]`; felt only by `AIR` cells.
+- `paintObstacle(cx, cy, value = true) -> boolean` — `false` erases a rock and restores the row's original substrate; returns whether the cell changed. Callers batch `recomputeLight()`.
+- `clearCanopyOpacity()` — zeroes plant-cast opacity on non-rock cells (used by the engine's prune rebuild).
+- `exportOverrides()` adds the optional `wind: [wx, wy]` only when non-calm; `importOverrides()` treats a missing `wind` as calm.
+
+**Snapshot (`envGrid.createSnapshot()`, frozen)**
+- Top-level: `cols, rows, cell, biomeId, lightAngleDeg, incidentLight, windX, windY`.
+- `readCell(cx, cy)` / `readAtPixel(px, py)` -> legacy fields + `{ windX, windY, lightAngleDeg }` (wind is `0` on substrate, rock, and water cells).
+- `readCanopyDensity(px, py) -> number [0, 1]` — mean `opacity` of non-rock cells in the `(2·CANOPY_RADIUS_CELLS + 1)²` = `5×5` window; `0` outside the grid. Never touches `plants`. For Crown Shyness, probe left/right of the apex: `snapshot.readCanopyDensity(apex.x ± d, apex.y)`.
+
+**`SimulationEngine` (`simEngine`)**
+- `pruneAt(px, py, radius = CONFIG.PRUNE_RADIUS_PX /* 18 */) -> { prunedCount, cutSegments, freedNutrients }`; the last result is mirrored in `simEngine.lastPrune`.
+  - Hit test: aerial segments with point-segment distance `<= radius + width / 2`. The collar segment starting exactly at `(plant.x, plant.y)` is never cut.
+  - **Nicolas hook:** if `plant.pruneBranch(hitIndices, { x, y, radius })` exists, it is called instead of the fallback and must **remove the segments from `plant.segments` itself** and return the removed segment objects (array) or their count (number). `hitIndices` are indices into `plant.segments`.
+  - Fallback cascade: removes each hit plus every segment whose `(x1, y1)` equals a removed tip `(x2, y2)` (exact float equality), drops shoot apices on removed tips or inside the cut radius, and decrements `moduleCount`.
+  - Then (once per call): `rebuildCanopyOpacity()`, `envGrid.recomputeLight()`, litter `min(0.6, Σ 0.004·max(1, width))` split across the first substrate cell of three columns below the cut (`freedNutrients` reports what was actually added after the `[0, 1]` clamp), and `turtleRenderer.rebuildAll(plants)` if defined, else `clearLayer()` + `buildGeometry(plant, plant.segments)` for each plant.
+- `rebuildCanopyOpacity()` — rebuilds opacity from all living plants' segments (identical to the incremental field; max diff `< 1e-9`).
+- `getSolarState() -> { enabled, solarTime, angleDeg, incidentLight, isNight }` (Sun Compass / ambient tint).
+- `static sunAngleForPhase(phaseDeg)`, `static incidentLightForPhase(phaseDeg)`, `static solarTimeForAngle(deg)`.
+
+**`AppState` (minimal additions, Ariadna-owned file)**
+- `diurnalEnabled: boolean` (default `false`), `solarTime: number` wrapping into `[0, 1)` (default `0.25`; `0` sunrise, `0.25` noon, `0.5` sunset, `0.75` midnight), `diurnalSpeed: number` `[0.25, 4]` (default `1` = `CONFIG.DIURNAL.DAY_SECONDS` = `60 s` per day). Each notifies its own key via `subscribe`; `solarTime` notifies on every tick while the cycle runs.
+- While running, the engine adopts external sun edits (`setLightAngleDeg`, VECTOR drag) into `solarTime`, so the Sun Compass can just call `envGrid.setLightAngleDeg(deg)`. Enabling the cycle applies the current `solarTime` (`0.25` = noon by default).
+
+**`CONFIG`**: `TOOLS.PRUNE = 'PRUNE'`, `DIURNAL = { DAY_SECONDS: 60, ANGLE_QUANTUM_DEG: 2, NIGHT_LIGHT_FLOOR: 0.35 }`, `CANOPY_RADIUS_CELLS = 2`, `PRUNE_RADIUS_PX = 18`.
+
+**`BrushTool` (`brushTool`)**
+- `onPointerDown(x, y, opts)`, `onPointerMove(x, y, opts)`, `apply(x, y, opts)`, `drawCursor(x, y, opts)` with `opts = { erase?: boolean }`; `brushTool.eraseMode = true` is a persistent eraser toggle for the UI. Erase is latched for the whole drag.
+- PRUNE: click cuts; drag re-cuts after moving `PRUNE_RADIUS_PX / 2`; result in `brushTool.lastPruneResult`; calls the optional **`particleSystem.emitPruneEffect(x, y, result)`** (Ariadna) when `cutSegments > 0`.
+
+**`sketch.js` (Farid / Ariadna)**
+- `_toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) -> { x, y }` — `(clientX - rect.left) · 960 / rect.width`, same for Y; supports `TouchEvent.changedTouches[0]`; falls back to p5 `mouseX/mouseY` when there is no measurable box. The hover cursor and Cell Probe use the last window `pointermove` position through the same mapper, so any CSS size or `transform: scale()` on the canvas stays pixel-accurate.
+- Shift+click or right click on `OBSTACLE` erases rocks; the canvas context menu is suppressed.
+
+**`ApiClient` / API**
+- `apiClient.listTerrariums(biome = 'ALL', { limit, offset } = {}) -> { ok, items, nextOffset }` (the old one-argument call is unchanged).
+- `GET /api/terrariums?biome=&limit=1..50&offset=0..10000` -> `{ items, nextOffset }` (`null` on the last page) + `Server-Timing: db;dur=<ms>`.
+
+**Known follow-ups for consumers**
+- *Nicolas:* at night (`incidentLight = 0.35`), the existing shade self-prune rule in `PlantInstance.step()` (`depth >= max(4, maxDepth - 2)` and `segments > 45`) removes more inner canopy twigs than by day. Gate it on `snapshot.incidentLight` if that is undesired. Matured plants (`growing = false`) do not regrow after a prune until the auxin/regrowth work lands.
+- *Nicolas:* a prune on the 50-tree / `5,339`-segment benchmark takes `~70–90 ms` headless, mostly the full `buildGeometry` replay. An optimized `rebuildAll` would help smooth PRUNE drags.
+
+### 6.2 Contract Matrix
+
 Agreeing on exact symbols prevents merge conflicts across the 4 branches:
 
 | Shared Interface | Producer | Consumers | Signature / Contract |
 | :--- | :--- | :--- | :--- |
-| Sun angle & diurnal state | **Ángel** | **Ariadna**, **Nicolas** | `envGrid.setLightAngleDeg(deg)`, `envGrid.getLightAngleDeg()`, `appState.diurnalEnabled` |
-| Snapshot fields (`wind`, `canopy`) | **Ángel** | **Nicolas** | `snapshot.readAtPixel(x, y)` includes `{ windX, windY, lightAngleDeg }`, `snapshot.readCanopyDensity(x, y)` |
-| Pruning pipeline | **Ángel** (`simEngine`) | **Nicolas** (`LSystem`/`Renderer`), **Ariadna** (`UIManager`) | `CONFIG.TOOLS.PRUNE`, `simEngine.pruneAt(px, py, r)` $\rightarrow$ calls `plant.pruneBranch(...)` & `turtleRenderer.rebuildAll(plants)` |
-| Responsive canvas pointer scaling | **Ángel** (`sketch.js`) | **Farid** (`style.css`), **Ariadna** (`UIManager`) | `canvasEl.getBoundingClientRect()` linear scale from displayed CSS box to `960×600` logical pixels |
+| Sun angle & diurnal state | **Ángel** ✅ | **Ariadna**, **Nicolas** | `envGrid.setLightAngleDeg(deg)`, `envGrid.getLightAngleDeg()`, `appState.diurnalEnabled` / `solarTime` / `diurnalSpeed`, `simEngine.getSolarState()` |
+| Snapshot fields (`wind`, `canopy`) | **Ángel** ✅ | **Nicolas** | `snapshot.readAtPixel(x, y)` includes `{ windX, windY, lightAngleDeg }`, `snapshot.readCanopyDensity(x, y)` |
+| Pruning pipeline | **Ángel** (`simEngine`) ✅ | **Nicolas** (`LSystem`/`Renderer`), **Ariadna** (`UIManager`) | `CONFIG.TOOLS.PRUNE`, `simEngine.pruneAt(px, py, r)` $\rightarrow$ calls `plant.pruneBranch(hitIndices, { x, y, radius })` & `turtleRenderer.rebuildAll(plants)`; particles via `particleSystem.emitPruneEffect(x, y, result)` |
+| Responsive canvas pointer scaling | **Ángel** (`sketch.js`) ✅ | **Farid** (`style.css`), **Ariadna** (`UIManager`) | `canvasEl.getBoundingClientRect()` linear scale from displayed CSS box to `960×600` logical pixels |
 | Biome theme hook & mobile drawer state | **Ariadna** (`UIManager`) | **Farid** (`style.css`) | `document.body.dataset.biome = activeBiomeId`; `.hud-drawer-toggle` / `.hud-collapsed` classes |

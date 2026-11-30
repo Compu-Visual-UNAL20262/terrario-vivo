@@ -13,11 +13,16 @@
 //
 // Public contract:
 //   getCellAt(x,y) -> cell|null (PIXEL coordinates; null out of bounds)
-//   createSnapshot() -> read-only facade for plants
+//   createSnapshot() -> read-only facade for plants:
+//       { cols, rows, cell, biomeId, lightAngleDeg, incidentLight, windX, windY,
+//         readCell(cx,cy), readAtPixel(px,py), readCanopyDensity(px,py) }
 //   consumeNutrients(cx,cy,cost,biomeId) -> number (actually consumed, atomic)
 //   addOpacity(x1,y1,x2,y2,opacity)   setLightDirection(dx,dy)
+//   setLightAngleDeg(deg) / getLightAngleDeg()   (0 = East/sunrise, 90 = zenith, 180 = West/sunset)
+//   setIncidentLight(v) / getIncidentLight()     (top-edge sun intensity, default 1.0)
+//   setWindVector(wx,wy) / getWindVector()       (uniform atmospheric wind over AIR cells)
 //   addNutrients(cx,cy,amount)        setFlowVector(cx,cy,fx,fy)
-//   paintObstacle(cx,cy,value)        recomputeLight()
+//   paintObstacle(cx,cy,value)        clearCanopyOpacity()   recomputeLight()
 //   update(dt,appState)  reset(biomeId)
 //   drawTerrain()  drawHeatmap()
 //   exportOverrides() / importOverrides(data)
@@ -37,9 +42,30 @@
       // Global normalized sun vector (downward component > 0.15).
       this.lightDirX = 0.0;
       this.lightDirY = 1.0;
+      // Nominal solar angle in degrees (0 East .. 90 zenith .. 180 West).
+      this._lightAngleDeg = 90;
+      // Incident sun intensity entering through the top edge (diurnal night < 1).
+      this.incidentLight = 1.0;
+      // Uniform atmospheric wind (felt by AIR cells in FOREST / ARID_CAVE).
+      this.windX = 0.0;
+      this.windY = 0.0;
+      // Biome substrate types for the upper / lower bands (set by reset()).
+      this._substrateTop = CONFIG.SUBSTRATES.AIR;
+      this._substrateBottom = CONFIG.SUBSTRATES.SOIL;
       // Auxiliary buffer for double-buffered nutrient diffusion.
       this._nutrientBuffer = null;
       this.reset(this.biomeId);
+    }
+
+    /**
+     * Converts a normalized light direction (downward dy > 0) into the nominal
+     * solar angle: the sun sits opposite to the propagation direction, so a ray
+     * travelling West (dx < 0) comes from an Eastern (low-angle) sun.
+     * @returns {number} Degrees in [0, 180].
+     */
+    static vectorToAngleDeg(dx, dy) {
+      const deg = (Math.atan2(dy, -dx) * 180) / Math.PI;
+      return Math.max(0, Math.min(180, deg));
     }
 
     // --- Indexing helpers ---
@@ -79,11 +105,16 @@
       const biome = global.Ecosystems?.getBiome?.(this.biomeId);
       const bottom = (biome && S[biome.substrateBottom]) || S.SOIL;
       const top = (biome && S[biome.substrateTop]) || S.AIR;
+      this._substrateTop = top;
+      this._substrateBottom = bottom;
 
       // Bottom band = substrate (last 12 rows); upper band = air or water.
       const soilStartRow = this.rows - 12;
       this.cells = new Array(this.cols * this.rows);
       this._nutrientBuffer = new Float32Array(this.cols * this.rows);
+      // Live count of obstacle (rock) cells. A fresh grid has none; kept in sync
+      // by paintObstacle(). Lets callers skip obstacle raycasts on open scenes.
+      this._obstacleCount = 0;
 
       for (let y = 0; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
@@ -128,34 +159,82 @@
       return this.cells[this._idx(cx, cy)];
     }
 
-    /** Read-only snapshot facade for plants (never exposes the live grid). */
+    /**
+     * Read-only snapshot facade for plants (never exposes the live grid).
+     * Global sun/wind scalars are captured at creation time; cell reads return
+     * fresh shallow copies. `windX`/`windY` are non-zero only on AIR cells.
+     */
     createSnapshot() {
       const self = this;
+      const lightAngleDeg = this._lightAngleDeg;
+      const windX = this.windX;
+      const windY = this.windY;
+      const airType = CONFIG.SUBSTRATES.AIR;
+      const canopyR = CONFIG.CANOPY_RADIUS_CELLS;
+      const cols = this.cols;
+      const rows = this.rows;
+      const cellSize = this.cell;
+      // Hot path (several calls per apex per tick): bounds check and copy are
+      // inlined instead of going through inBounds/_idx.
+      const copyCell = (cx, cy) => {
+        if (cx < 0 || cx >= cols || cy < 0 || cy >= rows) return null;
+        const c = self.cells[cy * cols + cx];
+        const inAir = c.substrateType === airType && !c.isObstacle;
+        return {
+          light: c.light,
+          nutrients: c.nutrients,
+          opacity: c.opacity,
+          lightDirX: c.lightDirX,
+          lightDirY: c.lightDirY,
+          flowX: c.flowX,
+          flowY: c.flowY,
+          windX: inAir ? windX : 0,
+          windY: inAir ? windY : 0,
+          lightAngleDeg,
+          isObstacle: c.isObstacle,
+          isAnchorable: c.isAnchorable,
+          substrateType: c.substrateType
+        };
+      };
       return Object.freeze({
         cols: this.cols,
         rows: this.rows,
         cell: this.cell,
         biomeId: this.biomeId,
+        lightAngleDeg,
+        incidentLight: this.incidentLight,
+        windX,
+        windY,
         /** Reads a cell by grid coordinates; returns a shallow copy or null. */
         readCell(cx, cy) {
-          if (!self.inBounds(cx, cy)) return null;
-          const c = self.cells[self._idx(cx, cy)];
-          return {
-            light: c.light,
-            nutrients: c.nutrients,
-            opacity: c.opacity,
-            lightDirX: c.lightDirX,
-            lightDirY: c.lightDirY,
-            flowX: c.flowX,
-            flowY: c.flowY,
-            isObstacle: c.isObstacle,
-            isAnchorable: c.isAnchorable,
-            substrateType: c.substrateType
-          };
+          return copyCell(cx, cy);
         },
         /** Same as readCell, addressed by canvas pixel coordinates. */
         readAtPixel(px, py) {
-          return this.readCell(Math.floor(px / self.cell), Math.floor(py / self.cell));
+          return copyCell(Math.floor(px / cellSize), Math.floor(py / cellSize));
+        },
+        /**
+         * Mean canopy `opacity` over a fixed (2R+1)^2 cell window centred on the
+         * pixel (R = CONFIG.CANOPY_RADIUS_CELLS). Rocks are excluded so only plant
+         * foliage counts. Constant cost: never iterates over plants.
+         * @returns {number} Density in [0, 1]; 0 outside the grid.
+         */
+        readCanopyDensity(px, py) {
+          const cx = Math.floor(px / self.cell);
+          const cy = Math.floor(py / self.cell);
+          if (!self.inBounds(cx, cy)) return 0;
+          let sum = 0;
+          let n = 0;
+          for (let y = cy - canopyR; y <= cy + canopyR; y++) {
+            for (let x = cx - canopyR; x <= cx + canopyR; x++) {
+              if (!self.inBounds(x, y)) continue;
+              const c = self.cells[self._idx(x, y)];
+              if (c.isObstacle) continue;
+              sum += c.opacity;
+              n++;
+            }
+          }
+          return n ? Math.min(1, sum / n) : 0;
         }
       });
     }
@@ -186,17 +265,66 @@
       c.nutrients = Math.max(0, Math.min(1.0, value));
     }
 
-    /** Paints or clears an obstacle (rock) in a cell. */
+    /**
+     * Paints (`value = true`) or erases (`value = false`) a rock in a cell.
+     * Erasing restores the biome's original substrate for that row (AIR/WATER
+     * above the surface, SOIL/SAND/REEF below) so the cell is plantable again.
+     * Erasing a cell that holds no rock is a no-op (plant canopy opacity is kept).
+     * The caller must invoke `recomputeLight()` after a batch of edits.
+     * @returns {boolean} True if the cell changed.
+     */
     paintObstacle(cx, cy, value = true) {
-      if (!this.inBounds(cx, cy)) return;
+      if (!this.inBounds(cx, cy)) return false;
       const c = this.cells[this._idx(cx, cy)];
-      c.isObstacle = Boolean(value);
-      c.opacity = value ? 1.0 : 0.0;
-      if (value) {
-        c.substrateType = CONFIG.SUBSTRATES.ROCK;
-        // In coral reefs and arid caves, rock is anchorable (corals/lichens).
-        const B = CONFIG.BIOMES;
-        c.isAnchorable = this.biomeId === B.CORAL_REEF || this.biomeId === B.ARID_CAVE;
+      if (!value) {
+        if (!c.isObstacle) return false;
+        const isSubstrate = cy >= this._surfaceRow();
+        c.isObstacle = false;
+        this._obstacleCount = Math.max(0, this._obstacleCount - 1);
+        c.opacity = 0.0;
+        c.substrateType = isSubstrate ? this._substrateBottom : this._substrateTop;
+        c.isAnchorable = isSubstrate;
+        if (c.substrateType === CONFIG.SUBSTRATES.WATER) this._adoptNeighborFlow(cx, cy);
+        this._dirtyLight = true;
+        return true;
+      }
+      const wasObstacle = c.isObstacle;
+      c.isObstacle = true;
+      c.opacity = 1.0;
+      c.substrateType = CONFIG.SUBSTRATES.ROCK;
+      if (!wasObstacle) this._obstacleCount += 1;
+      // In coral reefs and arid caves, rock is anchorable (corals/lichens).
+      const B = CONFIG.BIOMES;
+      c.isAnchorable = this.biomeId === B.CORAL_REEF || this.biomeId === B.ARID_CAVE;
+      this._dirtyLight = true;
+      return true;
+    }
+
+    /**
+     * Copies the marine current of the first open WATER 4-neighbor into a cell
+     * (used when a rock is erased so the reopened cell joins the live current).
+     */
+    _adoptNeighborFlow(cx, cy) {
+      const S = CONFIG.SUBSTRATES;
+      const c = this.cells[this._idx(cx, cy)];
+      const neigh = [[cx - 1, cy], [cx + 1, cy], [cx, cy - 1], [cx, cy + 1]];
+      for (const [nx, ny] of neigh) {
+        if (!this.inBounds(nx, ny)) continue;
+        const n = this.cells[this._idx(nx, ny)];
+        if (n.isObstacle || n.substrateType !== S.WATER) continue;
+        c.flowX = n.flowX;
+        c.flowY = n.flowY;
+        return;
+      }
+    }
+
+    /**
+     * Resets plant-cast opacity on every non-rock cell to 0. Used by
+     * SimulationEngine to rebuild the canopy field after pruning.
+     */
+    clearCanopyOpacity() {
+      for (const c of this.cells) {
+        if (!c.isObstacle) c.opacity = 0.0;
       }
       this._dirtyLight = true;
     }
@@ -224,6 +352,8 @@
       ny /= len;
       this.lightDirX = nx;
       this.lightDirY = ny;
+      // Keep angular telemetry in sync for every caller (VECTOR brush, import, experiments).
+      this._lightAngleDeg = EnvironmentGrid.vectorToAngleDeg(nx, ny);
       for (const c of this.cells) {
         c.lightDirX = nx;
         c.lightDirY = ny;
@@ -233,15 +363,105 @@
     }
 
     /**
+     * Sets the sun by nominal angle: 0 = East (sunrise, sun on the right edge),
+     * 90 = overhead zenith, 180 = West (sunset, sun on the left edge).
+     * The ray direction is the unit vector (-cos θ, sin θ) with its downward
+     * component floored at 0.15 (≈ 8.6° above either horizon) so the
+     * top-to-bottom sweep in `recomputeLight()` stays valid; the nominal angle
+     * returned by `getLightAngleDeg()` is still the requested one. Recomputes
+     * the light map immediately.
+     * @param {number} deg Angle in degrees, clamped to [0, 180]. Non-finite values are ignored.
+     * @returns {number} The applied angle.
+     */
+    setLightAngleDeg(deg) {
+      const n = Number(deg);
+      if (!Number.isFinite(n)) return this._lightAngleDeg;
+      const clamped = Math.max(0, Math.min(180, n));
+      const rad = (clamped * Math.PI) / 180;
+      const dy = Math.max(0.15, Math.sin(rad));
+      let dx = -Math.sign(Math.cos(rad)) * Math.sqrt(Math.max(0, 1 - dy * dy));
+      if (Math.abs(dx) < 1e-9) dx = 0;
+      this.setLightDirection(dx, dy);
+      this._lightAngleDeg = clamped;
+      return clamped;
+    }
+
+    /** @returns {number} Current nominal sun angle in degrees [0, 180]. */
+    getLightAngleDeg() {
+      return this._lightAngleDeg;
+    }
+
+    /**
+     * Sets the incident sun intensity entering the top edge (used by the
+     * diurnal cycle for twilight/night). Does NOT recompute light; callers
+     * batch it with `setLightAngleDeg` / `recomputeLight`.
+     * @param {number} v Intensity clamped to [0, 1].
+     */
+    setIncidentLight(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return;
+      const next = Math.max(0, Math.min(1, n));
+      if (next === this.incidentLight) return;
+      this.incidentLight = next;
+      this._dirtyLight = true;
+    }
+
+    /** @returns {number} Incident sun intensity in [0, 1]. */
+    getIncidentLight() {
+      return this.incidentLight;
+    }
+
+    /**
+     * Sets a uniform atmospheric wind vector, exposed on AIR cells through
+     * snapshots (`windX`, `windY`). Marine biomes keep using per-cell `flowX/flowY`.
+     * @param {number} wx Horizontal component, clamped to [-1, 1].
+     * @param {number} wy Vertical component, clamped to [-1, 1].
+     */
+    setWindVector(wx, wy) {
+      const x = Number(wx);
+      const y = Number(wy);
+      this.windX = Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0;
+      this.windY = Number.isFinite(y) ? Math.max(-1, Math.min(1, y)) : 0;
+    }
+
+    /** @returns {{ windX: number, windY: number }} */
+    getWindVector() {
+      return { windX: this.windX, windY: this.windY };
+    }
+
+    /** @returns {boolean} True if the grid currently holds at least one rock cell. */
+    hasObstacles() {
+      return this._obstacleCount > 0;
+    }
+
+    /**
      * Accumulates opacity along a segment via Bresenham cell rasterization.
      * Called by SimulationEngine after accepting shoot segments; marks light dirty.
      */
     addOpacity(x1, y1, x2, y2, opacity) {
-      const cells = this._rasterCells(x1, y1, x2, y2);
-      for (const [cx, cy] of cells) {
-        if (!this.inBounds(cx, cy)) continue;
-        const c = this.cells[this._idx(cx, cy)];
-        c.opacity = Math.min(1.0, c.opacity + opacity);
+      // Same cell walk as _rasterCells(), inlined to avoid per-segment allocations.
+      const cols = this.cols;
+      const rows = this.rows;
+      let cx = Math.floor(x1 / this.cell);
+      let cy = Math.floor(y1 / this.cell);
+      const ex = Math.floor(x2 / this.cell);
+      const ey = Math.floor(y2 / this.cell);
+      const dx = Math.abs(ex - cx);
+      const dy = Math.abs(ey - cy);
+      const sx = cx < ex ? 1 : -1;
+      const sy = cy < ey ? 1 : -1;
+      let err = dx - dy;
+      let guard = 0;
+      while (guard++ < 1000) {
+        if (cx >= 0 && cx < cols && cy >= 0 && cy < rows) {
+          const c = this.cells[cy * cols + cx];
+          const next = c.opacity + opacity;
+          c.opacity = next < 1.0 ? next : 1.0;
+        }
+        if (cx === ex && cy === ey) break;
+        const e2 = 2 * err;
+        if (e2 > -dy) { err -= dy; cx += sx; }
+        if (e2 < dx) { err += dx; cy += sy; }
       }
       this._dirtyLight = true;
     }
@@ -249,7 +469,7 @@
     /**
      * Directional light sweep along (lightDirX, lightDirY).
      *
-     * Full intensity (1.0) enters through the top edge and propagates row by row
+     * Incident intensity (`incidentLight`, 1.0 by day) enters through the top edge and propagates row by row
      * along the sun vector. Each cell samples incoming light and upstream occlusion
      * displaced by -lightDir (bilinearly interpolated across the two upper
      * neighbors), attenuating by accumulated opacity. Angled sun vectors cast
@@ -265,45 +485,68 @@
       // upstream ray position (bilinear interpolation of two upper neighbors).
       // slope = horizontal X shift per row downward.
       const slope = dx / dy;
+      // Diurnal intensity (1.0 unless the solar cycle is in twilight/night).
+      const incident = this.incidentLight;
+      const cells = this.cells;
+
+      // The upstream sample columns depend only on x (constant slope), so they
+      // are computed once per sweep with the same edge clamping as _lightAt /
+      // _opacityAt (bit-identical results, no per-cell helper calls).
+      if (!this._rayColA || this._rayColA.length !== cols) {
+        this._rayColA = new Int32Array(cols);
+        this._rayColB = new Int32Array(cols);
+        this._rayFrac = new Float64Array(cols);
+      }
+      const colA = this._rayColA;
+      const colB = this._rayColB;
+      const fracs = this._rayFrac;
+      const clampCol = (cx) => (cx < 0 ? 0 : (cx >= cols ? cols - 1 : cx));
+      for (let x = 0; x < cols; x++) {
+        // Upstream ray position: one row above, shifted by -slope in X.
+        const srcXf = x - slope;
+        const x0 = Math.floor(srcXf);
+        fracs[x] = srcXf - x0;
+        colA[x] = clampCol(x0);
+        colB[x] = clampCol(x0 + 1);
+      }
 
       for (let y = 0; y < rows; y++) {
+        const rowBase = y * cols;
+        const upBase = rowBase - cols;
         for (let x = 0; x < cols; x++) {
-          const c = this.cells[this._idx(x, y)];
+          const c = cells[rowBase + x];
           if (y === 0) {
             // Top boundary: full incident light unless blocked by an obstacle.
-            c.light = c.isObstacle ? 0 : 1.0;
+            c.light = c.isObstacle ? 0 : incident;
             continue;
           }
-          // Upstream ray position: one row above, shifted by -slope in X.
-          const srcXf = x - slope;
-          const x0 = Math.floor(srcXf);
-          const frac = srcXf - x0;
-          const lA = this._lightAt(x0, y - 1);
-          const lB = this._lightAt(x0 + 1, y - 1);
-          const incoming = lA * (1 - frac) + lB * frac;
+          const frac = fracs[x];
+          const cA = cells[upBase + colA[x]];
+          const cB = cells[upBase + colB[x]];
+          const incoming = cA.light * (1 - frac) + cB.light * frac;
 
           // Attenuation from upstream cell opacity (shadow cast by branches/rocks above).
-          const oA = this._opacityAt(x0, y - 1);
-          const oB = this._opacityAt(x0 + 1, y - 1);
+          const oA = cA.isObstacle ? 1.0 : cA.opacity;
+          const oB = cB.isObstacle ? 1.0 : cB.opacity;
           const occlusion = oA * (1 - frac) + oB * frac;
 
-          let transmitted = incoming * (1.0 - Math.min(1.0, occlusion));
+          let transmitted = incoming * (1.0 - (occlusion < 1.0 ? occlusion : 1.0));
           // Solid obstacle cells block all light.
           if (c.isObstacle) transmitted = 0;
           // Anchorable substrate strongly attenuates residual light.
           else if (c.isAnchorable) transmitted *= 0.6;
 
-          c.light = Math.max(0, Math.min(1, transmitted));
+          c.light = transmitted < 0 ? 0 : (transmitted > 1 ? 1 : transmitted);
         }
       }
       this._dirtyLight = false;
     }
 
-    /** Returns cell light with boundary clamping (above top edge => full 1.0 light). */
+    /** Returns cell light with boundary clamping (above top edge => incident sun light). */
     _lightAt(cx, cy) {
       if (cx < 0) cx = 0;
       else if (cx >= this.cols) cx = this.cols - 1;
-      if (cy < 0) return 1.0;
+      if (cy < 0) return this.incidentLight;
       if (cy >= this.rows) cy = this.rows - 1;
       return this.cells[this._idx(cx, cy)].light;
     }
@@ -330,34 +573,47 @@
       const buf = this._nutrientBuffer;
       const target = appState ? appState.nutrientAvailability : 0.7;
       const S = CONFIG.SUBSTRATES;
+      const SOIL = S.SOIL;
+      const SAND = S.SAND;
+      const WATER = S.WATER;
+      const cells = this.cells;
+      const total = cols * rows;
 
       // Diffusion coefficient (fraction blended toward 4-neighbor average).
       const diff = Math.min(0.5, 0.25 * dt * 4);
 
+      // (0) Medium codes (same rule as _sameMedium): -1 rock, 0 air (never
+      // diffuses), 1 water, 2 anchorable substrate. Two cells exchange
+      // nutrients only when their codes are equal and non-zero.
+      if (!this._mediumBuffer || this._mediumBuffer.length !== total) {
+        this._mediumBuffer = new Int8Array(total);
+      }
+      const med = this._mediumBuffer;
+      for (let i = 0; i < total; i++) {
+        const c = cells[i];
+        med[i] = c.isObstacle ? -1 : (c.substrateType === WATER ? 1 : (c.isAnchorable ? 2 : 0));
+      }
+
       // (1) Diffusion pass: read from cells, write into buffer.
       for (let y = 0; y < rows; y++) {
+        const rowBase = y * cols;
         for (let x = 0; x < cols; x++) {
-          const i = this._idx(x, y);
-          const c = this.cells[i];
+          const i = rowBase + x;
+          const c = cells[i];
+          const m = med[i];
           // Obstacles do not diffuse nutrients.
-          if (c.isObstacle) { buf[i] = c.nutrients; continue; }
+          if (m === -1) { buf[i] = c.nutrients; continue; }
 
           const here = c.nutrients;
           let sum = 0;
           let count = 0;
-          // von Neumann 4-neighborhood; only diffuse across non-obstacle cells
-          // sharing the same diffusive medium (substrate<->substrate, water<->water).
-          const neigh = [
-            [x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]
-          ];
-          for (const [nx, ny] of neigh) {
-            if (!this.inBounds(nx, ny)) continue;
-            const nc = this.cells[this._idx(nx, ny)];
-            if (nc.isObstacle) continue;
-            if (this._sameMedium(c, nc)) {
-              sum += nc.nutrients;
-              count++;
-            }
+          // von Neumann 4-neighborhood (left, right, up, down — fixed summation
+          // order); only diffuse across non-obstacle cells sharing the same medium.
+          if (m !== 0) {
+            if (x > 0 && med[i - 1] === m) { sum += cells[i - 1].nutrients; count++; }
+            if (x < cols - 1 && med[i + 1] === m) { sum += cells[i + 1].nutrients; count++; }
+            if (y > 0 && med[i - cols] === m) { sum += cells[i - cols].nutrients; count++; }
+            if (y < rows - 1 && med[i + cols] === m) { sum += cells[i + cols].nutrients; count++; }
           }
           const avg = count ? sum / count : here;
           buf[i] = here + (avg - here) * diff;
@@ -368,23 +624,26 @@
       const regenSoil = 0.03 * dt * target;
       const regenSand = 0.006 * dt * target;
       const regenWater = 0.05 * dt * target; // marine current nutrient replenishment
+      const hypot = Math.hypot; // local alias: avoids repeated global lookups in the hot loop
       for (let y = 0; y < rows; y++) {
+        const rowBase = y * cols;
         for (let x = 0; x < cols; x++) {
-          const i = this._idx(x, y);
-          const c = this.cells[i];
+          const i = rowBase + x;
+          const c = cells[i];
           let n = buf[i];
           if (!c.isObstacle) {
-            if (c.substrateType === S.SOIL) {
+            if (c.substrateType === SOIL) {
               n += regenSoil;
-            } else if (c.substrateType === S.SAND) {
+            } else if (c.substrateType === SAND) {
               n += regenSand;
-            } else if (c.substrateType === S.WATER) {
+            } else if (c.substrateType === WATER) {
               // Marine current renews dissolved nutrients proportionally to flow magnitude.
-              const flowMag = Math.min(1, Math.hypot(c.flowX, c.flowY));
+              const mag = hypot(c.flowX, c.flowY);
+              const flowMag = mag < 1 ? mag : 1;
               n += regenWater * (0.3 + 0.7 * flowMag);
             }
           }
-          c.nutrients = Math.max(0, Math.min(1.0, n));
+          c.nutrients = n < 0 ? 0 : (n > 1.0 ? 1.0 : n);
         }
       }
     }
@@ -433,6 +692,7 @@
         case B.FOREST:
         default: this._drawForest(); break;
       }
+      this._drawNightVeil();
       this._drawObstacles();
       // Subtle atmospheric shadow veil + organic fertilizer pockets visible even
       // without enabling the Heatmap (deterministic, flicker-free, cheap).
@@ -442,6 +702,18 @@
       if (this.biomeId === B.FOREST) {
         this._drawGrassTufts(this._surfaceRow() * this.cell);
       }
+    }
+
+    /**
+     * Twilight/night tint over the backdrop, proportional to `1 - incidentLight`
+     * and capped at alpha 72 so terrain stays readable. No-op at full daylight.
+     */
+    _drawNightVeil() {
+      const dim = 1 - this.incidentLight;
+      if (dim <= 0.01) return;
+      noStroke();
+      fill(30, 27, 75, Math.min(72, Math.floor(dim * 110)));
+      rect(0, 0, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
     }
 
     /**
@@ -1086,7 +1358,7 @@
           }
         }
       }
-      return {
+      const out = {
         biomeId: this.biomeId,
         obstacles,
         nutrients,
@@ -1096,6 +1368,11 @@
           Math.round(this.lightDirY * 1000) / 1000
         ]
       };
+      // Optional field (omitted when calm) so legacy v1 payloads stay byte-identical.
+      if (this.windX !== 0 || this.windY !== 0) {
+        out.wind = [Math.round(this.windX * 1000) / 1000, Math.round(this.windY * 1000) / 1000];
+      }
+      return out;
     }
 
     importOverrides(data) {
@@ -1104,6 +1381,12 @@
       (data.obstacles || []).forEach(([x, y]) => this.paintObstacle(x, y, true));
       (data.flows || []).forEach(([x, y, fx, fy]) => this.setFlowVector(x, y, fx, fy));
       (data.nutrients || []).forEach(([x, y, n]) => this.setNutrients(x, y, n));
+      // Scenes without a `wind` field (all legacy payloads) load as calm air.
+      if (Array.isArray(data.wind) && data.wind.length === 2) {
+        this.setWindVector(data.wind[0], data.wind[1]);
+      } else {
+        this.setWindVector(0, 0);
+      }
       if (Array.isArray(data.lightDir) && data.lightDir.length === 2) {
         this.setLightDirection(data.lightDir[0], data.lightDir[1]);
       } else {

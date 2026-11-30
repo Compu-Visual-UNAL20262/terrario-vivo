@@ -72,14 +72,22 @@
       }
     }
 
-    /** Lists gallery terrariums (optionally filtered by biome). Never throws. */
-    async listTerrariums(biome = 'ALL') {
+    /**
+     * Lists gallery terrariums (optionally filtered by biome). Never throws.
+     * Optional paging: `{ limit, offset }`; the result carries `nextOffset` (number or null).
+     */
+    async listTerrariums(biome = 'ALL', { limit, offset } = {}) {
       if (!this.isAvailable) return this._unavailable({ items: [] });
       try {
-        const q = biome && biome !== 'ALL' ? `?biome=${encodeURIComponent(biome)}` : '';
-        const r = await this._fetch(`/api/terrariums${q}`);
+        const params = new URLSearchParams();
+        if (biome && biome !== 'ALL') params.set('biome', biome);
+        if (Number.isFinite(limit)) params.set('limit', String(Math.trunc(limit)));
+        if (Number.isFinite(offset) && offset > 0) params.set('offset', String(Math.trunc(offset)));
+        const qs = params.toString();
+        const r = await this._fetch(`/api/terrariums${qs ? `?${qs}` : ''}`);
         if (!r.ok) return { ok: false, items: [], error: this._messageForStatus(r.status, r.data) };
-        return { ok: true, items: (r.data && r.data.items) || [] };
+        const nextOffset = Number.isFinite(r.data && r.data.nextOffset) ? r.data.nextOffset : null;
+        return { ok: true, items: (r.data && r.data.items) || [], nextOffset };
       } catch {
         return this._unavailable({ items: [] });
       }

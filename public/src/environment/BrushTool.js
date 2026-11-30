@@ -2,15 +2,17 @@
 // BrushTool — translates pointer input into world manipulation actions.
 // Classic script: exposes `window.BrushTool`.
 //
-// The 4 active brush tools:
+// The 5 active brush tools:
 //   SEED       -> simEngine.spawnPlant(x, y, appState.activeSpeciesId)
-//   OBSTACLE   -> circular anchorable rocks; recomputes shadows
+//   OBSTACLE   -> circular anchorable rocks; with `erase` (Shift / right click /
+//                 brushTool.eraseMode) removes rocks instead; recomputes shadows
 //   FERTILIZER -> increases nutrients with soft radial falloff on valid substrates
 //   VECTOR     -> drag gesture: rotates sun (FOREST/ARID_CAVE) or marine current
 //                 (CORAL_REEF); draws vector arrow and corner HUD indicator
+//   PRUNE      -> simEngine.pruneAt(x, y, CONFIG.PRUNE_RADIUS_PX); drag cuts continuously
 //
-// Contract: onPointerDown(x,y)  onPointerMove(x,y)  onPointerUp(x,y)
-//           apply(x,y)  drawCursor(x,y)
+// Contract: onPointerDown(x,y,opts)  onPointerMove(x,y,opts)  onPointerUp(x,y)
+//           apply(x,y,opts)  drawCursor(x,y,opts)   opts = { erase?: boolean }
 //
 // DI constructor: new BrushTool({ envGrid, appState, simEngine, particleSystem }).
 
@@ -28,27 +30,43 @@
       this.isDown = false;
       this.dragStart = null; // drag origin for VECTOR tool
       this.radius = 2;       // radius in grid cells for continuous brushes
+      /** Persistent rock-eraser toggle (UI hook); Shift / right click also erase. */
+      this.eraseMode = false;
+      this._dragErase = false;   // erase state latched for the current drag
+      this._lastPrunePt = null;  // throttles PRUNE while dragging
+      /** Result of the most recent PRUNE application (or null). */
+      this.lastPruneResult = null;
     }
 
-    onPointerDown(x, y) {
+    /** True when the current gesture should erase rocks instead of painting them. */
+    _isErase(opts) {
+      return this.eraseMode === true || Boolean(opts && opts.erase === true);
+    }
+
+    onPointerDown(x, y, opts = {}) {
       this.isDown = true;
       this.dragStart = { x, y };
+      this._dragErase = this._isErase(opts);
+      this._lastPrunePt = null;
       if (this.appState.activeTool === CONFIG.TOOLS.SEED) {
         // Seed is planted once per click.
-        this.apply(x, y);
+        this.apply(x, y, opts);
       } else if (this.appState.activeTool !== CONFIG.TOOLS.VECTOR) {
-        this.apply(x, y);
+        this.apply(x, y, opts);
       }
     }
 
-    onPointerMove(x, y) {
+    onPointerMove(x, y, opts = {}) {
       if (!this.isDown) return;
+      const tool = this.appState.activeTool;
       // SEED and VECTOR do not paint continuously while dragging.
-      if (
-        this.appState.activeTool === CONFIG.TOOLS.OBSTACLE ||
-        this.appState.activeTool === CONFIG.TOOLS.FERTILIZER
-      ) {
-        this.apply(x, y);
+      if (tool === CONFIG.TOOLS.OBSTACLE || tool === CONFIG.TOOLS.FERTILIZER) {
+        this.apply(x, y, { ...opts, erase: this._dragErase || this._isErase(opts) });
+      } else if (tool === CONFIG.TOOLS.PRUNE) {
+        // Cut again only after moving half a radius (bounds layer rebuilds per drag).
+        const p = this._lastPrunePt;
+        const minStep = CONFIG.PRUNE_RADIUS_PX * 0.5;
+        if (!p || Math.hypot(x - p.x, y - p.y) >= minStep) this.apply(x, y, opts);
       }
     }
 
@@ -59,10 +77,15 @@
       }
       this.isDown = false;
       this.dragStart = null;
+      this._dragErase = false;
+      this._lastPrunePt = null;
     }
 
-    /** Applies the active brush tool at canvas pixel coordinates (x, y). */
-    apply(x, y) {
+    /**
+     * Applies the active brush tool at canvas pixel coordinates (x, y).
+     * @param {{ erase?: boolean }} [opts] `erase: true` turns OBSTACLE into a rock eraser.
+     */
+    apply(x, y, opts = {}) {
       const tool = this.appState.activeTool;
       const cell = this.envGrid.cell;
       const cx = Math.floor(x / cell);
@@ -73,13 +96,19 @@
           this.simEngine.spawnPlant(x, y, this.appState.activeSpeciesId);
           break;
 
-        case CONFIG.TOOLS.OBSTACLE:
+        case CONFIG.TOOLS.OBSTACLE: {
           // Circular rock brush: sets isObstacle, opacity 1.0, substrate ROCK,
           // anchorable in reef/cave (handled by envGrid.paintObstacle).
-          this._forEachInRadius(cx, cy, (ix, iy) => this.envGrid.paintObstacle(ix, iy, true));
-          this.envGrid.recomputeLight();
-          if (this.particles) this.particles.emitBrushEffect(x, y, tool);
+          // Erase mode restores the original substrate of each rock cell.
+          const paint = !this._isErase(opts);
+          let changed = 0;
+          this._forEachInRadius(cx, cy, (ix, iy) => {
+            if (this.envGrid.paintObstacle(ix, iy, paint)) changed++;
+          });
+          if (paint || changed > 0) this.envGrid.recomputeLight();
+          if (this.particles && (paint || changed > 0)) this.particles.emitBrushEffect(x, y, tool);
           break;
+        }
 
         case CONFIG.TOOLS.FERTILIZER:
           // Soft-falloff nutrients (strongest at center) on valid substrates.
@@ -94,6 +123,15 @@
         case CONFIG.TOOLS.VECTOR:
           // Vector drag is applied on pointer release. No-op here.
           break;
+
+        case CONFIG.TOOLS.PRUNE: {
+          this._lastPrunePt = { x, y };
+          const res = this.simEngine.pruneAt?.(x, y, CONFIG.PRUNE_RADIUS_PX) || null;
+          this.lastPruneResult = res;
+          // Optional particle hook (Ariadna): falling leaves / sparks on cuts.
+          if (res && res.cutSegments > 0) this.particles?.emitPruneEffect?.(x, y, res);
+          break;
+        }
 
         default:
           break;
@@ -126,6 +164,9 @@
       } else {
         // FOREST / ARID_CAVE: rotate the global sun light direction vector.
         // Keep a healthy downward component so horizontal drags tilt sun smoothly.
+        // setLightDirection() also refreshes envGrid.getLightAngleDeg(), so the
+        // Sun Compass and the diurnal cycle (which adopts external sun edits)
+        // read the dragged angle on their next update.
         this.envGrid.setLightDirection(vx, Math.max(0.38, vy));
       }
     }
@@ -161,8 +202,11 @@
       }
     }
 
-    /** Draws the Neo-Brutalist brush cursor overlay at pointer position (px). */
-    drawCursor(x, y) {
+    /**
+     * Draws the Neo-Brutalist brush cursor overlay at pointer position (px).
+     * @param {{ erase?: boolean }} [opts] Shows the rock-eraser preview when erasing.
+     */
+    drawCursor(x, y, opts = {}) {
       const tool = this.appState.activeTool;
       const cell = this.envGrid.cell;
       push();
@@ -175,10 +219,24 @@
           const d = cell * (this.radius * 2 + 1);
           stroke(26, 26, 26);
           strokeWeight(2);
-          fill(120, 116, 110, 120); // translucent rock preview
-          circle(x, y, d);
+          if (this._isErase(opts) || (this.isDown && this._dragErase)) {
+            // Eraser preview: pale fill + red diagonal slash.
+            fill(255, 255, 255, 110);
+            circle(x, y, d);
+            stroke(225, 29, 72);
+            strokeWeight(3);
+            const h = d * 0.32;
+            line(x - h, y + h, x + h, y - h);
+          } else {
+            fill(120, 116, 110, 120); // translucent rock preview
+            circle(x, y, d);
+          }
           break;
         }
+
+        case CONFIG.TOOLS.PRUNE:
+          this._drawPruneReticle(x, y);
+          break;
 
         case CONFIG.TOOLS.FERTILIZER: {
           const d = cell * (this.radius * 2 + 1);
@@ -198,6 +256,30 @@
           break;
       }
       pop();
+    }
+
+    /** Scissor reticle for PRUNE: cut-radius ring, crosshair and open blades. */
+    _drawPruneReticle(x, y) {
+      const r = CONFIG.PRUNE_RADIUS_PX;
+      noFill();
+      stroke(26, 26, 26);
+      strokeWeight(2);
+      circle(x, y, r * 2);
+      stroke(225, 29, 72);
+      strokeWeight(1.5);
+      line(x - r - 4, y, x - r + 5, y);
+      line(x + r - 5, y, x + r + 4, y);
+      line(x, y - r - 4, x, y - r + 5);
+      line(x, y + r - 5, x, y + r + 4);
+      // Open scissor blades crossing at the cut point.
+      stroke(26, 26, 26);
+      strokeWeight(2.5);
+      line(x - 7, y - 9, x + 6, y + 5);
+      line(x + 7, y - 9, x - 6, y + 5);
+      fill(250, 204, 21);
+      strokeWeight(1.5);
+      circle(x - 7, y + 8, 6);
+      circle(x + 7, y + 8, 6);
     }
 
     /** Seed landing guide: dashed vertical drop line + surface anchor marker. */

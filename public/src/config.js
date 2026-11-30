@@ -39,6 +39,19 @@
     MAX_PLANT_AGE: 180,
     MAX_PARTICLES: 300,
 
+    // --- Diurnal solar cycle (opt-in via appState.diurnalEnabled) ---
+    DIURNAL: {
+      DAY_SECONDS: 60,          // simulated seconds per full day/night cycle at diurnalSpeed = 1
+      ANGLE_QUANTUM_DEG: 2,     // light map is recomputed only when the sun moves >= 2 degrees
+      NIGHT_LIGHT_FLOOR: 0.35   // incident light at night (keeps terrain and open plants legible)
+    },
+
+    // --- Canopy neighborhood lookup (snapshot.readCanopyDensity) ---
+    CANOPY_RADIUS_CELLS: 2,     // fixed 5x5 cell window => O(1) per query
+
+    // --- Interactive pruning (simEngine.pruneAt) ---
+    PRUNE_RADIUS_PX: 18,
+
     // --- Enums ---
     BIOMES: {
       FOREST: 'FOREST',
@@ -49,7 +62,8 @@
       SEED: 'SEED',
       OBSTACLE: 'OBSTACLE',
       FERTILIZER: 'FERTILIZER',
-      VECTOR: 'VECTOR'
+      VECTOR: 'VECTOR',
+      PRUNE: 'PRUNE'
     },
     SUBSTRATES: {
       AIR: 'AIR',

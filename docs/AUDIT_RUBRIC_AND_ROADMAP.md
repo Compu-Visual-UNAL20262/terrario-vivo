@@ -8,7 +8,7 @@ Related documentation: [`README.md`](../README.md) · [`docs/TEAM_ACTION_PLANS.m
 
 ## 1. Codebase Implementation Audit Matrix
 
-**Automated Verification Summary (v3.2 Redesign + Local Full-Stack Dev Verified):**
+**Automated Verification Summary (v3.2 Redesign + Local Full-Stack Dev + Ángel P0 Core Contracts Verified):**
 - [`test/run.cjs`](../test/run.cjs): **20 / 20 PASS** (dual branching, shade dormancy & awakening, coral & arid tropisms, metrics consistency)
 - [`test/run2.cjs`](../test/run2.cjs): **535 / 535 PASS** (prebuilt experiments, `#scene=` URL codec, Grammar Inspector, particle cap across 500 emissions, non-destructive dormancy render, deterministic `_cellHash`)
 - [`test/run_api.cjs`](../test/run_api.cjs): **35 / 35 PASS** (Gallery CRUD, Zod validation, `503` without DB, `429` rate limit, `captureThumbnail`, `ApiClient` degradation, Gallery modal)
@@ -16,7 +16,8 @@ Related documentation: [`README.md`](../README.md) · [`docs/TEAM_ACTION_PLANS.m
 - [`test/verify_fixes.cjs`](../test/verify_fixes.cjs): **7 / 7 PASS** (Gemini `X-goog-api-key` header + 3-model fallback chain, `arid_lichen` `ROCK` anchoring & shoot growth)
 - [`test/verify_redesign.cjs`](../test/verify_redesign.cjs): **65 / 65 PASS** (audit report, genuine grammar symbols `+`/`-`/`[`/`]`/`&`/`X`/`F`, continuous root pumping & botanical scale, crown shade competition, deterministic terrain backdrops, 2-tab HUD + quick bar + shortcuts + tooltips + toasts, `@owner`/`index.html` integrity)
 - [`test/run_local_dev.cjs`](../test/run_local_dev.cjs): **21 / 21 PASS** (`.env`/`.env.local` parsing & precedence, path traversal block, local HTTP `/api/health`, `/api/generate-species` `503` & `200` mock, `/api/terrariums/:id` dynamic query routing)
-- **Grand Total:** **739 / 739 passing assertions**, **0 failures**.
+- [`test/benchmark_angel.cjs`](../test/benchmark_angel.cjs): **89 / 89 PASS** (sun angle API & VECTOR sync, quantized diurnal cycle bit-identical when disabled, wind + `O(1)` canopy density snapshots, `pruneAt` waking shaded ferns + `rebuildAll`/`pruneBranch` delegation, rock eraser + `hasObstacles()` raycast gate, responsive pointer mapping, `50`-plant / `5,339`-segment CPU benchmark, heap stability, gallery `?offset=` paging)
+- **Grand Total:** **828 / 828 passing assertions**, **0 failures**.
 
 | Req ID | Domain | Requirement Description | Source File(s) & Key Class / Method Signatures | Automated Test Coverage | Status |
 | :--- | :--- | :--- | :--- | :--- | :---: |
@@ -32,13 +33,14 @@ Related documentation: [`README.md`](../README.md) · [`docs/TEAM_ACTION_PLANS.m
 | **V1** | Rendering | Trait-aware incremental `960×600` `p5.Graphics` morphology, non-destructive dormancy overlay, deterministic `_cellHash`, bounded particles (`<= 300`) | [`public/src/lsystem/TurtleRenderer.js`](../public/src/lsystem/TurtleRenderer.js) (`buildGeometry`, `drawAll`), [`public/src/ui/ParticleSystem.js`](../public/src/ui/ParticleSystem.js) | `run2.cjs`, `verify_redesign.cjs` `[R4]` | **VERIFIED** |
 | **P1** | Pedagogy & UX | Balanced `600px` 2-tab HUD, under-canvas Quick Bar, living first-run scene, shortcuts (`Space`/`1-4`/`H`/`R`/`Esc`), tooltips, toasts, Grammar Inspector | [`public/src/ui/UIManager.js`](../public/src/ui/UIManager.js), [`public/style.css`](../public/style.css), [`public/sketch.js`](../public/sketch.js) | `run2.cjs`, `verify_redesign.cjs` `[R5]` | **VERIFIED** |
 | **B1** | Serverless & Local Dev | Health probe, Community Gallery CRUD, zero-dependency local full-stack Node dev server (`scripts/dev-server.mjs`), `.env.local` AI parity | [`scripts/dev-server.mjs`](../scripts/dev-server.mjs), [`api/health.js`](../api/health.js), [`api/terrariums/index.js`](../api/terrariums/index.js), [`api/terrariums/[id].js`](../api/terrariums/%5Bid%5D.js) | `run_api.cjs`, `run_local_dev.cjs` | **VERIFIED** |
+| **E3** | Physics Contracts | Direct sun angle API, opt-in diurnal cycle (2° quantized light passes, night floor `0.35`), atmospheric wind, `O(1)` canopy density, `PRUNE` + rock eraser + `hasObstacles()` raycast gate, responsive pointer mapping, `runTick(0.25) < 4 ms` at `50` plants | [`EnvironmentGrid.js`](../public/src/environment/EnvironmentGrid.js) (`setLightAngleDeg`, `setIncidentLight`, `setWindVector`, `createSnapshot().readCanopyDensity`, `paintObstacle(..., false)`), [`SimulationEngine.js`](../public/src/core/SimulationEngine.js) (`_advanceDiurnal`, `pruneAt`, `rebuildCanopyOpacity`), [`BrushTool.js`](../public/src/environment/BrushTool.js), [`sketch.js`](../public/sketch.js) (`_toLogicalCoords`) | `benchmark_angel.cjs` `[A1]`–`[A7]` | **VERIFIED** |
 | **B2** | Security & AI | Per-IP rate limiting, Zod payload limits, Gemini `X-goog-api-key` model-chain fallback + OpenAI fallback, strict alphabet & numeric clamping | [`api/generate-species.js`](../api/generate-species.js), [`api/_lib/validators.js`](../api/_lib/validators.js), [`api/_lib/rateLimit.js`](../api/_lib/rateLimit.js) | `run_ai.cjs`, `verify_fixes.cjs`, `run_local_dev.cjs` | **VERIFIED** |
 
 ---
 
 ## 2. Technical Evaluation & Audit Rubric
 
-An independent auditor can verify all seven verification suites and syntax checks cleanly with one command:
+An independent auditor can verify all eight verification suites and syntax checks cleanly with one command:
 
 ```bash
 for f in $(find public/src public/sketch.js api scripts test -name '*.js' -o -name '*.mjs' -o -name '*.cjs'); do node --check "$f" || exit 1; done && npm test
@@ -50,6 +52,7 @@ for f in $(find public/src public/sketch.js api scripts test -name '*.js' -o -na
 | **C2. L-System Grammar & Energy** | Symbol stream `{F,X,+,-,[,],&}`, continuous root pumping, realistic canopy scale | Grammars diverge measurably; `forest_canopy >= 180px`; shaded ferns sleep & awaken when light shifts. | `node test/run.cjs && node test/verify_redesign.cjs` |
 | **C3. Terrain, Tropisms & Performance** | Deterministic stepped gradients, zero-alloc draw loops, particle quota | Zero `Math.random()` inside `drawTerrain()`; `drawAll()` adds zero shapes to `plantLayer`; `ParticleSystem <= 300`. | `node test/run2.cjs && node test/verify_redesign.cjs` |
 | **C4. UX, HUD Balance & Shortcuts** | Balanced `600px` layout, Quick Bar, 2 tabs, keyboard shortcuts, tooltips, toasts | Quick Bar & 2-tab switcher built cleanly; hotkeys (`1–4`, `Space`, `H`, `Esc`) honor form focus. | `node test/verify_redesign.cjs` |
+| **C6. Core Physics Contracts & CPU Budget** | Sun angle, diurnal, wind/canopy snapshots, pruning, eraser, pointer mapping, tick cost | All `[A1]`–`[A8]` pass; diurnal off is bit-identical; `runTick(0.25)` average `< 4 ms` with `50` plants and `> 5,000` segments. | `node --expose-gc test/benchmark_angel.cjs` |
 | **C5. Local Full-Stack & Cloud API Security** | Local `.env.local` AI dev server parity, Neon CRUD, Zod clamping, rate limits | `scripts/dev-server.mjs` blocks traversal, executes `/api/*` locally (`aiSpecies: true` when keyed or mock mode), adversarial AI preset clamped. | `node test/run_api.cjs && node test/run_ai.cjs && node test/verify_fixes.cjs && node test/run_local_dev.cjs` |
 
 ---
@@ -68,7 +71,7 @@ for f in $(find public/src public/sketch.js api scripts test -name '*.js' -o -na
 
 | Developer & Branch | Scope Assignment | Primary Next-Stage Objectives |
 | :--- | :--- | :--- |
-| **Ángel** (`feat/angel-core`) | **P0 Immediate Foundation & Physics/API Contracts** *(maintaining core + env/brush contracts alongside historical `@owner Deivid` headers)* | • Direct `setLightAngleDeg()` solar angle API + Diurnal Solar Cycle progression.<br/>• Atmospheric `windX`/`windY` & $O(1)$ snapshot canopy neighborhood density.<br/>• `PRUNE` tool hook (`pruneAt()`) + `OBSTACLE` eraser support.<br/>• Display-to-logical canvas pointer coordinate scaling (`sketch.js`) for responsive scaling.<br/>• Automated CPU tick performance benchmark (`< 4 ms/tick` at `50` plants) + gallery cursor pagination. |
+| **Ángel** (`feat/angel-core`) | **P0 Immediate Foundation & Physics/API Contracts** *(maintaining core + env/brush contracts alongside historical `@owner Deivid` headers)* | ✅ Direct `setLightAngleDeg()` solar angle API + Diurnal Solar Cycle progression.<br/>✅ Atmospheric `windX`/`windY` & $O(1)$ snapshot canopy neighborhood density.<br/>✅ `PRUNE` tool hook (`pruneAt()`) + `OBSTACLE` eraser support.<br/>✅ Display-to-logical canvas pointer coordinate scaling (`sketch.js`) for responsive scaling.<br/>✅ Automated CPU tick performance benchmark (`< 4 ms/tick` at `50` plants) + gallery `?offset=` pagination. |
 | **Nicolas** (`feat/nicolas-lsystems`) | **Adaptive L-System Physiology & Botanical Craft** | • Hormonal auxin apical dominance & axillary sprouting upon pruning/shade.<br/>• Crown shyness (*Timidez del Dosel*) avoiding tangled adjacent canopies.<br/>• Pruned subtree detachment & discrete `TurtleRenderer.rebuildAll()` on prune events.<br/>• Dynamic wind/current foliage sway overlay + seasonal senescence nutrient recycling & seed dispersal. |
 | **Ariadna** (`feat/ariadna-ui`) | **Direct Controls & Pedagogical Laboratory UX** | • Interactive Sun Compass & Azimuth Dial widget + Diurnal toggle.<br/>• Wind/current controls, 1-click climate presets, `PRUNE` brush UI (`[5]`/`[P]`) + leaf particles.<br/>• Clickable individual Plant Biological Inspector (root/shoot ratio, energy budget, rule trace).<br/>• Guided Ecological Challenges + `960×600` PNG export + modal focus trapping / ARIA polish. |
 | **Farid** (`feat/farid-frontend-ux`) | **Frontend Redesign & Multi-Device Responsiveness** | • Fluid `16:10` responsive canvas scaling (`max-width: 100%; height: auto`) with zero horizontal scroll.<br/>• 3-tier responsive layouts (Desktop Studio, Tablet 2-Col, Mobile Sticky Canvas + Slide-up Bottom-Sheet Drawer).<br/>• Touch ergonomics (`touch-action: none` on canvas, `>= 44 px` touch buttons, responsive full-sheet modals).<br/>• Neo-Brutalist Botanical 2.0 aesthetic uplift + biome-adaptive UI trim while keeping desktop CI R5 assertions green. |

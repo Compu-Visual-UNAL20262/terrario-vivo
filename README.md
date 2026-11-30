@@ -20,7 +20,7 @@
    - Three biomes (**Temperate Forest**, **Coral Reef**, **Arid Cave**) rendered with stepped pixel-art sky/water gradients, mountain/reef/cave silhouettes, grass tufts, ambient shadow veils, and deterministic `_cellHash` substrate cues.
    - Six contrasting native species plus custom AI species (`custom_*`) rasterized incrementally onto a `960 × 600` `p5.Graphics` layer: woody bark trunks & 3-tone leaf clusters (`forest_canopy`), arched fronds with paired lateral pinnae (`forest_pioneer`), reticulated polyp fans (`coral_fan`), staghorn tips (`coral_branch`), ribbed saguaro cacti with spines & flowers (`arid_cactus`), rock-hugging lichens (`arid_lichen`), and thin semi-transparent roots.
 3. **Cross-Section 2D Grid Physics & Balanced HUD (`EnvironmentGrid`, `BrushTool`, `UIManager`):**
-   - `96 × 60` grid (`CELL_SIZE = 10 px`) implementing double-buffered von Neumann nutrient diffusion, substrate regeneration, directional solar ray-marching (`recomputeLight()`), 4 interactive brushes (`SEED`, `OBSTACLE`, `FERTILIZER`, `VECTOR`), heatmap overlay, and real-time **Cell Probe**.
+   - `96 × 60` grid (`CELL_SIZE = 10 px`) implementing double-buffered von Neumann nutrient diffusion, substrate regeneration, directional solar ray-marching (`recomputeLight()`), 5 interactive brushes (`SEED`, `OBSTACLE` with Shift/right-click rock eraser, `FERTILIZER`, `VECTOR`, `PRUNE`), direct sun-angle API with an opt-in diurnal cycle, atmospheric wind and `O(1)` canopy-density snapshots, heatmap overlay, and real-time **Cell Probe**.
    - Balanced `600 px` split layout: compact 2-tab sidebar (`🎛️ Control` / `🧬 Gramática & Info`) with Grammar Inspector telemetry, tooltips, Neo-Brutalist toast notifications, an under-canvas **Quick Control Bar** (`Space`, `1–4`, `H`, `R`, `Esc` shortcuts), 3 curated experiments, and a living first-run welcome scene.
 4. **Full-Stack Persistence & AI Species Lab (`api/`, `scripts/dev-server.mjs`, `ApiClient`):**
    - **Community Gallery (Option A):** Neon PostgreSQL persistence (`GET/POST /api/terrariums`, `GET /api/terrariums/[id]`) with automatic cold-start DDL migration, Zod v1 validation, canvas thumbnail capture (`240 × 150`), rate limiting, and `?id=` / `#scene=` sharing.
@@ -125,7 +125,7 @@ npm run deploy               # Deploy production build to Vercel
 | `npm run dev:ai-mock` | `LOCAL_AI_MOCK=1 node scripts/dev-server.mjs` | Local dev server with offline prompt-aware AI species mock (only if keys unset). |
 | `npm run dev:static` | `python3 -m http.server 8000 --directory public` | Pure static-only frontend on port `8000` without backend. |
 | `npm run dev:vercel` | `vercel dev --listen 3000` | Vercel CLI local runtime on port `3000`. |
-| `npm test` | Runs all 7 test suites sequentially | Full headless verification suite (`739` assertions across simulation, API, AI, redesign, and local server). |
+| `npm test` | Runs all 8 test suites sequentially | Full headless verification suite (`828` assertions across simulation, API, AI, redesign, local server, and Ángel's core contracts + CPU benchmark). |
 | `npm run deploy` | `vercel --prod` | Deploys production build to Vercel. |
 
 ---
@@ -147,7 +147,7 @@ Copy [`.env.example`](./.env.example) to `.env.local` (or `.env`) for local runs
 
 ## ✅ Automated Verification & Audit Commands
 
-Run syntax validation across every JavaScript file and execute all seven headless automated test suites (**739 total assertions**, **0 failures**):
+Run syntax validation across every JavaScript file and execute all eight headless automated test suites (**828 total assertions**, **0 failures**):
 
 ```bash
 for f in $(find public/src public/sketch.js api scripts test -name '*.js' -o -name '*.mjs' -o -name '*.cjs'); do node --check "$f" || exit 1; done && npm test
@@ -162,6 +162,7 @@ for f in $(find public/src public/sketch.js api scripts test -name '*.js' -o -na
 | Gemini Fallback & Rock Lichen | `node test/verify_fixes.cjs` | `X-goog-api-key` header, 3-model Gemini fallback chain, `arid_lichen` `ROCK` anchoring & shoot growth. | `7 / 7 PASS` |
 | Botanical & UX Redesign Audit | `node test/verify_redesign.cjs` | Audit presence, formal grammar (`+`, `-`, `[`, `]`, `&`, `X`, `F`), root pumping & botanical scale (`Forest >= 180px`, `Cactus >= 100px`, corals `>= 130px`), deterministic terrain (`0` `Math.random`), 2-tab HUD + quick bar + shortcuts + `@owner`/`index.html` integrity. | `65 / 65 PASS` |
 | Local Full-Stack Dev Server | `node test/run_local_dev.cjs` | `.env` / `.env.local` parsing & precedence, path traversal block, local `/api/health`, `/api/generate-species` (`503` & `200` mock), dynamic `/api/terrariums/:id` query routing. | `21 / 21 PASS` |
+| Core Contracts & CPU Benchmark | `node --expose-gc test/benchmark_angel.cjs` | Sun angle API, quantized diurnal cycle (bit-identical when off), wind + `O(1)` canopy density snapshots, `pruneAt` waking shaded ferns, rock eraser, responsive pointer mapping, `50`-plant / `5,339`-segment `runTick(0.25) < 4 ms`, heap stability, gallery `?offset=` paging. | `89 / 89 PASS` |
 
 ---
 
@@ -196,4 +197,4 @@ main (protected — PRs require passing node --check & npm test)
 | [`docs/UX_AND_LSYSTEM_AUDIT.md`](./docs/UX_AND_LSYSTEM_AUDIT.md) | 6-dimension technical, botanical, energy, tropism, performance, and UX audit with pre-redesign measurements and v3.2 resolution summary. |
 | [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Annotated repository tree, 13-script load & DI graph, 6-step tick + root pumping pipeline, Open L-System & tropism equations, 2D environmental physics, local dev server & Vercel API contracts. |
 | [`docs/ECOSYSTEMS_AND_SPECIES.md`](./docs/ECOSYSTEMS_AND_SPECIES.md) | Full v3.2 biological & morphological catalog for all 3 biomes and 6 native species, interactive brushes, shortcuts, quick bar, curated experiments, serialization, and local/cloud AI Species Lab workflow. |
-| [`docs/AUDIT_RUBRIC_AND_ROADMAP.md`](./docs/AUDIT_RUBRIC_AND_ROADMAP.md) | Requirement-to-code traceability matrix, verification rubric across all 7 test suites (`739` checks), and milestone roadmap aligned with the 4-developer split. |
+| [`docs/AUDIT_RUBRIC_AND_ROADMAP.md`](./docs/AUDIT_RUBRIC_AND_ROADMAP.md) | Requirement-to-code traceability matrix, verification rubric across all 8 test suites (`828` checks), and milestone roadmap aligned with the 4-developer split. |

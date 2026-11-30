@@ -12,6 +12,10 @@
 //     growthSpeed          number  [0.25 .. 2.0]  default 1.0
 //     tropismStrength      number  [0.0 .. 1.0]   default 0.5
 //     nutrientAvailability number  [0.0 .. 1.0]   default 0.7
+//     diurnalEnabled       boolean                default false (opt-in solar cycle)
+//     solarTime            number  [0.0 .. 1.0)   default 0.25 (wraps; 0 sunrise,
+//                                  0.25 noon, 0.5 sunset, 0.75 midnight)
+//     diurnalSpeed         number  [0.25 .. 4.0]  default 1.0 (x CONFIG.DIURNAL.DAY_SECONDS)
 //   Subscription:
 //     subscribe(fn) -> unsubscribe()   fn(state, changedKey)
 //   Changing activeBiomeId automatically resets activeSpeciesId to the biome's
@@ -35,6 +39,10 @@
       this._growthSpeed = 1.0;
       this._tropismStrength = 0.5;
       this._nutrientAvailability = 0.7;
+      // Diurnal solar cycle (stepped by SimulationEngine.runTick when enabled).
+      this._diurnalEnabled = false;
+      this._solarTime = 0.25;
+      this._diurnalSpeed = 1.0;
     }
 
     /** Returns the first valid species ID of a biome (via Ecosystems if loaded). */
@@ -128,6 +136,34 @@
       if (next === this._nutrientAvailability) return;
       this._nutrientAvailability = next;
       this._notify('nutrientAvailability');
+    }
+
+    get diurnalEnabled() { return this._diurnalEnabled; }
+    set diurnalEnabled(v) {
+      const next = Boolean(v);
+      if (next === this._diurnalEnabled) return;
+      this._diurnalEnabled = next;
+      this._notify('diurnalEnabled');
+    }
+
+    get solarTime() { return this._solarTime; }
+    /** Wraps any finite value into [0, 1); non-finite values are ignored. */
+    set solarTime(v) {
+      const n = Number(v);
+      if (!Number.isFinite(n)) return;
+      const next = ((n % 1) + 1) % 1;
+      if (next === this._solarTime) return;
+      this._solarTime = next;
+      this._notify('solarTime');
+    }
+
+    get diurnalSpeed() { return this._diurnalSpeed; }
+    set diurnalSpeed(v) {
+      if (!Number.isFinite(Number(v))) return;
+      const next = clamp(v, 0.25, 4.0);
+      if (next === this._diurnalSpeed) return;
+      this._diurnalSpeed = next;
+      this._notify('diurnalSpeed');
     }
   }
 

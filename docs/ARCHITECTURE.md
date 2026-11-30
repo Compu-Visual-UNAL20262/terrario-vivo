@@ -24,7 +24,7 @@ terrario-vivo/
 │   ├── UX_AND_LSYSTEM_AUDIT.md           # @owner Ángel   | IMPLEMENTED            | Pre-redesign baseline measurements & 6-dimension remediation audit
 │   ├── ARCHITECTURE.md                   # @owner Ángel   | IMPLEMENTED            | System blueprints, tick pipeline, math, local dev & API contracts
 │   ├── ECOSYSTEMS_AND_SPECIES.md         # @owner Nicolas | IMPLEMENTED            | Biological & morphological catalog, brushes, experiments & AI lab
-│   └── AUDIT_RUBRIC_AND_ROADMAP.md       # @owner Ángel   | IMPLEMENTED            | Traceability matrix, 7-suite verification rubric & milestone roadmap
+│   └── AUDIT_RUBRIC_AND_ROADMAP.md       # @owner Ángel   | IMPLEMENTED            | Traceability matrix, 8-suite verification rubric & milestone roadmap
 ├── api/                                  # @owner Ángel   | IMPLEMENTED            | Vercel Serverless Functions (Node.js 20 ESM; also run via dev-server.mjs)
 │   ├── health.js                         # @owner Ángel   | IMPLEMENTED            | GET /api/health — zero-DB health & feature capability probe
 │   ├── generate-species.js               # @owner Ángel   | IMPLEMENTED            | POST /api/generate-species — Gemini model chain / OpenAI + Zod guard
@@ -48,7 +48,7 @@ terrario-vivo/
 │       │   └── SimulationEngine.js       # @owner Ángel   | v3.2 IMPLEMENTED       | 6-step tick loop + _pumpRootNutrients + canopy shade + experiments
 │       ├── environment/
 │       │   ├── EnvironmentGrid.js        # @owner Deivid  | v3.2 IMPLEMENTED       | 96x60 diffusion, ray-marching light, stepped gradients & deterministic terrain
-│       │   └── BrushTool.js              # @owner Deivid  | v3.2 IMPLEMENTED       | SEED, OBSTACLE, FERTILIZER, VECTOR (vy >= 0.38 smooth drag) & cursors
+│       │   └── BrushTool.js              # @owner Deivid  | v3.2 IMPLEMENTED       | SEED, OBSTACLE (+ eraser), FERTILIZER, VECTOR, PRUNE & cursors
 │       ├── lsystem/
 │       │   ├── Ecosystems.js             # @owner Nicolas | v3.2 IMPLEMENTED       | Pure-JSON catalog (3 biomes x 2 species) + customRegistry
 │       │   ├── LSystemEngine.js          # @owner Nicolas | v3.2 IMPLEMENTED       | Symbol-stream Open L-System ({F,X,+,-,[,],&}), differential tropisms & dormancy
@@ -57,7 +57,7 @@ terrario-vivo/
 │           ├── AppState.js               # @owner Ariadna | IMPLEMENTED            | Reactive pub/sub state store with clamped setters
 │           ├── UIManager.js              # @owner Ariadna | v3.2 IMPLEMENTED       | 2-tab HUD, Quick Bar, shortcuts, tooltips, toasts, Probe, Gallery & AI modals
 │           └── ParticleSystem.js         # @owner Ariadna | IMPLEMENTED            | Strictly capped (300) FIFO pixel/bubble particle pool
-└── test/                                 # Headless Node.js verification suites (739 total checks)
+└── test/                                 # Headless Node.js verification suites (828 total checks)
     ├── harness.cjs                       # @owner Ángel   | IMPLEMENTED            | VM sandbox loader + mock p5.Graphics & minimal DOM
     ├── run.cjs                           # @owner Ángel   | IMPLEMENTED            | 20 checks: dual branching, shade awakening, tropisms, metrics
     ├── run2.cjs                          # @owner Ángel   | IMPLEMENTED            | 535 checks: experiments, #scene= codec, inspector, particles, dormancy
@@ -65,7 +65,8 @@ terrario-vivo/
     ├── run_ai.cjs                        # @owner Ángel   | IMPLEMENTED            | 56 checks: AI sanitizer, 400/405/429/503, custom round-trip, Cell Probe
     ├── verify_fixes.cjs                  # @owner Ángel   | IMPLEMENTED            | 7 checks: Gemini X-goog-api-key + fallback chain, ROCK-anchored lichen
     ├── verify_redesign.cjs               # @owner Ángel   | IMPLEMENTED            | 65 checks: v3.2 audit, grammar symbols, root pumping, botanical scale, UI & R6 integrity
-    └── run_local_dev.cjs                 # @owner Ángel   | IMPLEMENTED            | 21 checks: .env.local precedence, traversal guard, local HTTP AI & gallery routing
+    ├── run_local_dev.cjs                 # @owner Ángel   | IMPLEMENTED            | 21 checks: .env.local precedence, traversal guard, local HTTP AI & gallery routing
+    └── benchmark_angel.cjs               # @owner Ángel   | IMPLEMENTED            | 89 checks: sun angle, diurnal, wind/canopy, pruning, eraser + obstacle counter, pointer mapping, CPU bench, paging
 ```
 
 ---
@@ -135,10 +136,11 @@ flowchart TD
 - **Deep-Frozen `CONFIG` (`public/src/config.js`):**
   - Canvas & Grid: `CANVAS_WIDTH = 960`, `CANVAS_HEIGHT = 600`, `CELL_SIZE = 10`, `GRID_COLS = 96`, `GRID_ROWS = 60`.
   - Fixed-step timing: `TICK_INTERVAL_SECONDS = 0.25`, `MAX_CATCH_UP_TICKS_PER_FRAME = 2`, `GRAVITY_X = 0.0`, `GRAVITY_Y = 1.0`.
+  - Diurnal & interaction tuning: `DIURNAL = { DAY_SECONDS: 60, ANGLE_QUANTUM_DEG: 2, NIGHT_LIGHT_FLOOR: 0.35 }`, `CANOPY_RADIUS_CELLS = 2`, `PRUNE_RADIUS_PX = 18`.
   - Hard safety limits: `MAX_PLANTS = 50`, `MAX_MODULES_PER_PLANT = 1500`, `MAX_BRANCH_DEPTH = 8`, `MAX_ROOT_DEPTH = 4`, `MAX_SEGMENTS_PER_TICK = 100`, `MAX_PLANT_AGE = 180`, `MAX_PARTICLES = 300`.
-  - Enums: `BIOMES` (`FOREST`, `CORAL_REEF`, `ARID_CAVE`), `TOOLS` (`SEED`, `OBSTACLE`, `FERTILIZER`, `VECTOR`), `SUBSTRATES` (`AIR`, `WATER`, `SOIL`, `SAND`, `ROCK`, `REEF`).
+  - Enums: `BIOMES` (`FOREST`, `CORAL_REEF`, `ARID_CAVE`), `TOOLS` (`SEED`, `OBSTACLE`, `FERTILIZER`, `VECTOR`, `PRUNE`), `SUBSTRATES` (`AIR`, `WATER`, `SOIL`, `SAND`, `ROCK`, `REEF`).
 - **Reactive `AppState` (`public/src/ui/AppState.js`):**
-  - Validated properties: `activeBiomeId` (default `'FOREST'`, resets `activeSpeciesId` to biome's first species), `activeSpeciesId` (default `'forest_pioneer'`), `activeTool` (default `'SEED'`), `isPaused` (`false`), `showHeatmap` (`false`), `growthSpeed` (`[0.25, 2.0]`, default `1.0`), `tropismStrength` (`[0.0, 1.0]`, default `0.5`), `nutrientAvailability` (`[0.0, 1.0]`, default `0.7`).
+  - Validated properties: `activeBiomeId` (default `'FOREST'`, resets `activeSpeciesId` to biome's first species), `activeSpeciesId` (default `'forest_pioneer'`), `activeTool` (default `'SEED'`), `isPaused` (`false`), `showHeatmap` (`false`), `growthSpeed` (`[0.25, 2.0]`, default `1.0`), `tropismStrength` (`[0.0, 1.0]`, default `0.5`), `nutrientAvailability` (`[0.0, 1.0]`, default `0.7`), `diurnalEnabled` (default `false`), `solarTime` (wraps into `[0, 1)`, default `0.25`; `0` sunrise, `0.25` noon, `0.5` sunset, `0.75` midnight), `diurnalSpeed` (`[0.25, 4.0]`, default `1.0`).
   - Pub/sub: `subscribe(fn)` registers `(state, changedKey) => void` and returns an unsubscribe function.
 
 ---
@@ -156,13 +158,16 @@ sequenceDiagram
     participant TR as TurtleRenderer (p5.Graphics)
     participant PS as ParticleSystem
 
+    Note over SE: Step 0 — Optional Diurnal Sun Step (no-op unless appState.diurnalEnabled)
+    SE->>EG: setIncidentLight(I) + setLightAngleDeg(θ) only when phase crosses a new 2° step
+
     Note over SE: Step 1 — Advance Environmental Physics
     SE->>EG: update(tickDt, appState)
     Note right of EG: Double-buffer von Neumann diffusion<br/>+ substrate nutrient regeneration
 
     Note over SE: Step 2 — Capture Read-Only Snapshot
     SE->>EG: createSnapshot()
-    EG-->>SE: frozen facade { cols, rows, cell, biomeId, readCell, readAtPixel }
+    EG-->>SE: frozen facade { cols, rows, cell, biomeId, lightAngleDeg, incidentLight, windX, windY, readCell, readAtPixel, readCanopyDensity }
 
     loop For each plant where plant.alive && plant.growing
         Note over SE,PL: Step 2b & 3 — Root Pumping + Propose Segments (Snapshot Only)
@@ -288,12 +293,27 @@ where $\operatorname{normAngle}(\phi) \in (-\pi, \pi]$.
   - `WATER`: $+\,0.05 \cdot dt \cdot \text{target} \cdot \big(0.3 + 0.7 \cdot \min(1, \|\mathbf{f}\|)\big)$
 - **Directional Light Ray-Marching (`recomputeLight()`):**
   - `setLightDirection(dx, dy)` clamps $d_y \ge 0.15$ and normalizes $(d_x, d_y)$ so sunlight always propagates downward.
-  - Let horizontal ray slope be $m = d_x / d_y$. Row $y = 0$ receives $L(x, 0) = \mathbb{1}[\neg\text{obstacle}]$. For each row $y = 1 \dots 59$, the upstream ray intersection at row $y - 1$ is $x_{\text{src}} = x - m$, with integer base $x_0 = \lfloor x_{\text{src}} \rfloor$ and fractional weight $f = x_{\text{src}} - x_0$:
+  - Let horizontal ray slope be $m = d_x / d_y$. Row $y = 0$ receives $L(x, 0) = I \cdot \mathbb{1}[\neg\text{obstacle}]$ (incident light $I = 1$ unless the diurnal cycle dims it, see 4.4). For each row $y = 1 \dots 59$, the upstream ray intersection at row $y - 1$ is $x_{\text{src}} = x - m$, with integer base $x_0 = \lfloor x_{\text{src}} \rfloor$ and fractional weight $f = x_{\text{src}} - x_0$:
     $$L_{\text{in}} = (1 - f)\,L(x_0, y-1) + f\,L(x_0 + 1, y-1)$$
     $$O_{\text{up}} = (1 - f)\,O(x_0, y-1) + f\,O(x_0 + 1, y-1)$$
     $$L(x, y) = \begin{cases} 0 & \text{if obstacle} \\ 0.6 \cdot L_{\text{in}} \cdot (1 - \min(1, O_{\text{up}})) & \text{if anchorable substrate} \\ L_{\text{in}} \cdot (1 - \min(1, O_{\text{up}})) & \text{otherwise} \end{cases}$$
 - **Deterministic Pixel-Art Terrain & Stepped Gradient Backdrops (`_cellHash`, `_drawGradientBands`):**
   - `EnvironmentGrid._cellHash(cx, cy, salt)` computes a pure 32-bit integer avalanche hash returning $[0, 1)$ without ever calling `Math.random()`. All 3 biomes render via `20`-step gradient bands (`_drawGradientBands`), parallax horizon/canyon silhouettes, grass tufts, drifting clouds / marine current streaks, cave stalactites, subtle ambient shadow veils (`_drawAmbientShadows`), and high-contrast fertilizer cues (`_drawFertilizerPockets`).
+
+### 4.4 Solar Angle, Diurnal Cycle, Wind, Canopy Density & Pruning (Ángel P0 Contracts)
+
+- **Nominal sun angle (`setLightAngleDeg(θ)` / `getLightAngleDeg()`):** $\theta \in [0^\circ, 180^\circ]$ (`0°` East / sunrise, sun on the right edge; `90°` zenith; `180°` West / sunset). The ray direction is the unit vector
+  $$d_y = \max(0.15,\ \sin\theta), \qquad d_x = -\operatorname{sign}(\cos\theta)\sqrt{1 - d_y^2},$$
+  so the normalized downward component never drops below `0.15` (≈ `8.6°` above either horizon) and `recomputeLight()` stays a valid top-down sweep. `getLightAngleDeg()` returns the requested $\theta$ exactly; `setLightDirection(dx, dy)` (VECTOR brush, scene import) derives it as $\theta = \operatorname{atan2}(d_y, -d_x)$.
+- **Incident light:** `setIncidentLight(I)` replaces the constant `1.0` entering row `0` of the sweep: $L(x, 0) = I \cdot \mathbb{1}[\neg\text{obstacle}]$. Default $I = 1$ keeps every existing result bit-identical.
+- **Diurnal cycle (`SimulationEngine._advanceDiurnal`, Step 0 of `runTick`):** with phase $\varphi = 360^\circ \cdot \text{solarTime}$ advanced by $\Delta\text{solarTime} = dt \cdot \text{diurnalSpeed} / 60$ per tick and quantized to $\varphi_q = 2^\circ \lfloor \varphi / 2^\circ \rfloor$:
+  $$\theta = \begin{cases} \varphi_q & \varphi_q \le 180^\circ \\ 360^\circ - \varphi_q & \text{(night return sweep)} \end{cases} \qquad I = \begin{cases} 0.35 + 0.65\sqrt{\sin\varphi_q} & \sin\varphi_q > 0 \\ 0.35 & \text{night} \end{cases}$$
+  The light map is recomputed only when $\varphi_q$ changes (at most `181` passes per simulated day). External sun edits (VECTOR drag, Sun Compass, scene import) are adopted into `solarTime = θ / 360`. Switching the cycle off restores $I = 1$ once. A `_drawNightVeil()` tint (alpha $\le 72$) keeps terrain readable at night.
+- **Wind (`setWindVector(wx, wy)` / `getWindVector()`):** uniform, clamped to $[-1, 1]^2$, exposed only on `AIR` cells (`CORAL_REEF` water keeps per-cell `flowX`/`flowY`). Exported as the optional `environment.wind` field only when non-calm.
+- **Snapshot additions:** `snapshot.{lightAngleDeg, incidentLight, windX, windY}`; `readCell`/`readAtPixel` add `{ windX, windY, lightAngleDeg }`; `readCanopyDensity(px, py)` returns the mean `opacity` of the non-rock cells in the fixed $5 \times 5$ window (`CANOPY_RADIUS_CELLS = 2`), i.e. at most `25` cell reads and never a loop over plants.
+- **Pruning (`simEngine.pruneAt(px, py, r = 18)`):** hits every aerial segment whose distance to $(p_x, p_y)$ is $\le r + w/2$ (the seed collar segment is protected), then removes the descendant subtree by exact tip→origin connectivity (or delegates to `plant.pruneBranch(hits, { x, y, radius })`). Afterwards it rebuilds the opacity field from the remaining segments (`rebuildCanopyOpacity()`), runs one `recomputeLight()`, returns litter $\min(0.6, \sum 0.004 \max(1, w))$ split over the first substrate cell of 3 columns, and redraws once via `turtleRenderer.rebuildAll(plants)` (fallback: `clearLayer()` + `buildGeometry(plant, plant.segments)`).
+- **Rock eraser:** `paintObstacle(cx, cy, false)` restores the biome's original substrate for that row (AIR/WATER above row `48`, SOIL/SAND/REEF below, with `isAnchorable` and the neighboring water current); erasing a non-rock cell is a no-op.
+- **Hot-loop rewrite (bit-identical):** `update()` precomputes per-cell medium codes and drops per-cell array allocations; `recomputeLight()` precomputes the upstream columns once per sweep; `addOpacity()` walks Bresenham cells without allocating. `EnvironmentGrid` tracks a live `_obstacleCount` (`hasObstacles()`) so `_validateSegment` skips the per-segment obstacle raycast on rock-free scenes (identical verdict). On the `50`-tree benchmark the growth-phase average went from `8.4–9.1 ms` (main) to `~2.4–3.5 ms` and the steady-state average from `4.8–5.0 ms` to `~0.2–0.3 ms`, with the same `5,339` segments.
 
 ---
 
@@ -330,7 +350,7 @@ flowchart TD
 | Method & Route | File | Rate Limit | Request / Query | Success Response | Error Codes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `GET /api/health` | [`api/health.js`](../api/health.js) | None | — | `200` (`Cache-Control: no-store`): `{ ok, service, dbConfigured, features: { gallery, aiSpecies }, time }` | `405` (non-GET) |
-| `GET /api/terrariums` | [`api/terrariums/index.js`](../api/terrariums/index.js) | None | `?biome=ALL\|FOREST\|CORAL_REEF\|ARID_CAVE` (default `ALL`), `?limit=1..50` (default `24`) | `200`: `{ items: [{ id, title, author, biomeId, thumbnail, createdAt }] }` *(omits `scene_data`)* | `405`, `500`, `503` (no `DATABASE_URL`) |
+| `GET /api/terrariums` | [`api/terrariums/index.js`](../api/terrariums/index.js) | None | `?biome=ALL\|FOREST\|CORAL_REEF\|ARID_CAVE` (default `ALL`), `?limit=1..50` (default `24`), optional `?offset=0..10000` (default `0`) | `200`: `{ items: [{ id, title, author, biomeId, thumbnail, createdAt }], nextOffset }` *(omits `scene_data`; `nextOffset` is `null` on the last page; `Server-Timing: db;dur=<ms>` header)* | `405`, `500`, `503` (no `DATABASE_URL`) |
 | `POST /api/terrariums` | [`api/terrariums/index.js`](../api/terrariums/index.js) | `10 req / 60s` per IP | JSON body: `{ title, author?, biomeId, sceneData, thumbnail? }` validated by `CreateTerrariumSchema` | `201`: `{ id, title, author, biomeId, createdAt }` (`id = nanoid(10)`) | `400` (Zod details), `405`, `429` (`Retry-After`), `500`, `503` |
 | `GET /api/terrariums/[id]` | [`api/terrariums/[id].js`](../api/terrariums/%5Bid%5D.js) | None | Path param `id` matching `/^[A-Za-z0-9_-]{6,16}$/` | `200`: `{ id, title, author, biomeId, sceneData, thumbnail, createdAt }` | `400` (invalid ID), `404` (not found), `405`, `500`, `503` |
 | `POST /api/generate-species` | [`api/generate-species.js`](../api/generate-species.js) | `6 req / 60s` per IP | JSON body: `{ prompt, biomeId }` validated by `GenerateSpeciesSchema` | `200`: `{ species: { id: "custom_<6>", biomeId, ...SpeciesPreset } }` | `400`, `405`, `429` (`Retry-After`), `502` (LLM failure), `503` (no API keys) |

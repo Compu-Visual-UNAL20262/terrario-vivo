@@ -1,6 +1,9 @@
 // @owner Ángel
 // /api/terrariums
-//   GET  -> lists gallery terrariums (query: ?biome=ALL|FOREST|CORAL_REEF|ARID_CAVE, ?limit=1..50)
+//   GET  -> lists gallery terrariums (query: ?biome=ALL|FOREST|CORAL_REEF|ARID_CAVE,
+//           ?limit=1..50, optional ?offset=0..10000). Response: { items, nextOffset }
+//           where nextOffset is the offset of the next page or null on the last page.
+//           Adds a `Server-Timing: db;dur=<ms>` header with query latency.
 //   POST -> publishes a new terrarium (rate-limited + Zod validation)
 //
 // Persisted in Neon PostgreSQL (api/_lib/db.js). When DATABASE_URL is absent,
@@ -12,6 +15,7 @@ import { CreateTerrariumSchema, safeValidate } from '../_lib/validators.js';
 import { checkRateLimit } from '../_lib/rateLimit.js';
 
 const BIOMES = new Set(['FOREST', 'CORAL_REEF', 'ARID_CAVE']);
+const MAX_OFFSET = 10_000;
 
 function json(res, status, body) {
   res.statusCode = status;
@@ -43,10 +47,14 @@ async function handleGet(req, res) {
   let limit = parseInt(q.limit, 10);
   if (!Number.isFinite(limit)) limit = 24;
   limit = Math.max(1, Math.min(50, limit));
+  let offset = parseInt(q.offset, 10);
+  if (!Number.isFinite(offset)) offset = 0;
+  offset = Math.max(0, Math.min(MAX_OFFSET, offset));
 
   try {
     const sql = await getSql();
     await ensureSchema();
+    const t0 = Date.now();
 
     // Lightweight column projection (excludes scene_data) for fast list responses.
     let rows;
@@ -55,7 +63,7 @@ async function handleGet(req, res) {
         SELECT id, title, author, biome_id, thumbnail, created_at
         FROM terrariums
         ORDER BY created_at DESC
-        LIMIT ${limit}
+        LIMIT ${limit} OFFSET ${offset}
       `;
     } else {
       rows = await sql`
@@ -63,9 +71,10 @@ async function handleGet(req, res) {
         FROM terrariums
         WHERE biome_id = ${biome}
         ORDER BY created_at DESC
-        LIMIT ${limit}
+        LIMIT ${limit} OFFSET ${offset}
       `;
     }
+    res.setHeader('Server-Timing', `db;dur=${Date.now() - t0}`);
 
     const items = (rows || []).map((r) => ({
       id: r.id,
@@ -75,7 +84,8 @@ async function handleGet(req, res) {
       thumbnail: r.thumbnail,
       createdAt: r.created_at
     }));
-    return json(res, 200, { items });
+    const nextOffset = items.length === limit && offset + limit <= MAX_OFFSET ? offset + limit : null;
+    return json(res, 200, { items, nextOffset });
   } catch (err) {
     return handleDbError(res, err);
   }
