@@ -2,28 +2,32 @@
 
 This document defines the ground-truth system architecture, module ownership boundaries, dependency injection wiring, 6-step simulation pipeline, mathematical tropism and physics equations, and Vercel Serverless / Neon PostgreSQL backend contracts for **`terrario-vivo`**.
 
-Related documentation: [`README.md`](../README.md) · [`docs/ECOSYSTEMS_AND_SPECIES.md`](./ECOSYSTEMS_AND_SPECIES.md) · [`docs/AUDIT_RUBRIC_AND_ROADMAP.md`](./AUDIT_RUBRIC_AND_ROADMAP.md)
+Related documentation: [`README.md`](../README.md) · [`docs/TEAM_ACTION_PLANS.md`](./TEAM_ACTION_PLANS.md) · [`docs/UX_AND_LSYSTEM_AUDIT.md`](./UX_AND_LSYSTEM_AUDIT.md) · [`docs/ECOSYSTEMS_AND_SPECIES.md`](./ECOSYSTEMS_AND_SPECIES.md) · [`docs/AUDIT_RUBRIC_AND_ROADMAP.md`](./AUDIT_RUBRIC_AND_ROADMAP.md)
 
 ---
 
 ## 1. Annotated Repository Structure
 
-Every source file declares a `@owner <Name>` header on line 1 (line 2 in `public/index.html`) to maintain clear ownership across the four team branches.
+Every source file declares a `@owner <Name>` header on line 1 (line 2 in `public/index.html`) to maintain clear module boundaries. During the current 4-developer sprint (**Ángel**, **Nicolas**, **Ariadna**, **Farid**), historical `@owner Deivid` headers in `EnvironmentGrid.js` and `BrushTool.js` are preserved for automated CI integrity (`test/verify_redesign.cjs` `[R6]`), while Ángel coordinates physics/brush contracts and Farid leads responsive frontend redesign.
 
 ```text
 terrario-vivo/
-├── .env.example                          # @owner Ángel   | IMPLEMENTED            | Environment variable template (Neon, Gemini, OpenAI)
-├── .gitignore                            # @owner Ángel   | IMPLEMENTED            | Git ignore rules (node_modules, .env, .vercel, logs)
-├── package.json                          # @owner Ángel   | IMPLEMENTED            | Node >=18 ESM manifest (@neondatabase/serverless, nanoid, zod)
-├── vercel.json                           # @owner Ángel   | IMPLEMENTED            | outputDirectory: "public", nodejs20.x /api/* rewrites
+├── .env.example                          # @owner Ángel   | IMPLEMENTED            | Environment variable template (Neon, Gemini, OpenAI, Local Dev)
+├── .gitignore                            # @owner Ángel   | IMPLEMENTED            | Git ignore rules (node_modules, .env*, .vercel, logs)
+├── package.json                          # @owner Ángel   | IMPLEMENTED            | Node >=18 ESM manifest (dev -> dev-server.mjs, dev:ai-mock, test, deploy)
+├── vercel.json                           # @owner Ángel   | IMPLEMENTED            | outputDirectory: "public", nodejs20.x /api/* maxDuration: 15
 ├── README.md                             # @owner Ángel   | IMPLEMENTED            | Executive & developer onboarding entrypoint
+├── scripts/
+│   └── dev-server.mjs                    # @owner Ángel   | IMPLEMENTED            | Zero-dependency Node full-stack server (public/ + /api/* + .env.local AI)
 ├── docs/
-│   ├── ARCHITECTURE.md                   # @owner Ángel   | IMPLEMENTED            | System blueprints, tick pipeline, math & API contracts
-│   ├── ECOSYSTEMS_AND_SPECIES.md         # @owner Nicolas | IMPLEMENTED            | Biological catalog, brushes, experiments & AI species lab
-│   └── AUDIT_RUBRIC_AND_ROADMAP.md       # @owner Ángel   | IMPLEMENTED            | Audit matrix, verification rubric & branch roadmap
-├── api/                                  # @owner Ángel   | IMPLEMENTED            | Vercel Serverless Functions (Node.js 20 ESM)
+│   ├── TEAM_ACTION_PLANS.md              # @owner Ángel   | IMPLEMENTED            | 4-developer sprint split, shared interfaces & autonomy guides
+│   ├── UX_AND_LSYSTEM_AUDIT.md           # @owner Ángel   | IMPLEMENTED            | Pre-redesign baseline measurements & 6-dimension remediation audit
+│   ├── ARCHITECTURE.md                   # @owner Ángel   | IMPLEMENTED            | System blueprints, tick pipeline, math, local dev & API contracts
+│   ├── ECOSYSTEMS_AND_SPECIES.md         # @owner Nicolas | IMPLEMENTED            | Biological & morphological catalog, brushes, experiments & AI lab
+│   └── AUDIT_RUBRIC_AND_ROADMAP.md       # @owner Ángel   | IMPLEMENTED            | Traceability matrix, 7-suite verification rubric & milestone roadmap
+├── api/                                  # @owner Ángel   | IMPLEMENTED            | Vercel Serverless Functions (Node.js 20 ESM; also run via dev-server.mjs)
 │   ├── health.js                         # @owner Ángel   | IMPLEMENTED            | GET /api/health — zero-DB health & feature capability probe
-│   ├── generate-species.js               # @owner Ángel   | IMPLEMENTED            | POST /api/generate-species — Gemini/OpenAI synthesis + clamping
+│   ├── generate-species.js               # @owner Ángel   | IMPLEMENTED            | POST /api/generate-species — Gemini model chain / OpenAI + Zod guard
 │   ├── terrariums/
 │   │   ├── index.js                      # @owner Ángel   | IMPLEMENTED            | GET list (biome/limit) & POST create (rate-limited + Zod)
 │   │   └── [id].js                       # @owner Ángel   | IMPLEMENTED            | GET /api/terrariums/:id — full scene payload fetch
@@ -31,34 +35,37 @@ terrario-vivo/
 │       ├── db.js                         # @owner Ángel   | IMPLEMENTED            | Neon SQL client, cold-start ensureSchema() DDL & test mock hook
 │       ├── rateLimit.js                  # @owner Ángel   | IMPLEMENTED            | Fixed-window in-memory per-IP rate limiter (createRateLimiter/checkRateLimit)
 │       └── validators.js                 # @owner Ángel   | IMPLEMENTED            | Zod v1 contract schemas, LIMITS, sanitizeSpeciesPreset()
-├── public/                               # Zero-build static frontend (served directly on Vercel & localhost)
+├── public/                               # Zero-build static frontend (served via scripts/dev-server.mjs & Vercel)
 │   ├── index.html                        # @owner Ángel   | IMPLEMENTED            | #canvas-root + #hud-root + strict 13-script <script defer> order
-│   ├── style.css                         # @owner Ariadna | NEXT-STAGE CALIBRATION | Neo-Brutalist light theme, modals & responsive layout (polish ongoing)
-│   ├── sketch.js                         # @owner Ángel   | IMPLEMENTED            | Centralized DI composition root, p5 setup/draw & pointer filters
+│   ├── style.css                         # @owner Ariadna | RESPONSIVE REDESIGN    | Neo-Brutalist 600px aligned split HUD + quick bar (Farid leading responsive overhaul)
+│   ├── sketch.js                         # @owner Ángel   | IMPLEMENTED            | Centralized DI composition root, living first-run scene & p5 loop
 │   ├── lib/
 │   │   └── p5.min.js                     # @owner Ángel   | IMPLEMENTED            | Vendored p5.js v1.11.3 (offline-safe)
 │   └── src/
-│       ├── config.js                     # @owner Ángel   | IMPLEMENTED            | Recursively deep-frozen window.CONFIG safety limits & enums
+│       ├── config.js                     # @owner Ángel   | IMPLEMENTED            | Recursively deep-frozen window.CONFIG safety limits (MAX_PLANT_AGE=180)
 │       ├── core/
 │       │   ├── ApiClient.js              # @owner Ángel   | IMPLEMENTED            | AbortController fetch client with offline graceful degradation
-│       │   └── SimulationEngine.js       # @owner Ángel   | NEXT-STAGE CALIBRATION | 6-step tick loop, _validateSegment, experiments, v1 export/import (perf bench)
+│       │   └── SimulationEngine.js       # @owner Ángel   | v3.2 IMPLEMENTED       | 6-step tick loop + _pumpRootNutrients + canopy shade + experiments
 │       ├── environment/
-│       │   ├── EnvironmentGrid.js        # @owner Deivid  | NEXT-STAGE CALIBRATION | 96x60 physics grid, diffusion, light sweep, cross-section terrain (tuning)
-│       │   └── BrushTool.js              # @owner Deivid  | NEXT-STAGE CALIBRATION | SEED, OBSTACLE, FERTILIZER, VECTOR brushes & overlays (future prune tool)
+│       │   ├── EnvironmentGrid.js        # @owner Deivid  | v3.2 IMPLEMENTED       | 96x60 diffusion, ray-marching light, stepped gradients & deterministic terrain
+│       │   └── BrushTool.js              # @owner Deivid  | v3.2 IMPLEMENTED       | SEED, OBSTACLE, FERTILIZER, VECTOR (vy >= 0.38 smooth drag) & cursors
 │       ├── lsystem/
-│       │   ├── Ecosystems.js             # @owner Nicolas | NEXT-STAGE CALIBRATION | Pure-JSON catalog (3 biomes x 2 species) + customRegistry (calibration)
-│       │   ├── LSystemEngine.js          # @owner Nicolas | NEXT-STAGE CALIBRATION | Dual PlantInstance, stack branching, dormancy & tropisms (ecological tuning)
-│       │   └── TurtleRenderer.js         # @owner Nicolas | NEXT-STAGE CALIBRATION | Incremental 960x600 p5.Graphics layer + dynamic dormancy overlay (visual polish)
+│       │   ├── Ecosystems.js             # @owner Nicolas | v3.2 IMPLEMENTED       | Pure-JSON catalog (3 biomes x 2 species) + customRegistry
+│       │   ├── LSystemEngine.js          # @owner Nicolas | v3.2 IMPLEMENTED       | Symbol-stream Open L-System ({F,X,+,-,[,],&}), differential tropisms & dormancy
+│       │   └── TurtleRenderer.js         # @owner Nicolas | v3.2 IMPLEMENTED       | Trait-aware botanical incremental 960x600 p5.Graphics + dormancy overlay
 │       └── ui/
 │           ├── AppState.js               # @owner Ariadna | IMPLEMENTED            | Reactive pub/sub state store with clamped setters
-│           ├── UIManager.js              # @owner Ariadna | NEXT-STAGE CALIBRATION | Sidebar HUD, Grammar Inspector, Cell Probe, Gallery & AI modals (a11y/UX)
+│           ├── UIManager.js              # @owner Ariadna | v3.2 IMPLEMENTED       | 2-tab HUD, Quick Bar, shortcuts, tooltips, toasts, Probe, Gallery & AI modals
 │           └── ParticleSystem.js         # @owner Ariadna | IMPLEMENTED            | Strictly capped (300) FIFO pixel/bubble particle pool
-└── test/                                 # Headless Node.js verification suites (646 total checks)
+└── test/                                 # Headless Node.js verification suites (739 total checks)
     ├── harness.cjs                       # @owner Ángel   | IMPLEMENTED            | VM sandbox loader + mock p5.Graphics & minimal DOM
     ├── run.cjs                           # @owner Ángel   | IMPLEMENTED            | 20 checks: dual branching, shade awakening, tropisms, metrics
     ├── run2.cjs                          # @owner Ángel   | IMPLEMENTED            | 535 checks: experiments, #scene= codec, inspector, particles, dormancy
     ├── run_api.cjs                       # @owner Ángel   | IMPLEMENTED            | 35 checks: gallery CRUD, Zod, 503/429, thumbnails, ApiClient, modal
-    └── run_ai.cjs                        # @owner Ángel   | IMPLEMENTED            | 56 checks: AI sanitizer, 400/405/429/503, custom round-trip, Cell Probe
+    ├── run_ai.cjs                        # @owner Ángel   | IMPLEMENTED            | 56 checks: AI sanitizer, 400/405/429/503, custom round-trip, Cell Probe
+    ├── verify_fixes.cjs                  # @owner Ángel   | IMPLEMENTED            | 7 checks: Gemini X-goog-api-key + fallback chain, ROCK-anchored lichen
+    ├── verify_redesign.cjs               # @owner Ángel   | IMPLEMENTED            | 65 checks: v3.2 audit, grammar symbols, root pumping, botanical scale, UI & R6 integrity
+    └── run_local_dev.cjs                 # @owner Ángel   | IMPLEMENTED            | 21 checks: .env.local precedence, traversal guard, local HTTP AI & gallery routing
 ```
 
 ---
@@ -128,7 +135,7 @@ flowchart TD
 - **Deep-Frozen `CONFIG` (`public/src/config.js`):**
   - Canvas & Grid: `CANVAS_WIDTH = 960`, `CANVAS_HEIGHT = 600`, `CELL_SIZE = 10`, `GRID_COLS = 96`, `GRID_ROWS = 60`.
   - Fixed-step timing: `TICK_INTERVAL_SECONDS = 0.25`, `MAX_CATCH_UP_TICKS_PER_FRAME = 2`, `GRAVITY_X = 0.0`, `GRAVITY_Y = 1.0`.
-  - Hard safety limits: `MAX_PLANTS = 50`, `MAX_MODULES_PER_PLANT = 1500`, `MAX_BRANCH_DEPTH = 8`, `MAX_ROOT_DEPTH = 4`, `MAX_SEGMENTS_PER_TICK = 100`, `MAX_PLANT_AGE = 60`, `MAX_PARTICLES = 300`.
+  - Hard safety limits: `MAX_PLANTS = 50`, `MAX_MODULES_PER_PLANT = 1500`, `MAX_BRANCH_DEPTH = 8`, `MAX_ROOT_DEPTH = 4`, `MAX_SEGMENTS_PER_TICK = 100`, `MAX_PLANT_AGE = 180`, `MAX_PARTICLES = 300`.
   - Enums: `BIOMES` (`FOREST`, `CORAL_REEF`, `ARID_CAVE`), `TOOLS` (`SEED`, `OBSTACLE`, `FERTILIZER`, `VECTOR`), `SUBSTRATES` (`AIR`, `WATER`, `SOIL`, `SAND`, `ROCK`, `REEF`).
 - **Reactive `AppState` (`public/src/ui/AppState.js`):**
   - Validated properties: `activeBiomeId` (default `'FOREST'`, resets `activeSpeciesId` to biome's first species), `activeSpeciesId` (default `'forest_pioneer'`), `activeTool` (default `'SEED'`), `isPaused` (`false`), `showHeatmap` (`false`), `growthSpeed` (`[0.25, 2.0]`, default `1.0`), `tropismStrength` (`[0.0, 1.0]`, default `0.5`), `nutrientAvailability` (`[0.0, 1.0]`, default `0.7`).
@@ -158,7 +165,8 @@ sequenceDiagram
     EG-->>SE: frozen facade { cols, rows, cell, biomeId, readCell, readAtPixel }
 
     loop For each plant where plant.alive && plant.growing
-        Note over SE,PL: Step 3 — Propose Growth Segments (No Live Grid Access)
+        Note over SE,PL: Step 2b & 3 — Root Pumping + Propose Segments (Snapshot Only)
+        SE->>SE: _pumpRootNutrients(plant) [reads consolidated rootNodes / collar]
         SE->>PL: step(snapshot, { tropismStrength, nutrientAvailability })
         PL-->>SE: proposals[] (capped at MAX_SEGMENTS_PER_TICK = 100)
 
@@ -173,7 +181,9 @@ sequenceDiagram
             else Shoot segment (!p.isRoot)
                 SE->>SE: segmentHitsObstacle(x1, y1, x2, y2) [Bresenham raycast]
                 SE->>EG: getCellAt(p.x2, p.y2) [reject oob / SOIL / SAND]
-                alt CORAL_REEF in WATER
+                alt Rock-anchored base segment (depth === 0 on ROCK anchor)
+                    Note right of SE: Permitted to escape anchor rock into AIR/WATER
+                else CORAL_REEF in WATER
                     SE->>EG: consumeNutrients(cx, cy, eCost, biomeId)
                     SE->>PL: addEnergy(taken)
                 else Terrestrial Shoot
@@ -185,13 +195,16 @@ sequenceDiagram
             end
         end
 
-        Note over SE,TR: Step 5 — Commit State, Incremental Geometry & Opacity
+        Note over SE,TR: Step 5 — Commit State, Incremental Geometry & Crown Opacity
         SE->>PL: commitProposals({ accepted, rejected })
         opt accepted.length > 0
             SE->>TR: buildGeometry(plant, accepted)
-            Note right of TR: Incrementally draws only new segments<br/>onto cached 960x600 plantLayer
+            Note right of TR: Incrementally draws trait-calibrated shapes<br/>onto cached 960x600 plantLayer
             loop For each non-root accepted segment
                 SE->>EG: addOpacity(x1, y1, x2, y2, min(1, segmentOpacity + width * 0.02))
+                opt castsFoliageCrown && p.depth >= 3
+                    SE->>EG: addOpacity(x2 - cell, y2, x2 + cell, y2, leafOp)
+                end
             end
         end
     end
@@ -219,51 +232,45 @@ sequenceDiagram
 
 ## 4. Mathematical & Algorithmic Models
 
-### 4.1 Open L-System Parametric Rewriting & Dual Apex Lifecycle
+### 4.1 Symbol-Stream Open L-System Rewriting & Dual Apex Lifecycle
 
-Each `PlantInstance` (`public/src/lsystem/LSystemEngine.js`) models an environment-sensitive parametric Open L-System using an explicit list of growing apices rather than full string re-interpretation from scratch every frame:
+Each `PlantInstance` (`public/src/lsystem/LSystemEngine.js`) executes a formal tokenized Open L-System interpreter (`tokenizeExpr`, `_compileInitialTape`, `_planNextGrammarStep`) over each species' actual `axiom` and `rules` (`{F, X, +, -, [, ], &}`):
 
-- **Dual Initial Apices:**
-  - Aerial/marine shoot apex `'A'`: spawned at `(x, y)`, initial heading $\alpha_0 = -\frac{\pi}{2}$ (upward in canvas coordinates where $+y$ points down), `depth = 0`, `kind = 'shoot'`, `state = 'ACTIVE'`.
-  - Root apex `'R'`: spawned when `maxRootDepth > 0`, initial heading $\alpha_0 = +\frac{\pi}{2}$ (downward), `depth = 0`, `kind = 'root'`, `state = 'ACTIVE'`.
-- **Shared Energy Pool:** Starts at $E_0 = 0.5$ and is clamped to $E \in [0, 1.5]$ (`addEnergy`). Root segments recharge the reserve by $+1.2 \times \text{taken}$; accepted segments deduct `energyCost`.
-- **Deterministic Branching & Stack Semantics (`[` `]`):**
-  - Each plant initializes a Linear Congruential Generator (LCG): $s_{n+1} = (1664525 \cdot s_n + 1013904223) \bmod 2^{32}$.
-  - When a non-terminal segment is accepted and $\text{rand}() < \text{branchProb}$ (with `moduleCount < MAX_MODULES_PER_PLANT`), a pushed child apex `id + '['` is spawned at $(x_2, y_2)$ with heading $\alpha + \theta$, while the parent apex continues at heading $\alpha - 0.5\theta$ (where $\theta = \text{angle} \cdot \frac{\pi}{180}$).
-- **Segment Tapering:**
-  $$w = \max\!\left(1,\; w_{\text{base}} - 0.45 \cdot \text{depth}\right), \quad w_{\text{base}} = \begin{cases} 2.2 & \text{if root} \\ 4.2 & \text{if shoot with } \text{maxDepth} \\ 3.5 & \text{otherwise} \end{cases}$$
-- **Apex & Plant Lifecycle States:**
-  1. `ACTIVE`: `depth < maxDepth`, `cooldown === 0`, sufficient light ($L \ge L_{\min}$ for shoots), and sufficient energy ($E \ge 0.5 \cdot c_{\text{energy}}$). Proposes a segment of length `segmentLength`.
-  2. `DORMANT` (**Reversible**): Triggered when `!isRoot && light < minLight` (emits `dormantShade`) or `energy < energyCost * 0.5` (emits `dormantNutrients`). Remains in `this.apices` and re-evaluates every tick; as soon as light returns (e.g., rotating the sun via `VECTOR`) or energy rises (e.g., fertilizing soil), the apex transitions back to `ACTIVE` and emits `awake`.
-  3. `BLOCKED`: Any proposal rejected by `_validateSegment()` (`oob`, `rock`, `surfaced`, `obstacle`, `buried`, `starved`) sets `apex.depth = Infinity`, removing the apex from `this.apices` and emitting `blocked`.
-  4. `MATURED`: Triggered when `age > CONFIG.MAX_PLANT_AGE` (`60`), `moduleCount >= CONFIG.MAX_MODULES_PER_PLANT` (`1500`), or `this.apices.length === 0`. Sets `plant.growing = false` (while `plant.alive` stays `true` so geometry remains in the scene) and emits `matured`.
+- **Instruction Semantics:**
+  - `F`: advances along the current turtle heading by species- and depth-calibrated internode length (`_segmentLengthFor`), accounting for trunk elongation when `F -> FF` coexists with `X` (`elongatesInternodes`).
+  - `X`: meristematic symbol lazily expanded via `rules.X` (`_compileXExpansion`) up to `maxBranchDepth`.
+  - `+` / `-`: applies signed yaw turn `±angle * PI / 180` directly from the grammar tape.
+  - `[` `]`: parses balanced bracket subtrees into `BRANCH` ops that spawn genuine child apices (`_planNextGrammarStep`), preserving structural asymmetry (`F[+F]+F` vs `F[-F]-F`) modulated by `branchProb` after basal structural forks.
+  - `&`: increments `apex.droop`, steering weeping branches (`custom_weeping`) and arched fern fronds smoothly downward/outward relative to `[-PI/2]`.
+- **Dual Initial Apices & Sustainable Energy Pool:**
+  - Shoot apex `'A'` spawns at `(x, y)` facing $-\frac{\pi}{2}$; root apex `'R'` spawns when `maxRootDepth > 0` facing $+\frac{\pi}{2}$.
+  - Energy starts at $E_0 = 0.65$ (`addEnergy` clamps $E \in [0, 1.5]$). Beyond initial root tip uptake (`+1.2 × taken`), consolidated underground nodes tracked in `plant.rootNodes` (cap `28`) perform **continuous nutrient pumping** (`SimulationEngine._pumpRootNutrients`, up to `0.14` uptake $\times 1.45$ per tick), supplemented by **photosynthetic recovery** (`+0.008 · (light - 0.5)` per sunlit aerial apex with `light > 0.6`).
+- **Trait-Calibrated Segment Widths (`_segmentWidthFor`):**
+  - Roots remain delicate filaments (`0.8–1.85 px`); saguaro cacti span `9.5–13.8 px`; canopy trees taper from `12.2 px` woody trunks (`12.2 · 0.76^depth`) to `1.7 px` twigs; staghorn corals taper `9.4 -> 2.2 px`; sea fans taper `6.2 -> 1.4 px`; rock lichens span `4.4 -> 2.0 px`.
+- **Deterministic PRNG & Lifecycle States:**
+  - Per-plant LCG $s_{n+1} = (1664525 \cdot s_n + 1013904223) \bmod 2^{32}$.
+  - `DORMANT` (**Reversible**): Triggered when `!isRoot && light < minLight` (or `energy < energyCost * 0.5`). High-order self-shaded inner twigs on large mature canopies (`depth >= max(4, maxDepth - 2)` and `segments > 45`) cleanly self-prune instead of cluttering established crowns, while understory plants (`segments <= 45`) remain reversibly `DORMANT` until light or nutrients recover (with `_maybeReawaken` waking bud dormancy on sun rotation or fertilizer pulses).
+  - `BLOCKED`: Any proposal rejected by `_validateSegment()` sets `apex.depth = Infinity` and emits `blocked`.
+  - `MATURED`: Triggered at `age > CONFIG.MAX_PLANT_AGE` (`180`), `moduleCount >= CONFIG.MAX_MODULES_PER_PLANT` (`1500`), or `this.apices.length === 0`, setting `plant.growing = false` while keeping rendered geometry in the scene.
 
-### 4.2 Tropism Steering Equations
+### 4.2 Differential Tropism Steering Equations
 
 All angular updates use shortest-arc interpolation:
 $$\text{steer}(\alpha_{\text{from}}, \alpha_{\text{to}}, t) = \alpha_{\text{from}} + \operatorname{normAngle}(\alpha_{\text{to}} - \alpha_{\text{from}}) \cdot t$$
-where $\operatorname{normAngle}(\phi) \in (-\pi, \pi]$. Before proposing a segment, each active apex steers toward its biome-appropriate desired angle $\alpha_{\text{desired}}$ with effective turning gain $t_{\text{turn}} = 0.5 \cdot \text{tropismStrength}$:
-$$\alpha_{\text{next}} = \operatorname{normAngle}\!\big(\text{steer}(\alpha, \alpha_{\text{desired}}, 0.5 \cdot \text{tropismStrength})\big)$$
+where $\operatorname{normAngle}(\phi) \in (-\pi, \pi]$.
 
-1. **Terrestrial Shoot Phototropism (`flowAlignment === 'none'`):**
-   - Source bearing opposite to incident sun vector:
-     $$\alpha_{\text{sun}} = \operatorname{atan2}(-d_y, -d_x)$$
-   - Lateral brightness sampling at distance $r_p = 1.5 \cdot \text{segLen}$ along left ($\alpha - 0.6\text{ rad}$) and right ($\alpha + 0.6\text{ rad}$) probes yields intensities $L_L$ and $L_R$:
-     $$\delta_{\text{lat}} = \begin{cases} +0.4 & \text{if } L_R - L_L > 0.02 \\ -0.4 & \text{if } L_L - L_R > 0.02 \\ 0 & \text{otherwise} \end{cases}$$
-   - Combined phototropic target:
-     $$\alpha_{\text{desired}} = \operatorname{normAngle}\!\big(\text{steer}(\alpha_{\text{sun}}, \alpha + \delta_{\text{lat}}, 0.35)\big)$$
+1. **Differential Terrestrial Phototropism (`_shootTropismSteering`, `flowAlignment === 'none'`):**
+   - Evaluates sun bearing $\alpha_{\text{sun}} = \operatorname{atan2}(-d_y, -d_x)$ and two lateral brightness probes at $d = \max(14, 1.6 \cdot \text{segLen})$ along $\alpha \pm 0.65\text{ rad}$ yielding intensities $L_L$ and $L_R$.
+   - **Overhead uniform light** (`|d_x| < 0.15` and `|L_R - L_L| <= 0.08`): applies **gentle phototropism** (`gain = (0.12 + 0.10 · tropism) · (depth === 0 ? 1.2 : 0.75)`—and even lighter `0.04–0.06 · tropism` for encrusting lichens and `&` drooping branches), preserving wide natural `±angle` crowns instead of collapsing trees into narrow vertical brooms.
+   - **Tilted sun (`VECTOR`) or strong lateral shadow edge (`|L_R - L_L| > 0.08`):** shifts steering toward the brighter escape angle / sun vector with boosted gain `min(0.78, (0.26 + 0.48 · tropism) · droopScale)`.
 
 2. **Marine Current Alignment (`CORAL_REEF`):**
-   Let $\mathbf{f} = (f_x, f_y)$ be the water cell flow vector at the apex. If $\|\mathbf{f}\| \le 0.01$, $\alpha_{\text{desired}} = -\frac{\pi}{2}$. Otherwise:
-   - **Perpendicular (`coral_fan`):** Computes the two orthogonal normals $\mathbf{n}_1 = (-f_y, f_x)$ and $\mathbf{n}_2 = (f_y, -f_x)$, selects the upward-facing normal $\mathbf{n}_{\text{up}} = \arg\min_{\mathbf{n} \in \{\mathbf{n}_1, \mathbf{n}_2\}} n_y$, and returns $\alpha_{\text{desired}} = \operatorname{atan2}(n_{\text{up},y}, n_{\text{up},x})$.
-   - **Oblique (`coral_branch`):** Blends $60\%$ upward ($-\frac{\pi}{2}$) and $40\%$ downstream current ($\alpha_{\text{flow}} = \operatorname{atan2}(f_y, f_x)$):
-     $$\alpha_{\text{desired}} = \text{steer}\!\left(-\frac{\pi}{2},\; \alpha_{\text{flow}},\; 0.4\right)$$
+   Let $\mathbf{f} = (f_x, f_y)$ be the water cell flow vector. If $\|\mathbf{f}\| \le 0.01$, gently steers toward $-\frac{\pi}{2}$. Otherwise:
+   - **Perpendicular (`coral_fan`):** Selects the upward-facing orthogonal normal $\mathbf{n}_{\text{up}} \in \{(-f_y, f_x), (f_y, -f_x)\}$ (`trunk gain = min(0.9, 0.75 · tropism)`, outer branches `min(0.52, 0.18 + 0.34 · tropism)`), yielding `>= 60%–84%` perpendicular alignment while spanning `150–214 px` wide fans.
+   - **Oblique (`coral_branch`):** Blends upward with current flow $\alpha_{\text{desired}} = \text{steer}(-\frac{\pi}{2}, \alpha_{\text{flow}}, 0.48)$.
 
-3. **Root Chemotropism + Gravitropism (`isRoot === true`):**
-   - Evaluates 3 forward probe rays at distance $d_{\text{ahead}} = \max(2.2 \cdot \text{segLen},\; 2.5 \cdot \text{CELL\_SIZE})$ around straight downward ($\frac{\pi}{2}$) with lateral spread $s = 0.85\text{ rad}$:
-     $$\theta_k \in \left\{\frac{\pi}{2} - 0.85,\; \frac{\pi}{2},\; \frac{\pi}{2} + 0.85\right\}$$
-   - Each sample reads cell nutrient concentration $N(\theta_k)$, with a gravitropic tie-breaker $+0.02$ added to the center ray ($\theta = \frac{\pi}{2}$).
-   - If the maximum weighted score $\le 0.021$, falls back to pure gravitropism ($\alpha_{\text{desired}} = \frac{\pi}{2}$); otherwise steers toward $\arg\max_{\theta_k} w(\theta_k)$.
+3. **Root Chemotropism + Gravitropism (`_rootTropismHeading`, `isRoot === true`):**
+   - Evaluates 3 forward probes at $d_{\text{ahead}} = \max(2.2 \cdot \text{segLen},\; 2.5 \cdot \text{CELL\_SIZE})$ across $\left\{\frac{\pi}{2} - 0.85,\; \frac{\pi}{2},\; \frac{\pi}{2} + 0.85\right\}$ reading nutrients $N(\theta_k)$ (+`0.02` downward tie-breaker). Root branching is throttled (`min(0.38, branchProb · 0.52)`) so underground filaments stay subtle.
 
 ### 4.3 2D Environmental Grid Physics (`EnvironmentGrid`)
 
@@ -285,22 +292,24 @@ $$\alpha_{\text{next}} = \operatorname{normAngle}\!\big(\text{steer}(\alpha, \al
     $$L_{\text{in}} = (1 - f)\,L(x_0, y-1) + f\,L(x_0 + 1, y-1)$$
     $$O_{\text{up}} = (1 - f)\,O(x_0, y-1) + f\,O(x_0 + 1, y-1)$$
     $$L(x, y) = \begin{cases} 0 & \text{if obstacle} \\ 0.6 \cdot L_{\text{in}} \cdot (1 - \min(1, O_{\text{up}})) & \text{if anchorable substrate} \\ L_{\text{in}} \cdot (1 - \min(1, O_{\text{up}})) & \text{otherwise} \end{cases}$$
-- **Deterministic Pixel-Art Substrate Textures (`_cellHash`):**
-  - `EnvironmentGrid._cellHash(cx, cy, salt)` computes a pure 32-bit integer avalanche hash returning $[0, 1)$ without calling `Math.random()`. This guarantees flicker-free soil pebbles (`salt = 11`), reef shells/speckles (`salt = 23`), and sandstone strata/gravel (`salt = 47`) across frames.
+- **Deterministic Pixel-Art Terrain & Stepped Gradient Backdrops (`_cellHash`, `_drawGradientBands`):**
+  - `EnvironmentGrid._cellHash(cx, cy, salt)` computes a pure 32-bit integer avalanche hash returning $[0, 1)$ without ever calling `Math.random()`. All 3 biomes render via `20`-step gradient bands (`_drawGradientBands`), parallax horizon/canyon silhouettes, grass tufts, drifting clouds / marine current streaks, cave stalactites, subtle ambient shadow veils (`_drawAmbientShadows`), and high-contrast fertilizer cues (`_drawFertilizerPockets`).
 
 ---
 
-## 5. Backend API & Data Persistence Specification
+## 5. Backend API, Local Dev Server & Data Persistence Specification
 
-### 5.1 Request Flow & Graceful Degradation
+### 5.1 Request Flow, Local Node Runtime & Graceful Degradation
+
+Both local development (`scripts/dev-server.mjs` via `npm run dev`) and cloud production (Vercel Serverless Functions in `api/`) execute the **exact same ESM handlers**. Locally, `loadEnvFiles()` reads `.env` and `.env.local` (`process.env` > `.env.local` > `.env`), attaches `req.query` (`id` for `/api/terrariums/:id`), applies localhost CORS for `/api/*`, blocks static path traversal outside `public/`, and optionally supports `LOCAL_AI_MOCK=1` (`npm run dev:ai-mock`) for offline modal testing when API keys are omitted.
 
 ```mermaid
 flowchart TD
     UI["Frontend Startup (sketch.js)"] --> PROBE["ApiClient.checkHealth()<br/>GET /api/health (2.5s timeout)"]
 
-    PROBE -- "Network Error / 404<br/>(Static Server)" --> OFFLINE["Offline Mode<br/>isAvailable = false<br/>Gallery & AI buttons disabled<br/>100% Simulation + JSON + #scene= Active"]
+    PROBE -- "Network Error / 404<br/>(Static Server Only)" --> OFFLINE["Offline Mode<br/>isAvailable = false<br/>Gallery & AI buttons disabled<br/>100% Simulation + JSON + #scene= Active"]
 
-    PROBE -- "200 OK" --> CHECK{"Inspect Flags"}
+    PROBE -- "200 OK<br/>(scripts/dev-server.mjs OR Vercel api/)" --> CHECK{"Inspect Flags"}
     CHECK -- "dbConfigured: false" --> NODB["Gallery Buttons Disabled<br/>(Endpoints return HTTP 503)"]
     CHECK -- "dbConfigured: true" --> DBOK["Community Gallery Enabled<br/>GET/POST /api/terrariums<br/>GET /api/terrariums/[id]"]
 
@@ -309,8 +318,8 @@ flowchart TD
 
     AIOK --> RL["Rate Limit (6/60s)"] --> ZOD1["GenerateSpeciesSchema"]
     ZOD1 --> LLM{"GEMINI_API_KEY?"}
-    LLM -- "Yes" --> GEM["Gemini 2.5 Flash (15s timeout)"]
-    GEM -- "Error + OPENAI_API_KEY" --> OAI["OpenAI Fallback (gpt-4o-mini)"]
+    LLM -- "Yes" --> GEM["Gemini Chain via X-goog-api-key<br/>(gemini-flash-latest -> lite -> 2.0-flash)"]
+    GEM -- "All Fail + OPENAI_API_KEY" --> OAI["OpenAI Fallback (gpt-4o-mini)"]
     LLM -- "No (OPENAI_API_KEY)" --> OAI
     GEM & OAI --> SAN["sanitizeSpeciesPreset() + SpeciesPresetSchema"]
     SAN --> RESP["200 OK { species: { id: 'custom_*', ... } }"]

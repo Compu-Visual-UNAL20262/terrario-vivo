@@ -463,7 +463,7 @@
 
       const note = document.createElement('p');
       note.className = 'hud-note ai-species-note';
-      note.textContent = 'Configura GEMINI_API_KEY en Vercel para crear especies';
+      note.textContent = 'Ejecuta "npm run dev" con GEMINI_API_KEY (.env.local / Vercel)';
       this.refs.aiSpeciesNote = note;
 
       wrap.append(btn, note);
@@ -481,6 +481,11 @@
       }
       if (aiSpeciesNote) {
         aiSpeciesNote.style.display = enabled ? 'none' : '';
+        if (!enabled) {
+          aiSpeciesNote.textContent = api && api.isAvailable
+            ? 'Configura GEMINI_API_KEY o OPENAI_API_KEY (.env.local / Vercel)'
+            : 'Ejecuta "npm run dev" con GEMINI_API_KEY (.env.local) para usar IA';
+        }
       }
     }
 
@@ -989,7 +994,7 @@
 
       const onlineNote = document.createElement('p');
       onlineNote.className = 'hud-note gallery-online-note';
-      onlineNote.textContent = 'Conecta Vercel + Neon para publicar en línea.';
+      onlineNote.textContent = 'Conecta Neon PostgreSQL (.env.local o Vercel) para publicar en línea.';
       this.refs.galleryOnlineNote = onlineNote;
 
       wrap.append(status, btn, shareBtn, exploreBtn, publishBtn, onlineNote);

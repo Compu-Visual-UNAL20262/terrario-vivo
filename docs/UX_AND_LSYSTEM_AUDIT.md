@@ -145,3 +145,11 @@ Headless measurement across `120` simulation ticks on the `960×600` canvas (`48
 | **4. Botanical Scale & Rich Incremental Render** | `public/src/lsystem/Ecosystems.js`, `public/src/lsystem/TurtleRenderer.js` | `@owner Nicolas` | **R3, R4**: Bark/foliage clusters, fern pinnae, corals, saguaro cactus (`>= 100 px`), rock lichen, subtle roots; zero `plantLayer` mutation in `drawAll()` |
 | **5. Biome Atmospheric Depth & Shadows** | `public/src/environment/EnvironmentGrid.js` | `@owner Deivid` | **R4**: Deterministic multi-layer backdrops, grass/stalactites/reef silhouettes, ambient shadows & fertilizer cues |
 | **6. Balanced Layout, Dock, Shortcuts & First-Run** | `public/src/ui/UIManager.js`, `public/style.css`, `public/sketch.js` | `@owner Ariadna`, `@owner Ángel` | **R5, R6**: `600 px`-aligned layout + quick bar, first-run scene, `Space`/`1-4`/`H`/`R`/`Esc`, tooltips, toasts, 100% test pass |
+
+---
+
+## Resolution Status & Next-Stage Handoff
+
+- **Phase 2 Implementation (Verified ✅):** All six audit remediations above are implemented and verified (`test/verify_redesign.cjs`: `65 / 65 PASS`; `forest_canopy` reaches `246 px` height / `278 px` span with `0` starved events, `arid_cactus` reaches `160 px`, corals `175–176 px`, and `canopy_competition` visibly shades understory ferns until light rotation awakens them).
+- **Local Full-Stack AI Parity (Verified ✅):** [`scripts/dev-server.mjs`](../scripts/dev-server.mjs) (`npm run dev`, verified by [`test/run_local_dev.cjs`](../test/run_local_dev.cjs) `21 / 21 PASS`) brings **AI Species Lab** and Neon Gallery execution directly to local machines alongside Vercel production.
+- **Next Milestone Action Plans:** Remaining frontend responsiveness gaps (fluid `16:10` scaling below `960 px`, mobile Bottom-Sheet drawer, direct interactive Sun Compass / Diurnal Cycle, auxin apical dominance, crown shyness, and pruning shears) are partitioned across the 4-developer sprint in [`docs/TEAM_ACTION_PLANS.md`](./TEAM_ACTION_PLANS.md).

@@ -1,83 +1,84 @@
 # Ecosystems, Species Catalog & Interactive Sandbox Guide
 
-This guide documents the biological presets in [`public/src/lsystem/Ecosystems.js`](../public/src/lsystem/Ecosystems.js), the interactive world-editing brushes in [`public/src/environment/BrushTool.js`](../public/src/environment/BrushTool.js), the real-time Cell Probe and Heatmap overlays, the three curated ecological experiments, scene serialization (`v1`), and the AI Species Synthesis workflow.
+This guide documents the v3.2 biological presets in [`public/src/lsystem/Ecosystems.js`](../public/src/lsystem/Ecosystems.js), trait-calibrated botanical morphology in [`public/src/lsystem/TurtleRenderer.js`](../public/src/lsystem/TurtleRenderer.js), interactive brushes in [`public/src/environment/BrushTool.js`](../public/src/environment/BrushTool.js), HUD ergonomics (`UIManager.js`), curated ecological experiments, scene serialization (`v1`), and the local/cloud AI Species Synthesis workflow.
 
-Related documentation: [`README.md`](../README.md) · [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md) · [`docs/AUDIT_RUBRIC_AND_ROADMAP.md`](./AUDIT_RUBRIC_AND_ROADMAP.md)
+Related documentation: [`README.md`](../README.md) · [`docs/TEAM_ACTION_PLANS.md`](./TEAM_ACTION_PLANS.md) · [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md) · [`docs/UX_AND_LSYSTEM_AUDIT.md`](./UX_AND_LSYSTEM_AUDIT.md) · [`docs/AUDIT_RUBRIC_AND_ROADMAP.md`](./AUDIT_RUBRIC_AND_ROADMAP.md)
 
 ---
 
 ## 1. Biome & Species Reference Catalog
 
-All presets follow the **Golden Rule**: they are **pure JSON data** with zero embedded functions. Behavioral execution (growth, branching, tropisms, dormancy) lives exclusively in [`LSystemEngine.js`](../public/src/lsystem/LSystemEngine.js), and visual rendering lives exclusively in [`TurtleRenderer.js`](../public/src/lsystem/TurtleRenderer.js).
+All presets follow the **Golden Rule**: they are **pure JSON data** with zero embedded functions. Formal symbol-stream grammar execution (`{F, X, +, -, [, ], &}`), differential tropisms, photosynthetic trickle, and reversible dormancy live exclusively in [`LSystemEngine.js`](../public/src/lsystem/LSystemEngine.js), while trait-aware rendering lives exclusively in [`TurtleRenderer.js`](../public/src/lsystem/TurtleRenderer.js).
 
 ### 1.1 Biome Overview
 
 | Biome ID | UI Label (Spanish) | Upper Medium (`substrateTop`) | Lower Substrate (`substrateBottom`) | Plantable Substrates | Nutrient Regeneration Rate | Ambient & Visual Identity |
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- |
-| `FOREST` | *Bosque Templado* | `AIR` | `SOIL` | `SOIL` | Moderate (`0.03 * dt * target`) | Light sky `#bfe8ff`, drifting pixel clouds, `#38c172` grass strip, `#8d491c` soil with deterministic pebbles; drifting pollen motes. |
-| `CORAL_REEF` | *Arrecife de Coral* | `WATER` (base `flowX = 0.4`, `nutrients = 0.2`) | `REEF` | `REEF`, `ROCK` | Flow-driven (`0.05 * dt * target * (0.3 + 0.7 * flowMag)`) | Turquoise water gradient (`#bae6fd → #7dd3fc`), surface caustic rays, `#fde68a` golden sand & reef rocks; rising outlined bubbles. |
-| `ARID_CAVE` | *Cueva Árida* | `AIR` | `SAND` | `SAND`, `ROCK` | Very slow (`0.006 * dt * target`) | Warm cream sky `#fef9c3`, soft desert sun, `#eab308`/`#ca8a04` layered sandstone strata & limestone outcrops; suspended golden dust. |
+| `FOREST` | *Bosque Templado* | `AIR` | `SOIL` | `SOIL` | Moderate (`0.03 * dt * target`) | 20-band sky gradient, sunlit beams tracking `lightDir`, soft pixel clouds, parallax hills & spruce horizon silhouette, `#22a65c` grass strip with tufts, layered soil with deterministic pebbles; drifting pollen motes. |
+| `CORAL_REEF` | *Arrecife de Coral* | `WATER` (base `flowX = 0.4`, `nutrients = 0.2`) | `REEF` | `REEF`, `ROCK` | Flow-driven (`0.05 * dt * target * (0.3 + 0.7 * flowMag)`) | 20-band turquoise water gradient (`_drawReef`), distant reef ridge silhouettes, solar caustics, current streaks visualizing `(flowX, flowY)`, golden seabed & calcified rocks; rising outlined bubbles. |
+| `ARID_CAVE` | *Cueva Árida* | `AIR` | `SAND` | `SAND`, `ROCK` | Very slow (`0.006 * dt * target`) | 20-band ochre twilight sky, sandstone canyon walls & distant dunes, dark cave ceiling vault with stalactites, stratified sand layers; suspended desert dust + glowing subterranean fertilizer cues. |
 
-### 1.2 Native Species Grammar & Ecological Parameters
+### 1.2 Native Species Grammar & Ecological Parameters (v3.2 Calibrated)
 
 | Parameter | `forest_pioneer` | `forest_canopy` | `coral_fan` | `coral_branch` | `arid_cactus` | `arid_lichen` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **UI Label** | *Helecho Pionero* | *Árbol de Dosel* | *Coral Abanico* | *Coral Ramificado* | *Cactus Columnar* | *Liquen Rastrero* |
 | **Biome** | `FOREST` | `FOREST` | `CORAL_REEF` | `CORAL_REEF` | `ARID_CAVE` | `ARID_CAVE` |
-| **Axiom** | `F` | `X` | `F` | `X` | `F` | `F` |
-| **Production Rules** | `F → FF+[+F-F-F]-[-F+F+F]` | `X → F[+X][-X]FX`<br/>`F → FF` | `F → F[+F][-F]` | `X → F[+X]F[-X]+X`<br/>`F → FF` | `F → FF[+F][-F]` | `F → F[+F][-F][&F]` |
-| **Branch Angle ($\theta$)** | `22°` | `25°` | `32°` | `22°` | `12°` | `42°` |
-| **Segment Length** | `8 px` | `10 px` | `8 px` | `8 px` | `10 px` | `5 px` |
-| **Max Depth (Shoot / Root)** | `4` / `2` | `7` / `4` | `6` / `0` | `6` / `0` | `5` / `4` | `4` / `0` |
-| **Branch Prob (`branchProb`)** | `0.55` | `0.70` | `0.75` | `0.60` | `0.22` | `0.80` |
-| **Min Light (`minLight`)** | `0.22` | `0.18` | `0.12` | `0.10` | `0.16` | `0.08` |
-| **Energy / Root Cost** | `0.015` / `0.020` | `0.030` / `0.025` | `0.018` / `0.000` | `0.020` / `0.000` | `0.022` / `0.030` | `0.010` / `0.000` |
-| **Growth Cadence (ticks)** | `1` | `1` | `1` | `1` | `2` | `1` |
-| **Shadow Opacity (`segmentOpacity`)** | `0.18` | `0.42` | `0.14` | `0.20` | `0.30` | `0.10` |
+| **Axiom** | `[+F][-F]F` | `X` | `F` | `X` | `X` | `F` |
+| **Production Rules** | `F → F[+&F][-&F]F` | `X → F[+X][-X]FX`<br/>`F → FF` | `F → F[+F][-F]` | `X → F[+X]F[-X]+X`<br/>`F → FF` | `X → FF[+++F--F-F][---F++F+F]FX`<br/>`F → FF` | `F → F[+F][-F][+&F]` |
+| **Branch Angle ($\theta$)** | `30°` | `33°` | `29°` | `26°` | `22°` | `48°` |
+| **Base Segment Length** | `17 px` | `27 px` | `26 px` | `23 px` | `20 px` | `13 px` |
+| **Max Depth (Shoot / Root)** | `5` / `2` | `8` / `4` | `7` / `0` | `7` / `0` | `7` / `4` | `4` / `0` |
+| **Branch Prob (`branchProb`)** | `0.70` | `0.72` | `0.84` | `0.78` | `0.65` | `0.85` |
+| **Min Light (`minLight`)** | `0.28` | `0.16` | `0.10` | `0.10` | `0.14` | `0.06` |
+| **Energy / Root Cost** | `0.014` / `0.015` | `0.022` / `0.018` | `0.014` / `0.000` | `0.016` / `0.000` | `0.018` / `0.020` | `0.008` / `0.000` |
+| **Growth Cadence (ticks)** | `2` | `1` | `2` | `2` | `2` | `2` |
+| **Shadow Opacity (`segmentOpacity`)** | `0.16` | `0.46` | `0.14` | `0.18` | `0.32` | `0.10` |
 | **Flow Alignment** | `none` | `none` | `perpendicular` | `oblique` | `none` | `none` |
 | **Anchor Substrates** | `['SOIL']` | `['SOIL']` | `['REEF', 'ROCK']` | `['REEF', 'ROCK']` | `['SAND']` | `['ROCK']` (`isAnchorable: true`) |
 | **Terminal Shape** | `leaf` | `leaf` | `polyp` | `polyp` | `flower` | `polyp` |
-| **Dominant Tropism** | Phototropism | Phototropism + Root Chemotropism | Perpendicular Current | Oblique Current | Root Chemotropism | Phototropism |
+| **Typical Measured Scale** | `~75–115 px` arched | `~246 px` tall / `~278 px` span | `~175 px` tall / `~214 px` span | `~176 px` tall | `~160 px` tall | `~34+ px` rock spread |
 
-### 1.3 Species Color Palettes & Terminal Ornaments
+### 1.3 Species Color Palettes & Trait-Aware Botanical Rendering (`TurtleRenderer.js`)
 
-| Species ID | Stem (`colorStem`) | Leaf / Upper (`colorLeaf`) | Root (`colorRoot`) | Terminal (`colorTerminal`) | Terminal Geometry (`TurtleRenderer._drawTerminal`) |
+| Species ID | Stem (`colorStem`) | Leaf / Upper (`colorLeaf`) | Root (`colorRoot`) | Terminal (`colorTerminal`) | Trait-Aware Botanical Rendering (`TurtleRenderer.buildGeometry`) |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `forest_pioneer` | `#22c55e` | `#4ade80` | `#f59e0b` | `#86efac` | `leaf` — `9 × 5 px` rotated ellipse aligned with segment heading. |
-| `forest_canopy` | `#166534` | `#22c55e` | `#f59e0b` | `#4ade80` | `leaf` — `9 × 5 px` rotated ellipse; dark trunk blends toward bright foliage by depth. |
-| `coral_fan` | `#f43f5e` | `#fb7185` | `#be185d` | `#fda4af` | `polyp` — `6 px` outlined coral polyp with `2 px` white specular dot. |
-| `coral_branch` | `#f59e0b` | `#fbbf24` | `#b45309` | `#fcd34d` | `polyp` — `6 px` outlined amber polyp with `2 px` white specular dot. |
-| `arid_cactus` | `#15803d` | `#22c55e` | `#f59e0b` | `#fda4af` | `flower` — 5 radial petals (`r = 4 px`) surrounding a `#facc15` yellow center. |
-| `arid_lichen` | `#14b8a6` | `#a3e635` | `#0f766e` | `#bef264` | `polyp` — compact teal-to-lime spore nodes clinging to rocky outcrops. |
+| `forest_pioneer` | `#15803d` | `#22c55e` | `#b45309` | `#86efac` | Outlined rachis stem with **3 pairs of lateral pinnae leaflets** (`_drawFernFrondSegment`) along every aerial segment plus terminal apical frond leaflet. |
+| `forest_canopy` | `#6b4226` | `#22c55e` | `#92400e` | `#86efac` | Tapering `#6b4226` woody bark trunk (`12.2 px` base) with light/shadow ridges (`_drawWoodyBranch`) and 3-tone leafy clusters (`_drawFoliageCluster`) on upper boughs (`depth >= 3`) & tips. |
+| `coral_fan` | `#e11d48` | `#fb7185` | `#be185d` | `#ffe4e6` | Reticulated rose-crimson gorgonian mesh (`_drawCoralFanSegment`) with cross-fibrils and specular white-dotted polyps along mid/outer ribs. |
+| `coral_branch` | `#d97706` | `#fbbf24` | `#b45309` | `#fef08a` | Thick amber staghorn limbs (`9.4 px` base) with calcified upper ridge highlight and glowing pale `#fef08a` axial corallite growth tips. |
+| `arid_cactus` | `#15803d` | `#22c55e` | `#b45309` | `#fb7185` | Plump columnar green saguaro stems (`9.5–13.8 px` wide) with vertical rib highlights/shadows, pixel spines (`#451a03`), upward-elbowing lateral arms, and 5-petal rose blossoms (`#facc15` center). |
+| `arid_lichen` | `#0d9488` | `#84cc16` | `#0f766e` | `#d9f99d` | Low crustose/foliose teal stems studded with `#84cc16` thallus lobes and `#d9f99d` lime apothecia nodules hugging `ROCK` outcrops. |
+
+> **Roots & Custom AI Species:** Roots render as subtle, semi-transparent `0.8–2.0 px` warm earth filaments (`rgba(rootHex, 0.72)`) rather than bright neon blocks. Any AI-generated `custom_*` species automatically inherits woody bark, 3-tone leaf clusters, polyp fans, or succulent flowers based on its `terminal`, `flowAlignment`, and `maxDepth` traits.
 
 ### 1.4 Ecological Contrasts Inside Each Biome
 
-- **Temperate Forest (`FOREST`):** `forest_pioneer` requires less energy (`0.015`), stays compact (`maxDepth: 4`), and needs brighter sunlight (`minLight: 0.22`). `forest_canopy` invests heavily in deep roots (`rootDepth: 4`) and dense shading (`segmentOpacity: 0.42`), eventually shading neighboring pioneer ferns into reversible `DORMANT` state unless the sun angle shifts.
-- **Coral Reef (`CORAL_REEF`):** Both corals have `rootDepth: 0` and absorb dissolved nutrients directly from `WATER` cells at their growing tips. Under horizontal flow, `coral_fan` aligns **perpendicular** to the current to maximize filter-feeding cross-section, while `coral_branch` grows **obliquely** (60% upward, 40% downstream).
-- **Arid Cave (`ARID_CAVE`):** `arid_cactus` grows slowly (`growthIntervalTicks: 2`), branches rarely (`branchProb: 0.22`), and extends deep chemotropic roots (`rootDepth: 4`) toward underground fertilizer pockets in nutrient-poor sand. `arid_lichen` requires almost no light (`minLight: 0.08`) or energy (`0.01`), omits roots, and colonizes rock outcrops (`ROCK`).
+- **Temperate Forest (`FOREST`):** `forest_canopy` builds wide woody crowns (`~246–278 px`) whose upper foliage (`depth >= 3`, `segmentOpacity: 0.46`) casts real shadow cones onto `SOIL` below, placing understory `forest_pioneer` ferns into reversible `DORMANT` state until angled sunlight (`VECTOR`) reaches them. Continuous pumping via `plant.rootNodes` sustains large canopy crowns in fertile soil.
+- **Coral Reef (`CORAL_REEF`):** Both corals omit roots (`rootDepth = 0`) and extract dissolved nutrients directly from flowing `WATER` cells. `coral_fan` aligns cleanly perpendicular (`84%` measured vertical-normal alignment) to cross-feed, while `coral_branch` grows obliquely downstream.
+- **Arid Cave (`ARID_CAVE`):** `arid_cactus` extends chemotropic roots (`rootDepth = 4`) bending visibly toward buried fertilizer pockets while tall ribbed stems hold reserves in slow-regenerating sand; `arid_lichen` colonizes high-edge `ROCK` outcrops under extreme shade (`minLight: 0.06`).
 
 ---
 
-## 2. Interactive Brushes, Heatmap & Cell Probe
+## 2. Interactive Brushes, HUD Layout, Shortcuts & Cell Probe
 
 Pointer input is strictly filtered by [`public/sketch.js`](../public/sketch.js) (`_eventOnCanvas(event) && _mouseInsideCanvas()`) and delegated to [`BrushTool`](../public/src/environment/BrushTool.js).
 
-### 2.1 Brush Tools (`CONFIG.TOOLS`)
+### 2.1 Brush Tools (`CONFIG.TOOLS`) & Keyboard Shortcuts
 
-| Tool ID | HUD Button | Interaction Mode | Grid & Simulation Effect | Visual Cursor & Feedback |
-| :--- | :--- | :--- | :--- | :--- |
-| `SEED` | `🌰 Semilla` | Single click (`onPointerDown`) | Calls `simEngine.spawnPlant(x, y, appState.activeSpeciesId)` using **vertical substrate auto-snap** (`EnvironmentGrid.findPlantableSurface`): clicking in `AIR`/`WATER` drops vertically to the first unobstructed plantable substrate cell; clicking inside substrate snaps to that column's top surface. Returns `null` if no valid substrate exists or `MAX_PLANTS (50)` is reached. | Pointer reticle + dashed vertical drop guide + green `#4ade80` surface landing marker (or red `X` if column is unplantable). Emits biome-specific burst particles (`emitSeedPlant`). |
-| `OBSTACLE` | `🪨 Obstáculo` | Click + continuous drag (`radius = 2` cells) | Marks circular neighborhood (`dx² + dy² <= 5`) via `envGrid.paintObstacle(ix, iy, true)`: sets `isObstacle = true`, `opacity = 1.0`, `substrateType = 'ROCK'`, and `isAnchorable = true` in `CORAL_REEF` / `ARID_CAVE`. Immediately calls `envGrid.recomputeLight()` to cast shadows. | Translucent gray circular preview (`50 px` diameter) + rock shard particles (`emitBrushEffect`). |
-| `FERTILIZER` | `💧 Fertilizar` | Click + continuous drag (`radius = 2` cells) | Applies soft radial nutrient falloff (`0.3 * max(0, 1 - d / 3)`) via `envGrid.addNutrients()` on non-obstacle `SOIL`, `SAND`, or `WATER` cells. | Translucent green circular preview + green/yellow sparkle particles (`emitBrushEffect`). |
-| `VECTOR` | `🧭 Vector` | Click-drag-release (`onPointerUp`) | Computes normalized drag delta `vx = clamp((x2 - x1)/100, -1, 1)`, `vy = clamp((y2 - y1)/100, -1, 1)` (ignored if `< 0.01`). In `CORAL_REEF`, writes `(vx, vy)` to every `WATER` cell (`setFlowVector`). In `FOREST` / `ARID_CAVE`, rotates the global sun direction (`setLightDirection(vx, vy \|\| 1)`), immediately recomputing diagonal shadows and awakening shaded apices. | Outlined `#facc15` drag arrow + persistent top-right corner badge displaying the active *Sol* or *Corriente* vector. |
+| Tool ID | Quick Bar / HUD Button | Key | Interaction Mode | Grid & Simulation Effect | Visual Cursor & Feedback |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| `SEED` | `🌰 Semilla` | `1` | Single click (`onPointerDown`) | Calls `simEngine.spawnPlant(x, y, appState.activeSpeciesId)` using **vertical substrate auto-snap** (`findPlantableSurface`). Caps at `MAX_PLANTS (50)`. | Reticle + dashed drop line + green `#4ade80` landing dot (or red `X` on unplantable columns); biome burst particles. |
+| `OBSTACLE` | `🪨 Obstáculo` | `2` | Click + drag (`radius = 2`) | Marks circular neighborhood via `paintObstacle(ix, iy, true)` (`isObstacle = true`, `opacity = 1.0`, `substrateType = 'ROCK'`, anchorable in reef/cave) and calls `recomputeLight()`. | Gray `50 px` circular preview + rock shard particles. |
+| `FERTILIZER` | `💧 Fertilizar` | `3` | Click + drag (`radius = 2`) | Applies soft radial nutrient falloff (`0.3 * max(0, 1 - d / 3)`) on `SOIL`, `SAND`, or `WATER` cells; triggers subtle cyan/emerald substrate glow. | Green `50 px` preview + green/yellow sparkle particles. |
+| `VECTOR` | `🧭 Vector` | `4` | Click-drag-release | Sets marine flow `(vx, vy)` across all `WATER` cells in `CORAL_REEF`, or rotates global sunlight `(vx, max(0.38, vy))` in terrestrial biomes, immediately updating diagonal ray-marching shadows and waking shaded apices. | Outlined `#facc15` drag arrow + corner vector readout (`Sol` / `Corriente`). |
+| — | `▶️/⏸️` · `Heatmap` · `Reiniciar` · `Esc` | `Space` / `H` / `R` / `Esc` | Global hotkeys (ignored inside `<input>` / `<textarea>` / `<select>`) | `Space` toggles Play/Pause, `H` toggles Nutrient/Shadow Heatmap overlay, `R` resets active biome, `Esc` closes open modals. | Synchronized Quick Bar buttons (`#quick-bar`) + non-intrusive Neo-Brutalist toast notifications. |
 
-### 2.2 Heatmap Overlay & Real-Time Cell Probe
+### 2.2 Balanced HUD Layout, Heatmap & Real-Time Cell Probe
 
-- **Heatmap Toggle (`appState.showHeatmap`):** Drawn between terrain and plants (`EnvironmentGrid.drawHeatmap()`). Overlays magenta tiles (`rgb(190, 24, 93)`) proportional to `cell.nutrients` (`> 0.02`) and translucent slate shadow veils (`rgb(30, 41, 59)`) where `cell.light < 0.85`, accompanied by an in-canvas legend (*Nutrientes* / *Sombra (menos luz)*).
-- **Real-Time Cell Probe (`UIManager.updateProbe(mouseX, mouseY)`):** Updated every frame from `sketch.js`. Displays the live values of the `10 × 10 px` cell directly beneath the cursor inside the Metrics card:
-  - **`Sustrato`**: Effective substrate enum (`AIR`, `WATER`, `SOIL`, `SAND`, `REEF`, or `ROCK` when `cell.isObstacle` is true).
-  - **`Luz`**: Transmitted light intensity formatted as an integer percentage (`0%–100%`).
-  - **`Nutrientes`**: Available nutrient concentration formatted as an integer percentage (`0%–100%`).
+- **Aligned `600 px` Stage + Under-Canvas Quick Dock:** `#hud-root` matches the `600 px` canvas height cleanly via a sticky 2-tab switcher (`🎛️ Control` vs. `🧬 Gramática & Info`), keeping sliders (`Velocidad`, `Tropismo`, `Nutrientes` with tooltips), Metrics + Cell Probe, Grammar Inspector badges (with explanatory tooltips), Experiments, and Gallery accessible without vertical sidebar overflow. The under-canvas **Quick Control Bar** keeps `Play/Pause`, `Step`, `Reset`, Brushes `1–4`, `Heatmap`, and 1-click Experiments visible at all times.
+- **First-Run Living Welcome Scene (`sketch.js`):** Opening the root URL without `#scene=` or `?id=` automatically boots `canopy_competition`, pre-steps `4` initial ticks so saplings and ferns visibly sprout on frame 1, and displays a Neo-Brutalist welcome toast.
+- **Heatmap & Cell Probe (`updateProbe`):** `drawHeatmap()` renders magenta nutrient saturation + slate shadow veils; `updateProbe(mouseX, mouseY)` updates live `Sustrato`, `Luz` (`0%–100%`), and `Nutrientes` (`0%–100%`) beneath the pointer.
 
 ---
 
@@ -85,47 +86,20 @@ Pointer input is strictly filtered by [`public/sketch.js`](../public/sketch.js) 
 
 ### 3.1 Curated Ecological Experiments (`SimulationEngine.EXPERIMENTS`)
 
-One-click scenarios defined in `SimulationEngine._buildExperiment(id)` showcase core ecological behaviors immediately via `loadExperiment(id) -> importScene(payload)`:
-
 | Experiment ID | HUD Label | Biome | Environmental Setup | Seeded Species | Ecological Phenomenon Demonstrated |
 | :--- | :--- | :---: | :--- | :--- | :--- |
-| `canopy_competition` | `1. Competencia de Dosel` | `FOREST` | Angled sunlight `lightDir = [0.25, 0.96]`, unobstructed soil. | 2× `forest_canopy` (`x = 260, 700`) + 3× `forest_pioneer` (`x = 420, 540, 820`). | Tall canopy trees accumulate shadow opacity (`0.42`), forcing understory pioneer ferns into reversible shade dormancy (`DORMANT`). Rotating the sun with `VECTOR` re-awakens them. |
-| `reef_current` | `2. Corriente Marina` | `CORAL_REEF` | 2 seabed rock outcrops (`r = 3` at cols `22` & `74`) + uniform marine current `flow = [0.85, -0.05]` across all `WATER` cells. | 2× `coral_fan` (cols `30, 42`) + 2× `coral_branch` (cols `58, 68`). | Contrasting flow-response morphologies: perpendicular sea fans vs. oblique branching corals absorbing dissolved nutrients from moving water. |
-| `arid_oasis` | `3. Oasis Subterráneo` | `ARID_CAVE` | 2 surface rock outcrops (`r = 2` at cols `20` & `76`) + saturated underground nutrient pockets (`nutrients = 1.0`, rows `50..59`, `dx = +3..+6` cells right of each cactus). | 2× `arid_lichen` (cols `20, 76`) + 2× `arid_cactus` (cols `42, 60`). | Asymmetric root chemotropism (cactus roots curving rightward toward buried fertilizer pockets) alongside rock-dwelling low-light lichens. |
+| `canopy_competition` | `1. Competencia de Dosel` | `FOREST` | Angled sunlight `lightDir = [0.28, 0.96]`, healthy open soil. | 2× `forest_canopy` (`x = 250, 640`) + 3× `forest_pioneer` (`x = 320, 475, 710`: two positioned in down-sun understory shade, one in sunlit central clearing). | Wide woody crowns accumulate foliage shade (`segmentOpacity = 0.46` + crown clusters), forcing understory ferns into reversible `DORMANT` state until `VECTOR` rotates the sun. |
+| `reef_current` | `2. Corriente Marina` | `CORAL_REEF` | 2 seabed rock outcrops (`r = 3` at cols `22` & `74`) + uniform current `flow = [0.85, -0.05]`. | 2× `coral_fan` (`cols 30, 42`) + 2× `coral_branch` (`cols 58, 68`). | Perpendicular gorgonian sea fans (`>= 80%` normal alignment) contrasting with obliquely leaning staghorn corals in nutrient-carrying flow. |
+| `arid_oasis` | `3. Oasis Subterráneo` | `ARID_CAVE` | 2 emerged `ROCK` outcrops (`r = 2` at cols `20` & `76`) + underground nutrient pockets (`nutrients = 1.0`, rows `50..59`, `dx = +3..+6` right of cacti). | 2× `arid_lichen` (anchored on rock at cols `20, 76`) + 2× `arid_cactus` (`cols 42, 60`). | Asymmetric root chemotropism (ribbed saguaro roots bending rightward toward buried fertilizer) paired with rock-encrusting crustose lichens. |
 
 ### 3.2 Scene Serialization (`v1`) & URL Sharing
 
-`SimulationEngine.exportScene()` produces a compact, deterministic **`v1` JSON payload** storing only seed coordinates, environmental overrides, and any custom AI species definitions referenced by active plants (growth regenerates procedurally upon import to keep payload size well under the `35 KB` API limit):
+`SimulationEngine.exportScene()` produces a compact `v1` JSON payload (`< 35 KB` limit) preserving seed positions, environmental overrides, and referenced `customSpecies` across JSON export, `#scene=<base64url>` hashes, and `?id=<nanoid>` Neon PostgreSQL gallery permalinks.
 
-```json
-{
-  "version": 1,
-  "biomeId": "FOREST",
-  "environment": {
-    "biomeId": "FOREST",
-    "obstacles": [[22, 49]],
-    "nutrients": [[45, 52, 1]],
-    "flows": [],
-    "lightDir": [0.25, 0.96]
-  },
-  "seeds": [
-    { "x": 260, "y": 480, "speciesId": "forest_canopy" },
-    { "x": 420, "y": 480, "speciesId": "custom_a1b2c3" }
-  ],
-  "customSpecies": [
-    { "id": "custom_a1b2c3", "biomeId": "FOREST", "label": "Sauce IA", "...": "..." }
-  ]
-}
-```
+### 3.3 AI Species Lab Pipeline (`custom_*` — Local & Production)
 
-- **Serverless `#scene=` URL Codec (`UIManager.encodeScene` / `UIManager.decodeScene`):** Encodes the `v1` JSON string into UTF-8 safe **base64url** (replacing `+` with `-`, `/` with `_`, stripping trailing `=`). On startup, `sketch.js` inspects `window.location.hash` for `#scene=<encoded>` and automatically imports the scene without requiring any backend.
-- **Database `?id=` Permalinks:** When the Community Gallery backend is connected, loading or publishing a terrarium updates/generates `?id=<nanoid>` links. On startup (if no `#scene=` hash took precedence), `sketch.js` fetches `GET /api/terrariums/:id` via `ApiClient.getTerrarium(id)` and calls `simEngine.importScene(data.sceneData)`.
+When `GET /api/health` reports `features.aiSpecies: true`—either locally via [`scripts/dev-server.mjs`](../scripts/dev-server.mjs) (`npm run dev` with `.env.local`/`.env`, or offline via `npm run dev:ai-mock`) or in production on Vercel—**✨ Crear especie con IA** unlocks:
 
-### 3.3 AI Species Lab Pipeline (`custom_*`)
-
-When `GET /api/health` reports `features.aiSpecies: true`, the **✨ Crear especie con IA** modal unlocks in the HUD:
-
-1. **Prompt & Inspiration Chips:** Users describe a custom organism (`3..240` characters) for the currently active biome or pick one of three biome-tailored inspiration chips.
-2. **Serverless Synthesis (`POST /api/generate-species`):** Rate-limited to `6 req / 60s` per IP. Calls **Gemini 2.5 Flash** (JSON mode, 15s timeout) with automatic fallback to **OpenAI** (`gpt-4o-mini`), then passes raw JSON through `sanitizeSpeciesPreset(raw, biomeId)` and `SpeciesPresetSchema`.
-3. **Registration & Runtime Integration:** The backend returns `{ species }` with `id: "custom_" + nanoid(6)`. `UIManager` invokes `Ecosystems.registerCustomSpecies(biomeId, species)`—which enforces `branchDepth === maxDepth`, forces `rootDepth = 0` in `CORAL_REEF`, populates `anchorSubstrates`, marks `isCustom: true`, and freezes the preset—then selects the new species, updates the Live Grammar Inspector, and arms the `SEED` brush.
-4. **Full Round-Trip Persistence:** Custom species used in a terrarium are embedded inside `exportScene().customSpecies` and re-registered automatically by `importScene(payload)` before re-seeding, ensuring custom AI species survive JSON exports, `#scene=` links, and Neon PostgreSQL gallery saves.
+1. **Prompt & Inspiration Chips:** Users describe an organism (`3..240` characters) or select biome-tailored inspiration chips inside `#ai-species-modal`.
+2. **LLM Synthesis (`POST /api/generate-species`):** Rate-limited (`6 req / 60s`), validated (`GenerateSpeciesSchema`), dispatched across the ordered Gemini model chain (`gemini-flash-latest` $\rightarrow$ `gemini-flash-lite-latest` $\rightarrow$ `gemini-2.0-flash` via `X-goog-api-key`) with automatic OpenAI (`gpt-4o-mini`) fallback, and bounded by `sanitizeSpeciesPreset()` + `SpeciesPresetSchema.strict()`.
+3. **Runtime Execution & Round-Trip:** Registered via `Ecosystems.registerCustomSpecies(biomeId, species)`, immediately executed faithfully by `LSystemEngine`'s formal `{F,X,+,-,[,],&}` interpreter and rendered via trait-calibrated geometry in `TurtleRenderer`, surviving full `exportScene()` / `importScene()` round-trips.
