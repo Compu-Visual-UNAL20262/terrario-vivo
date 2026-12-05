@@ -15,6 +15,25 @@
   --radius: 6px;
   --shadow: 3px 3px 0px var(--ink);
   --shadow-btn: 2px 2px 0px var(--ink);
+
+  /* Spacing scale (Neo-Brutalist Botanical 2.0) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 18px;
+
+  /* Logical canvas size; the displayed size scales fluidly at 16:10. */
+  --canvas-max-w: 960px;
+  --canvas-ratio: 16 / 10;
+
+  /* Biome accent trim (overridden by body[data-biome]); defaults to ink = no visual change. */
+  --biome-trim: var(--ink);
+
+  /* Keyboard focus ring */
+  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--ink);
+
+  /* Minimum touch target (WCAG 2.5.5 / Apple HIG) */
+  --touch-min: 44px;
 }
 
 * {
@@ -50,8 +69,9 @@ body {
 #canvas-root {
   grid-area: canvas;
   position: relative;
-  width: 960px;
-  height: 600px;
+  width: 100%;
+  max-width: var(--canvas-max-w);
+  aspect-ratio: var(--canvas-ratio);
   border: 2px solid var(--ink);
   border-radius: var(--radius);
   overflow: hidden;
@@ -59,8 +79,17 @@ body {
   box-shadow: var(--shadow);
 }
 
+/* p5 writes inline width/height (960x600px) on the <canvas>; override them so
+   the drawing buffer stays 960x600 while the displayed box scales with the
+   container. sketch.js `_toLogicalCoords()` maps pointer events back to 960x600. */
 #canvas-root canvas {
   display: block;
+  width: 100% !important;
+  height: auto !important;
+  touch-action: none;            /* finger drags paint/plant/prune instead of scrolling */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Sidebar HUD panel — aligned to the exact 600px height of #canvas-root */
@@ -949,27 +978,271 @@ input[type="range"] {
   background: var(--accent);
 }
 
-/* Responsive: stack canvas, quick bar, and HUD cleanly on narrow viewports. */
-@media (max-width: 1340px) {
+/* =========================================================================
+   Responsive architecture — Neo-Brutalist Botanical 2.0 (feat/farid-frontend-ux)
+   - Desktop >= 1360px : base rules above (960x600 stage + 332px HUD), untouched.
+   - Compact desktop 1280-1359px : same side-by-side layout, the canvas shrinks
+     and the HUD matches its height.
+   - Tablet 768-1279px : stacked canvas / quick bar / 2-column HUD card grid.
+   - Mobile < 768px : sticky canvas, horizontally scrollable quick bar,
+     single-column HUD, bottom-sheet modals.
+   Pointer accuracy at any displayed size is handled by `_toLogicalCoords()`
+   in sketch.js (display CSS box -> 960x600 logical pixels).
+   ========================================================================= */
+
+/* Keyboard focus ring (mouse clicks do not trigger :focus-visible). */
+:where(button, select, input, textarea, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+/* Biome accent trim. Activates only when UIManager sets
+   document.body.dataset.biome (contract with Ariadna); no-op otherwise. */
+body[data-biome="FOREST"] { --biome-trim: #15803d; }
+body[data-biome="CORAL_REEF"] { --biome-trim: #e11d48; }
+body[data-biome="ARID_CAVE"] { --biome-trim: #b45309; }
+
+body[data-biome] .hud-section,
+body[data-biome] .quick-bar {
+  border-top-width: 4px;
+  border-top-color: var(--biome-trim);
+}
+
+/* ---------- Compact desktop: keep side-by-side, let the canvas shrink ---------- */
+@media (min-width: 1280px) and (max-width: 1359.98px) {
   #app-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, var(--canvas-max-w)) 332px;
+    grid-template-rows: auto auto;
+    padding: var(--space-4) var(--space-3);
+  }
+
+  /* `contain: size` removes the HUD's intrinsic height so the grid row is
+     sized by the canvas alone; the HUD then stretches to that height and scrolls. */
+  #hud-root {
+    height: auto;
+    max-height: none;
+    contain: size;
+    align-self: stretch;
+  }
+
+  .quick-bar {
+    width: 100%;
+  }
+}
+
+/* ---------- Tablet and below: stacked layout ---------- */
+@media (max-width: 1279.98px) {
+  #app-layout {
+    grid-template-columns: minmax(0, var(--canvas-max-w));
     grid-template-rows: auto auto auto;
     grid-template-areas:
       "canvas"
       "dock"
       "hud";
-    justify-items: center;
+    justify-content: center;
+    align-content: start;
+    gap: var(--space-3);
+    padding: var(--space-3);
   }
 
   .quick-bar {
-    width: 960px;
-    max-width: 100%;
+    width: 100%;
+  }
+
+  /* HUD becomes a 2-column card grid so sliders and telemetry sit side by side. */
+  #hud-root {
+    width: 100%;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: var(--space-3);
+    padding: 0 4px 4px 0;
+  }
+
+  .hud-tabs {
+    grid-column: 1 / -1;
+    position: static;
+  }
+}
+
+/* ---------- Mobile: touch-first terrarium mode ---------- */
+@media (max-width: 767.98px) {
+  #app-layout {
+    gap: var(--space-2);
+    padding: var(--space-2);
+    padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Canvas stays visible while scrolling through controls. Its width is
+     capped so it never takes more than ~60% of the viewport height
+     (matters in landscape phones). */
+  #canvas-root {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 30;
+    justify-self: center;
+    max-width: min(100%, calc(60vh * 16 / 10));
+    max-width: min(100%, calc(60dvh * 16 / 10));
+    box-shadow: var(--shadow-btn);
+  }
+
+  /* Quick bar: one thumb-scrollable row instead of wrapping into a tall block. */
+  .quick-bar {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+    gap: var(--space-2);
+    padding: 6px 8px;
+  }
+
+  .qb-group {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    scroll-snap-align: start;
+  }
+
+  .qb-group + .qb-group {
+    padding-left: var(--space-2);
+    border-left: 2px dashed var(--ink);
+  }
+
+  .qb-btn {
+    white-space: nowrap;
   }
 
   #hud-root {
-    width: 960px;
-    max-width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  /* 16px inputs stop iOS Safari from zooming the page on focus. */
+  select,
+  input,
+  textarea,
+  .ai-textarea,
+  .gallery-input {
+    font-size: 16px;
+  }
+
+  .terrario-toast {
+    right: 8px;
+    bottom: 8px;
+    font-size: 11px;
+    padding: 6px 9px;
+  }
+
+  /* Modals become bottom sheets that leave room for the virtual keyboard. */
+  .gallery-overlay,
+  .ai-overlay {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .gallery-modal,
+  .ai-modal {
+    width: 100%;
+    max-height: 92vh;
+    max-height: 92dvh;
+    border-radius: 12px 12px 0 0;
+    border-bottom: none;
+    box-shadow: 0 -4px 0 var(--ink);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .gallery-header,
+  .ai-header {
+    padding: 10px 12px;
+  }
+
+  .gallery-title,
+  .ai-title {
+    font-size: 16px;
+  }
+
+  .gallery-tabs {
+    padding: 10px 12px 0;
+  }
+
+  .gallery-body,
+  .ai-body {
+    padding: var(--space-3);
+  }
+
+  .gallery-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+  }
+
+  .gallery-preview {
+    width: 100%;
     height: auto;
-    max-height: none;
+    aspect-ratio: 16 / 10;
+  }
+}
+
+/* ---------- Short landscape screens (phones turned sideways) ---------- */
+/* Keep the whole terrarium inside the viewport height. */
+@media (orientation: landscape) and (max-height: 540px) {
+  #canvas-root {
+    justify-self: center;
+    max-width: min(100%, calc(86vh * 16 / 10));
+    max-width: min(100%, calc(86dvh * 16 / 10));
+  }
+}
+
+/* ---------- Touch ergonomics (any width, e.g. tablets and touch laptops) ---------- */
+@media (pointer: coarse) {
+  .hud-btn,
+  .qb-btn,
+  .hud-tab-btn,
+  select,
+  .gallery-tab,
+  .gallery-filter,
+  .ai-chip {
+    min-height: var(--touch-min);
+  }
+
+  .gallery-close,
+  .ai-close {
+    width: var(--touch-min);
+    height: var(--touch-min);
+  }
+
+  .hud-check input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+  }
+
+  input[type="range"] {
+    min-height: var(--touch-min);
+  }
+
+  /* No physical keyboard on most touch devices: hide shortcut hints. */
+  .qb-btn kbd {
+    display: none;
+  }
+
+  /* Hover states stick after a tap on touch screens. */
+  .hud-btn:hover {
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-btn,
+  .hud-btn:active,
+  .ai-chip:active,
+  .gallery-close:active,
+  .ai-close:active {
+    transition: none;
+    transform: none;
   }
 }
