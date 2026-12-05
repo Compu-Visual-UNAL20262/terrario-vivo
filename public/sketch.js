@@ -57,6 +57,7 @@ function setup() {
 
   // --- HUD ---
   uiManager.build();
+  _setupTheaterMode();
 
   // --- Automatic scene load from URL hash (#scene=...) ---
   let loadedFromHash = false;
@@ -156,6 +157,145 @@ function _syncCanvasCssVars() {
   if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
   root.style.setProperty('--canvas-max-w', CONFIG.CANVAS_WIDTH + 'px');
   root.style.setProperty('--canvas-aspect', String(CONFIG.CANVAS_WIDTH / CONFIG.CANVAS_HEIGHT));
+}
+
+// --- Theater / fullscreen mode (Farid) ---------------------------------------
+// The terrarium fills the screen; the quick bar floats at the bottom and the HUD
+// becomes a hideable floating panel. Pure DOM + CSS classes on <body>:
+//   body.is-theater            theater layout active
+//   body.theater-hud-open      floating HUD panel visible
+//   body.theater-bar-hidden    floating quick bar hidden
+// The Fullscreen API is used when available (best effort); browsers without it
+// (e.g. iPhone Safari) still get the CSS-only theater layout.
+const theater = { active: false, hudOpen: false, barHidden: false, usedFullscreen: false, els: null };
+
+/** Builds the quick-bar toggle, the floating theater dock and the [F] shortcut. */
+function _setupTheaterMode() {
+  try {
+    if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
+    const mkBtn = (label, title, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'hud-btn qb-btn';
+      b.innerHTML = label;
+      b.title = title;
+      b.addEventListener && b.addEventListener('click', onClick);
+      return b;
+    };
+
+    // Quick-bar entry point.
+    const enterBtn = mkBtn('⛶ Pantalla completa <kbd>F</kbd>', 'Ver el terrario en pantalla completa [F]', () => toggleTheater());
+    enterBtn.classList && enterBtn.classList.add('theater-toggle');
+    const bar = document.querySelector ? document.querySelector('.quick-bar') : null;
+    if (bar && bar.appendChild) {
+      const grp = document.createElement('div');
+      grp.className = 'qb-group qb-view';
+      grp.appendChild(enterBtn);
+      bar.appendChild(grp);
+    }
+
+    // Floating dock shown only in theater mode.
+    const dock = document.createElement('div');
+    dock.className = 'theater-dock';
+    dock.setAttribute && dock.setAttribute('role', 'toolbar');
+    dock.setAttribute && dock.setAttribute('aria-label', 'Controles de pantalla completa');
+    const hudBtn = mkBtn('🎛️ Panel', 'Mostrar u ocultar el panel de controles', () => _setTheaterHud(!theater.hudOpen));
+    const barBtn = mkBtn('🧰 Barra', 'Mostrar u ocultar la barra de herramientas', () => _setTheaterBar(!theater.barHidden));
+    const exitBtn = mkBtn('✕ Salir <kbd>F</kbd>', 'Salir de pantalla completa [F]', () => toggleTheater(false));
+    exitBtn.classList && exitBtn.classList.add('danger');
+    [hudBtn, barBtn, exitBtn].forEach((b) => dock.appendChild(b));
+    document.body.appendChild(dock);
+    theater.els = { enterBtn, hudBtn, barBtn, exitBtn };
+
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('keydown', _onTheaterKey);
+    }
+    if (document.addEventListener) {
+      document.addEventListener('fullscreenchange', () => {
+        if (document.fullscreenElement) {
+          theater.usedFullscreen = true;
+        } else if (theater.active && theater.usedFullscreen) {
+          toggleTheater(false); // user left native fullscreen (Esc / system gesture)
+        }
+      });
+    }
+    _syncTheaterUi();
+  } catch (e) {
+    console.warn('[sketch] modo pantalla completa no disponible:', e);
+  }
+}
+
+/** Enters/leaves theater mode. @param {boolean} [force] */
+function toggleTheater(force) {
+  const on = typeof force === 'boolean' ? force : !theater.active;
+  if (on === theater.active) return theater.active;
+  theater.active = on;
+  theater.hudOpen = false;
+  theater.barHidden = false;
+  if (!on) theater.usedFullscreen = false;
+  const de = document.documentElement;
+  try {
+    if (on && de && de.requestFullscreen && !document.fullscreenElement) {
+      const p = de.requestFullscreen({ navigationUI: 'hide' });
+      if (p && p.catch) p.catch(() => {}); // denied / unsupported -> CSS-only theater
+    } else if (!on && document.fullscreenElement && document.exitFullscreen) {
+      const p = document.exitFullscreen();
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (_) { /* CSS-only fallback */ }
+  _syncTheaterUi();
+  return theater.active;
+}
+
+function _setTheaterHud(open) {
+  theater.hudOpen = Boolean(open) && theater.active;
+  _syncTheaterUi();
+}
+
+function _setTheaterBar(hidden) {
+  theater.barHidden = Boolean(hidden) && theater.active;
+  _syncTheaterUi();
+}
+
+function _syncTheaterUi() {
+  const body = document.body;
+  if (!body || !body.classList) return;
+  body.classList.toggle('is-theater', theater.active);
+  body.classList.toggle('theater-hud-open', theater.active && theater.hudOpen);
+  body.classList.toggle('theater-bar-hidden', theater.active && theater.barHidden);
+  const els = theater.els;
+  if (!els) return;
+  const press = (b, v) => {
+    if (!b) return;
+    b.classList && b.classList.toggle('active', v);
+    b.setAttribute && b.setAttribute('aria-pressed', String(v));
+  };
+  press(els.enterBtn, theater.active);
+  els.enterBtn.innerHTML = theater.active ? '✕ Salir <kbd>F</kbd>' : '⛶ Pantalla completa <kbd>F</kbd>';
+  press(els.hudBtn, theater.hudOpen);
+  press(els.barBtn, !theater.barHidden);
+}
+
+/** [F] toggles theater mode; [Esc] leaves it (unless a modal is open). */
+function _onTheaterKey(e) {
+  if (!e || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target || {};
+  const tag = String(t.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+  const key = e.key || '';
+  if (key === 'f' || key === 'F') {
+    if (e.preventDefault) e.preventDefault();
+    toggleTheater();
+  } else if (key === 'Escape' && theater.active && !theater.usedFullscreen && !_modalOpen()) {
+    toggleTheater(false);
+  }
+}
+
+function _modalOpen() {
+  if (!document.querySelectorAll) return false;
+  return [...document.querySelectorAll('.ai-overlay, .gallery-overlay')].some(
+    (el) => el.style && el.style.display !== 'none'
+  );
 }
 
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
