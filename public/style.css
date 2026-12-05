@@ -1414,3 +1414,443 @@ body.is-theater .theater-dock {
     text-align: center;
   }
 }
+
+/* =========================================================================
+   Pixel HUD prototype (exp/farid-pixel-hud) — everything under body.pixel-hud
+   Full-bleed terrarium, floating playback controls on top, inventory hotbar
+   at the bottom, round heatmap button and a cream side panel that overlays
+   the terrarium. Open the page with ?hud=clasico to see the previous layout.
+   Assets: assets/ui = StationSupply "Pixel Farming UI" free sample (see
+   assets/ui/LICENSE.txt), assets/icons = custom, Silkscreen font = SIL OFL.
+   ========================================================================= */
+@font-face {
+  font-family: "Silkscreen";
+  src: url("./assets/fonts/Silkscreen-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+.pxl-panel-tab {
+  display: none;
+}
+
+body.pixel-hud {
+  --pixel-panel-w: 340px;
+  --pixel-sky: #bfe8ff;
+  --pixel-cream: #f5efe6;
+  --pixel-card: #fffaf2;
+  --pixel-wood: #5a3a1e;
+  --pixel-font: "Silkscreen", "Press Start 2P", ui-monospace, monospace;
+  --slot-size: 102px;   /* 3x the 34px slot art: crisp nearest-neighbour scaling */
+  --slot-icon: 48px;    /* 3x the 16px icon grid */
+  --ctl-icon: 32px;     /* 2x the 16px icon grid */
+  overflow: hidden;
+  background: var(--pixel-sky);
+  transition: background-color 0.4s ease;
+}
+
+body.pixel-hud .theater-dock {
+  display: none;
+}
+
+/* ---------- Stage: terrarium anchored to the bottom, sky fills the rest ---------- */
+body.pixel-hud #app-layout {
+  position: fixed;
+  inset: 0;
+  display: block;
+  min-height: 0;
+  padding: 0;
+}
+
+body.pixel-hud #canvas-root {
+  position: absolute;
+  top: auto;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: min(100vw, calc(100vh * var(--canvas-aspect)));
+  width: min(100vw, calc(100dvh * var(--canvas-aspect)));
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* Toasts float centered right below the top controls. */
+body.pixel-hud .terrario-toast {
+  position: fixed;
+  top: calc(76px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  z-index: 41;
+  transition: left 0.22s ease;
+}
+
+/* The quick bar box disappears; its groups are placed individually. */
+body.pixel-hud .quick-bar {
+  display: contents;
+}
+
+/* ---------- Top: Pausar / Paso / Resetear (no background) ---------- */
+body.pixel-hud .qb-playback {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 18px;
+  transition: left 0.22s ease;
+}
+
+body.pixel-hud .qb-playback .qb-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 56px;
+  min-height: 0;
+  padding: 2px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  font-size: 0;            /* hides the emoji text UIManager writes */
+  color: transparent;
+  cursor: pointer;
+}
+
+body.pixel-hud .qb-playback .qb-btn::before {
+  content: "";
+  width: var(--ctl-icon);
+  height: var(--ctl-icon);
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 0 rgba(26, 26, 26, 0.25));
+  transition: transform 0.08s;
+}
+
+body.pixel-hud .qb-playback .qb-btn::after {
+  font: 11px/1 var(--pixel-font);
+  color: #ffffff;
+  white-space: nowrap;
+  text-shadow: 1px 0 #1a1a1a, -1px 0 #1a1a1a, 0 1px #1a1a1a, 0 -1px #1a1a1a;
+}
+
+body.pixel-hud .qb-playback .qb-btn:hover::before {
+  transform: translateY(-2px);
+}
+
+body.pixel-hud .qb-playback .qb-btn:active {
+  transform: translateY(1px);
+}
+
+body.pixel-hud .pxl-play::before { background-image: url("./assets/icons/ctl_pause.png"); }
+body.pixel-hud .pxl-play::after { content: "Pausar"; }
+body.pixel-hud .pxl-play[data-state="paused"]::before { background-image: url("./assets/icons/ctl_play.png"); }
+body.pixel-hud .pxl-play[data-state="paused"]::after { content: "Reanudar"; }
+body.pixel-hud .pxl-step::before { background-image: url("./assets/icons/ctl_step.png"); }
+body.pixel-hud .pxl-step::after { content: "Paso"; }
+body.pixel-hud .pxl-reset::before { background-image: url("./assets/icons/ctl_reset.png"); }
+body.pixel-hud .pxl-reset::after { content: "Resetear"; }
+
+/* ---------- Bottom: inventory hotbar (slots 1-4) ---------- */
+body.pixel-hud .qb-hotbar {
+  position: fixed;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  transition: left 0.22s ease;
+}
+
+body.pixel-hud .qb-hotbar .tool-btn {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--slot-size);
+  height: var(--slot-size);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 0;
+  color: transparent;
+  background: url("./assets/ui/slot_normal.png") 0 0 / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 rgba(26, 26, 26, 0.3));
+}
+
+body.pixel-hud .qb-hotbar .tool-btn:hover {
+  background-image: url("./assets/ui/slot_hover.png");
+  filter: drop-shadow(0 3px 0 rgba(26, 26, 26, 0.3));
+}
+
+body.pixel-hud .qb-hotbar .tool-btn.active {
+  background-image: url("./assets/ui/slot_selected.png");
+}
+
+body.pixel-hud .qb-hotbar .tool-btn:active {
+  background-image: url("./assets/ui/slot_pressed.png");
+  transform: translateY(2px);
+}
+
+body.pixel-hud .qb-hotbar .tool-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: var(--slot-icon);
+  height: var(--slot-icon);
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+body.pixel-hud .qb-hotbar .tool-btn.active::before {
+  transform: translateY(-2px) scale(1.06);
+}
+
+body.pixel-hud .tool-btn[data-tool="SEED"]::before { background-image: url("./assets/icons/tool_seed.png"); }
+body.pixel-hud .tool-btn[data-tool="OBSTACLE"]::before { background-image: url("./assets/icons/tool_rock.png"); }
+body.pixel-hud .tool-btn[data-tool="FERTILIZER"]::before { background-image: url("./assets/icons/tool_fertilizer.png"); }
+body.pixel-hud .tool-btn[data-tool="VECTOR"]::before { background-image: url("./assets/icons/tool_vector.png"); }
+
+/* Slot number in the top-left corner (visible on touch screens too). */
+body.pixel-hud .qb-hotbar .tool-btn kbd {
+  display: block;
+  position: absolute;
+  top: 21px;
+  left: 22px;
+  margin: 0;
+  padding: 0;
+  font: 14px/1 var(--pixel-font);
+  color: var(--pixel-wood);
+  background: none;
+  border: 0;
+}
+
+/* ---------- Round heatmap button (bottom right) ---------- */
+body.pixel-hud .qb-heatmap {
+  position: fixed;
+  right: 18px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  width: 72px;
+  height: 72px;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: rgba(26, 26, 26, 0.78);
+  box-shadow: none;
+  font-size: 0;
+  color: #ffffff;
+  transition: right 0.22s ease, background 0.12s;
+}
+
+body.pixel-hud .qb-heatmap::before {
+  content: "Heatmap";
+  font: 10px/1 var(--pixel-font);
+}
+
+body.pixel-hud .qb-heatmap kbd {
+  display: block;
+  margin: 0;
+  padding: 0;
+  font: 10px/1 var(--pixel-font);
+  color: inherit;
+  background: none;
+  border: 0;
+}
+
+body.pixel-hud .qb-heatmap kbd::before { content: "["; }
+body.pixel-hud .qb-heatmap kbd::after { content: "]"; }
+
+body.pixel-hud .qb-heatmap.active {
+  background: var(--accent);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+/* ---------- Cream side panel (overlays the terrarium) ---------- */
+body.pixel-hud #hud-root {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  width: var(--pixel-panel-w);
+  height: auto;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  overflow-y: auto;
+  contain: none;
+  padding: 12px 12px 16px;
+  background: var(--pixel-cream);
+  border-left: 3px solid var(--ink);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 0.22s ease, visibility 0.22s;
+}
+
+body.pixel-hud.pixel-panel-open #hud-root {
+  transform: none;
+  visibility: visible;
+}
+
+body.pixel-hud .hud-tabs {
+  position: sticky;
+  top: -12px;
+  padding: 0 0 6px;
+  background: var(--pixel-cream);
+}
+
+body.pixel-hud .hud-tab-btn,
+body.pixel-hud .hud-section h3 {
+  font-family: var(--pixel-font);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+
+body.pixel-hud .hud-section {
+  background: var(--pixel-card);
+  border-radius: 10px;
+}
+
+body.pixel-hud .slider-val,
+body.pixel-hud .hud-metrics b {
+  font-family: var(--pixel-font);
+  font-weight: 400;
+}
+
+body.pixel-hud .pxl-extras .qb-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+}
+
+/* Vertical tab glued to the panel's left edge. */
+body.pixel-hud .pxl-panel-tab {
+  display: block;
+  position: fixed;
+  top: 50%;
+  right: 0;
+  z-index: 46;
+  transform: translateY(-50%) rotate(180deg);
+  writing-mode: vertical-rl;
+  padding: 16px 9px;
+  background: var(--pixel-cream);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-left: 0;                 /* becomes the right edge after the rotation */
+  border-radius: 0 10px 10px 0;
+  font: 11px/1 var(--pixel-font);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: right 0.22s ease;
+}
+
+body.pixel-hud .pxl-panel-tab:hover {
+  background: var(--accent);
+}
+
+/* Panel open: tab, controls and hotbar shift to the visible area. */
+body.pixel-hud.pixel-panel-open .pxl-panel-tab {
+  right: var(--pixel-panel-w);
+}
+
+body.pixel-hud.pixel-panel-open .qb-playback,
+body.pixel-hud.pixel-panel-open .qb-hotbar,
+body.pixel-hud.pixel-panel-open .terrario-toast {
+  left: calc((100vw - var(--pixel-panel-w)) / 2);
+  max-width: calc(100vw - var(--pixel-panel-w) - 32px);
+}
+
+body.pixel-hud.pixel-panel-open .qb-heatmap {
+  right: calc(var(--pixel-panel-w) + 18px);
+}
+
+/* ---------- Smaller screens ---------- */
+@media (max-width: 1023.98px) {
+  body.pixel-hud {
+    --slot-size: 68px;   /* 2x slot art */
+    --slot-icon: 32px;
+  }
+
+  body.pixel-hud .qb-hotbar .tool-btn kbd {
+    top: 14px;
+    left: 15px;
+    font-size: 10px;
+  }
+
+  body.pixel-hud .qb-heatmap {
+    width: 58px;
+    height: 58px;
+  }
+
+  body.pixel-hud .qb-heatmap::before {
+    font-size: 8px;
+  }
+}
+
+@media (max-width: 767.98px) {
+  body.pixel-hud {
+    --pixel-panel-w: calc(100vw - 40px);
+  }
+
+  /* With the panel open on a phone it covers almost everything: keep the
+     controls centered instead of squeezing them into the last 40 px. */
+  body.pixel-hud.pixel-panel-open .qb-playback,
+  body.pixel-hud.pixel-panel-open .qb-hotbar,
+  body.pixel-hud.pixel-panel-open .terrario-toast {
+    left: 50%;
+    max-width: calc(100vw - 32px);
+  }
+}
+
+/* Portrait screens: terrarium right below the top controls, hotbar under it. */
+@media (max-aspect-ratio: 1 / 1) {
+  body.pixel-hud #canvas-root {
+    top: 72px;
+    bottom: auto;
+  }
+
+  body.pixel-hud .qb-heatmap {
+    bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.pixel-hud,
+  body.pixel-hud #hud-root,
+  body.pixel-hud .pxl-panel-tab,
+  body.pixel-hud .qb-playback,
+  body.pixel-hud .qb-hotbar,
+  body.pixel-hud .qb-heatmap {
+    transition: none;
+  }
+}

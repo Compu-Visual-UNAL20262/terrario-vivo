@@ -58,6 +58,7 @@ function setup() {
   // --- HUD ---
   uiManager.build();
   _setupTheaterMode();
+  _setupPixelHud();
 
   // --- Automatic scene load from URL hash (#scene=...) ---
   let loadedFromHash = false;
@@ -227,6 +228,7 @@ function _setupTheaterMode() {
 
 /** Enters/leaves theater mode. @param {boolean} [force] */
 function toggleTheater(force) {
+  if (pixelHud.enabled) return _toggleNativeFullscreen(); // pixel HUD: [F] = native fullscreen only
   const on = typeof force === 'boolean' ? force : !theater.active;
   if (on === theater.active) return theater.active;
   theater.active = on;
@@ -296,6 +298,135 @@ function _modalOpen() {
   return [...document.querySelectorAll('.ai-overlay, .gallery-overlay')].some(
     (el) => el.style && el.style.display !== 'none'
   );
+}
+
+// --- Pixel HUD prototype (Farid, exp/farid-pixel-hud) ------------------------
+// Game-style layer on top of the DOM that UIManager already builds. Nothing is
+// rebuilt or removed: existing nodes only get extra classes, so every
+// `uiManager.refs.*` reference keeps working. All styling hangs off
+// `body.pixel-hud`; open the page with `?hud=clasico` to compare with the
+// previous layout.
+const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null };
+const PIXEL_PANEL_OPEN_MIN_WIDTH = 1024; // panel starts open on screens >= 1024 px
+
+function _setupPixelHud() {
+  try {
+    if (typeof document === 'undefined' || !document.body || typeof document.querySelector !== 'function') return;
+    const search = (typeof window !== 'undefined' && window.location && window.location.search) || '';
+    if (/[?&]hud=clasico\b/.test(search)) return;
+    pixelHud.enabled = true;
+    document.body.classList.add('pixel-hud');
+
+    // 1. Tag the quick-bar groups so CSS can place them (top / hotbar / corner).
+    const refs = (uiManager && uiManager.refs) || {};
+    const play = refs.quickPlayBtn;
+    const playGrp = play && play.parentNode;
+    if (playGrp && playGrp.classList) {
+      playGrp.classList.add('qb-playback');
+      const [p, s, r] = playGrp.children;
+      if (p) p.classList.add('pxl-play');
+      if (s) s.classList.add('pxl-step');
+      if (r) r.classList.add('pxl-reset');
+    }
+    const firstTool = Object.values(refs.quickToolButtons || {})[0];
+    if (firstTool && firstTool.parentNode && firstTool.parentNode.classList) {
+      firstTool.parentNode.classList.add('qb-hotbar');
+    }
+    if (refs.quickHeatmapBtn) refs.quickHeatmapBtn.classList.add('qb-heatmap');
+
+    // 2. Experiments + fullscreen move into a card at the end of the side panel.
+    const hud = document.getElementById('hud-root');
+    const extras = [document.querySelector('.qb-experiments'), document.querySelector('.qb-view')].filter(Boolean);
+    if (hud && extras.length) {
+      const sec = document.createElement('div');
+      sec.className = 'hud-section pxl-extras';
+      const h = document.createElement('h3');
+      h.textContent = '🧪 Experimentos y vista';
+      sec.appendChild(h);
+      extras.forEach((el) => sec.appendChild(el));
+      hud.appendChild(sec);
+    }
+
+    // 3. Vertical side tab that opens/closes the panel (overlays the terrarium).
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'pxl-panel-tab';
+    tab.innerHTML = '<span>Control &amp; Gramática</span>';
+    tab.title = 'Mostrar u ocultar el panel de control';
+    tab.setAttribute('aria-controls', 'hud-root');
+    tab.addEventListener('click', () => _setPixelPanel(!pixelHud.panelOpen));
+    document.body.appendChild(tab);
+    pixelHud.tab = tab;
+    _setPixelPanel(window.innerWidth >= PIXEL_PANEL_OPEN_MIN_WIDTH);
+
+    // 4. Keep the play/pause icon and the page "sky" in sync with the state.
+    appState.subscribe((_s, key) => {
+      if (key === 'isPaused') _syncPixelPlay();
+      if (key === 'activeBiomeId') _schedulePixelSky();
+    });
+    if (document.addEventListener) document.addEventListener('fullscreenchange', _syncPixelFullscreenBtn);
+    _syncPixelPlay();
+    _syncPixelFullscreenBtn();
+    _schedulePixelSky();
+  } catch (e) {
+    console.warn('[sketch] HUD pixel no disponible:', e);
+  }
+}
+
+function _setPixelPanel(open) {
+  pixelHud.panelOpen = Boolean(open);
+  document.body.classList.toggle('pixel-panel-open', pixelHud.panelOpen);
+  if (pixelHud.tab) pixelHud.tab.setAttribute('aria-expanded', String(pixelHud.panelOpen));
+}
+
+function _syncPixelPlay() {
+  const btn = uiManager && uiManager.refs && uiManager.refs.quickPlayBtn;
+  if (btn && btn.dataset) btn.dataset.state = appState.isPaused ? 'paused' : 'playing';
+}
+
+/** In pixel mode [F] and the panel button only toggle native fullscreen. */
+function _toggleNativeFullscreen() {
+  const de = document.documentElement;
+  try {
+    if (!document.fullscreenElement && de && de.requestFullscreen) {
+      const p = de.requestFullscreen({ navigationUI: 'hide' });
+      if (p && p.catch) p.catch(() => {});
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      const p = document.exitFullscreen();
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (_) { /* unsupported (e.g. iPhone Safari) */ }
+  return Boolean(document.fullscreenElement);
+}
+
+function _syncPixelFullscreenBtn() {
+  const btn = theater.els && theater.els.enterBtn;
+  if (!pixelHud.enabled || !btn) return;
+  const on = Boolean(document.fullscreenElement);
+  btn.innerHTML = on ? '✕ Salir de pantalla completa <kbd>F</kbd>' : '⛶ Pantalla completa <kbd>F</kbd>';
+  btn.classList.toggle('active', on);
+}
+
+/** Paints the page background with the terrarium's top-edge sky color. */
+function _schedulePixelSky() {
+  if (pixelHud.skyTimer) clearTimeout(pixelHud.skyTimer);
+  pixelHud.skyTimer = setTimeout(_samplePixelSky, 150); // wait for the next frames
+}
+
+function _samplePixelSky() {
+  try {
+    const ctx = canvasEl && canvasEl.getContext && canvasEl.getContext('2d');
+    if (!ctx) return;
+    const w = canvasEl.width;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let x = Math.floor(w * 0.35); x < w * 0.65; x += Math.max(1, Math.floor(w / 30))) {
+      const d = ctx.getImageData(x, 1, 1, 1).data;
+      r += d[0]; g += d[1]; b += d[2]; n += 1;
+    }
+    if (!n) return;
+    const rgbStr = `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
+    document.body.style.setProperty('--pixel-sky', rgbStr); // inline beats the body.pixel-hud default
+  } catch (_) { /* tainted or unavailable canvas: keep the default sky */ }
 }
 
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
