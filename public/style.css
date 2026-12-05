@@ -1854,3 +1854,345 @@ body.pixel-hud.pixel-panel-open .qb-heatmap {
     transition: none;
   }
 }
+
+/* =========================================================================
+   Pixel HUD — side panel skin (wood frame, paper cards, pack buttons)
+   Pack pieces (1x art, scaled 2x-3x with nearest-neighbour):
+     wood_panel 55x38, paper_panel 54x38  -> 6 px 9-slice margin
+     button_wide 70x28 (padded)           -> 9 8 9 9 px 9-slice margin
+   ========================================================================= */
+body.pixel-hud {
+  --wood-ink: #2c181e;
+  --wood-dark: #693e28;
+  --wood-mid: #c07940;
+  --wood: #d48c49;
+  --wood-light: #e29953;
+  --paper: #efd2a1;
+  --paper-light: #f6e3bd;
+  --paper-ink: #3b2414;
+  --paper-muted: #7a5230;
+  --leaf: #6cc95a;
+  --pxl-planks:
+    repeating-linear-gradient(180deg,
+      var(--wood-light) 0 2px,
+      var(--wood) 2px 26px,
+      var(--wood-mid) 26px 29px,
+      var(--wood-dark) 29px 30px);
+}
+
+/* Wooden panel: 9-slice frame + plank pattern inside. */
+body.pixel-hud #hud-root {
+  padding: 4px 4px 10px;
+  background: var(--pxl-planks) padding-box;
+  border: 12px solid transparent;
+  border-image: url("./assets/ui/wood_panel.png") 6 / 12px stretch;
+  image-rendering: pixelated;
+  scrollbar-color: var(--wood-dark) var(--wood);
+}
+
+body.pixel-hud .pxl-panel-tab {
+  background: var(--wood-light);
+  border-color: var(--wood-ink);
+  color: var(--wood-ink);
+}
+
+body.pixel-hud .pxl-panel-tab:hover {
+  background: var(--accent);
+}
+
+/* Hanging wooden sign with the biome name. */
+body.pixel-hud .pxl-sign {
+  position: relative;
+  flex: 0 0 auto;
+  margin: 18px 6px 2px;
+  padding: 10px 8px;
+  text-align: center;
+  border: 12px solid transparent;
+  border-image: url("./assets/ui/wood_panel.png") 6 fill / 12px stretch;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 rgba(44, 24, 30, 0.45));
+}
+
+body.pixel-hud .pxl-sign span {
+  display: block;
+  font: 15px/1.1 var(--pixel-font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #fff3d6;
+  text-shadow: 2px 2px 0 var(--wood-ink);
+}
+
+/* Ropes / hooks. */
+body.pixel-hud .pxl-sign::before,
+body.pixel-hud .pxl-sign::after {
+  content: "";
+  position: absolute;
+  top: -32px;
+  width: 6px;
+  height: 22px;
+  background: var(--wood-dark);
+  border: 2px solid var(--wood-ink);
+}
+
+body.pixel-hud .pxl-sign::before { left: 18%; }
+body.pixel-hud .pxl-sign::after { right: 18%; }
+
+/* Tabs as pack wide buttons. */
+body.pixel-hud .hud-tabs {
+  top: -4px;
+  padding: 4px 0 8px;
+  background: var(--pxl-planks);
+  gap: 8px;
+}
+
+/* Buttons inside the panel use the wide wooden button art. */
+body.pixel-hud .hud-tab-btn,
+body.pixel-hud #hud-root .hud-btn {
+  min-height: 42px;
+  padding: 0 6px;
+  color: var(--paper-ink);
+  background: none;
+  border-style: solid;
+  border-width: 16px 14px;
+  border-radius: 0;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 16px 14px stretch;
+  box-shadow: none;
+  image-rendering: pixelated;
+  line-height: 1.1;
+}
+
+body.pixel-hud .hud-tab-btn {
+  font: 11px/1.1 var(--pixel-font);
+}
+
+body.pixel-hud #hud-root .hud-btn {
+  font-weight: 800;
+  font-size: 12px;
+}
+
+body.pixel-hud .hud-tab-btn:hover,
+body.pixel-hud #hud-root .hud-btn:hover {
+  filter: none;
+  border-image-source: url("./assets/ui/button_wide_hover.png");
+}
+
+body.pixel-hud .hud-tab-btn:active,
+body.pixel-hud .hud-tab-btn.active,
+body.pixel-hud #hud-root .hud-btn:active,
+body.pixel-hud #hud-root .hud-btn.active {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+  color: #fff3d6;
+  text-shadow: 1px 1px 0 var(--wood-ink);
+  transform: none;
+}
+
+body.pixel-hud #hud-root .hud-btn:disabled,
+body.pixel-hud #hud-root .ai-species-btn:disabled {
+  border-image-source: url("./assets/ui/button_wide_disabled.png");
+  color: #5b5550;
+  text-shadow: none;
+  opacity: 1;
+}
+
+body.pixel-hud #hud-root .hud-btn kbd {
+  font: 9px/1 var(--pixel-font);
+  background: rgba(255, 243, 214, 0.7);
+  border-color: var(--wood-dark);
+  color: var(--paper-ink);
+}
+
+/* Paper cards. */
+body.pixel-hud .hud-section {
+  padding: 4px 6px 6px;
+  color: var(--paper-ink);
+  background: none;
+  border: 12px solid transparent;
+  border-radius: 0;
+  border-image: url("./assets/ui/paper_panel.png") 6 fill / 12px stretch;
+  box-shadow: none;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 rgba(44, 24, 30, 0.35));
+}
+
+body.pixel-hud[data-biome] .hud-section {
+  border-top-width: 12px;
+}
+
+body.pixel-hud .hud-section h3 {
+  font-size: 13px;
+  color: var(--paper-ink);
+  border-bottom: 2px dashed rgba(105, 62, 40, 0.35);
+  padding-bottom: 6px;
+}
+
+body.pixel-hud .hud-field label,
+body.pixel-hud .hud-tip-icon {
+  color: var(--paper-muted);
+}
+
+/* Sections already covered by the floating controls. !important beats the
+   inline display that UIManager.switchHudTab() writes. */
+body.pixel-hud .hud-section.pxl-dup {
+  display: none !important;
+}
+
+/* Inputs: paper fields with wooden outline. */
+body.pixel-hud #hud-root select,
+body.pixel-hud #hud-root .gallery-input {
+  background: var(--paper-light);
+  color: var(--paper-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 2px;
+  box-shadow: 0 2px 0 var(--wood-dark);
+}
+
+body.pixel-hud .hud-note,
+body.pixel-hud .hud-probe,
+body.pixel-hud .grammar-legend,
+body.pixel-hud .hud-metrics div {
+  background: var(--paper-light);
+  color: var(--paper-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+body.pixel-hud .hud-metrics span,
+body.pixel-hud .hud-note,
+body.pixel-hud .probe-empty {
+  color: var(--paper-muted);
+}
+
+body.pixel-hud .hud-metrics b,
+body.pixel-hud .probe-row b {
+  color: var(--paper-ink);
+}
+
+body.pixel-hud .slider-val {
+  background: #ffd166;
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  font-size: 11px;
+  padding: 1px 5px;
+}
+
+body.pixel-hud .grammar-rules {
+  border-color: var(--wood-ink);
+  border-radius: 2px;
+}
+
+body.pixel-hud .g-badge,
+body.pixel-hud .grammar-specs code {
+  border-color: var(--wood-ink);
+  border-radius: 2px;
+}
+
+/* Wooden sliders: green filled part driven by --fill (sketch.js). */
+body.pixel-hud #hud-root input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 24px;
+  min-height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root input[type="range"]::-webkit-slider-runnable-track {
+  height: 12px;
+  border: 2px solid var(--wood-dark);
+  background: linear-gradient(90deg, var(--leaf) 0 var(--fill, 50%), var(--paper-light) var(--fill, 50%) 100%);
+  box-shadow: inset 0 2px 0 rgba(44, 24, 30, 0.15);
+}
+
+body.pixel-hud #hud-root input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 22px;
+  margin-top: -7px;
+  background: #eca34d;
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: inset -2px -2px 0 var(--wood-mid), inset 2px 2px 0 #ffd08a;
+}
+
+body.pixel-hud #hud-root input[type="range"]::-moz-range-track {
+  height: 8px;
+  border: 2px solid var(--wood-dark);
+  background: var(--paper-light);
+}
+
+body.pixel-hud #hud-root input[type="range"]::-moz-range-progress {
+  height: 8px;
+  background: var(--leaf);
+}
+
+body.pixel-hud #hud-root input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 20px;
+  background: #eca34d;
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: inset -2px -2px 0 var(--wood-mid), inset 2px 2px 0 #ffd08a;
+}
+
+/* Species inventory (replaces the species <select>, which stays in the DOM). */
+body.pixel-hud #hud-root .hud-field select + .pxl-species,
+body.pixel-hud .pxl-species {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+  gap: 6px;
+}
+
+body.pixel-hud .hud-field:has(.pxl-species) select {
+  display: none;
+}
+
+.pxl-species {
+  display: none;
+}
+
+body.pixel-hud .pxl-species-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--paper-ink);
+}
+
+body.pixel-hud .pxl-species-icon {
+  display: block;
+  width: 68px;            /* 2x the 34px slot art */
+  height: 68px;
+  background-image: var(--icon), url("./assets/ui/slot_normal.png");
+  background-position: center, 0 0;
+  background-size: 32px 32px, 100% 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+body.pixel-hud .pxl-species-slot:hover .pxl-species-icon {
+  background-image: var(--icon), url("./assets/ui/slot_hover.png");
+}
+
+body.pixel-hud .pxl-species-slot.active .pxl-species-icon {
+  background-image: var(--icon), url("./assets/ui/slot_selected.png");
+}
+
+body.pixel-hud .pxl-species-slot:active .pxl-species-icon {
+  background-image: var(--icon), url("./assets/ui/slot_pressed.png");
+}
+
+body.pixel-hud .pxl-species-name {
+  max-width: 76px;
+  font: 9px/1.15 var(--pixel-font);
+  text-align: center;
+  color: var(--paper-muted);
+}
+
+body.pixel-hud .pxl-species-slot.active .pxl-species-name {
+  color: var(--paper-ink);
+}

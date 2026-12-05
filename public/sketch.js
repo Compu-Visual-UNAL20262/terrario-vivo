@@ -306,7 +306,7 @@ function _modalOpen() {
 // `uiManager.refs.*` reference keeps working. All styling hangs off
 // `body.pixel-hud`; open the page with `?hud=clasico` to compare with the
 // previous layout.
-const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null };
+const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null, signText: null, speciesWrap: null };
 const PIXEL_PANEL_OPEN_MIN_WIDTH = 1024; // panel starts open on screens >= 1024 px
 
 function _setupPixelHud() {
@@ -368,6 +368,8 @@ function _setupPixelHud() {
     _syncPixelPlay();
     _syncPixelFullscreenBtn();
     _schedulePixelSky();
+    // 5. Side panel skin: hanging biome sign, species slots, duplicates hidden.
+    _setupPixelPanel();
   } catch (e) {
     console.warn('[sketch] HUD pixel no disponible:', e);
   }
@@ -427,6 +429,123 @@ function _samplePixelSky() {
     const rgbStr = `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
     document.body.style.setProperty('--pixel-sky', rgbStr); // inline beats the body.pixel-hud default
   } catch (_) { /* tainted or unavailable canvas: keep the default sky */ }
+}
+
+// --- Pixel HUD side panel (Farid) ---------------------------------------------
+// Extra nodes only (UIManager's own nodes are never removed): a hanging wooden
+// sign with the biome name, an inventory row to pick the species (mirrors the
+// species <select>, so AI-generated species appear automatically), `pxl-dup`
+// marks on sections already covered by the floating controls, and a CSS
+// variable that paints the filled part of every slider.
+const PIXEL_SPECIES_ICONS = ['forest_canopy', 'forest_pioneer', 'coral_fan', 'coral_branch', 'arid_cactus', 'arid_lichen'];
+
+function _setupPixelPanel() {
+  const hud = document.getElementById('hud-root');
+  const refs = (uiManager && uiManager.refs) || {};
+  if (!hud) return;
+
+  // Hanging sign above the tabs.
+  const sign = document.createElement('div');
+  sign.className = 'pxl-sign';
+  sign.setAttribute('aria-hidden', 'true');
+  const signText = document.createElement('span');
+  sign.appendChild(signText);
+  hud.insertBefore(sign, hud.firstChild);
+  pixelHud.signText = signText;
+  _syncPixelSign();
+
+  // Sections duplicated by the top controls / hotbar / experiments card.
+  const dupAnchors = [
+    refs.playBtn,
+    Object.values(refs.toolButtons || {})[0],
+    hud.querySelector('.hud-experiments')
+  ];
+  dupAnchors.forEach((el) => {
+    const sec = el && el.closest ? el.closest('.hud-section') : null;
+    if (sec && !sec.classList.contains('pxl-extras')) sec.classList.add('pxl-dup');
+  });
+
+  // Species inventory row right after the species <select>.
+  const sel = refs.speciesSelect;
+  if (sel && sel.parentNode) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pxl-species';
+    wrap.setAttribute('role', 'radiogroup');
+    wrap.setAttribute('aria-label', 'Especie');
+    sel.parentNode.insertBefore(wrap, sel.nextSibling);
+    pixelHud.speciesWrap = wrap;
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(_buildSpeciesSlots).observe(sel, { childList: true });
+    }
+    _buildSpeciesSlots();
+  }
+
+  // Slider fill (--fill) for the custom wooden range inputs.
+  hud.addEventListener('input', (e) => {
+    if (e.target && e.target.type === 'range') _syncRangeFill(e.target);
+  });
+  _syncRangeFills();
+
+  appState.subscribe((_s, key) => {
+    if (key === 'activeBiomeId') _syncPixelSign();
+    if (key === 'activeSpeciesId') _syncSpeciesSlots();
+    _syncRangeFills();
+  });
+}
+
+function _syncPixelSign() {
+  const sel = uiManager && uiManager.refs && uiManager.refs.biomeSelect;
+  const opt = sel && sel.options ? sel.options[sel.selectedIndex] : null;
+  if (pixelHud.signText) pixelHud.signText.textContent = opt ? opt.textContent : 'Terrario Vivo';
+}
+
+function _buildSpeciesSlots() {
+  const sel = uiManager && uiManager.refs && uiManager.refs.speciesSelect;
+  const wrap = pixelHud.speciesWrap;
+  if (!sel || !wrap) return;
+  wrap.innerHTML = '';
+  [...sel.options].forEach((opt) => {
+    const id = opt.value;
+    const file = PIXEL_SPECIES_ICONS.includes(id) ? `sp_${id}.png` : 'sp_custom.png';
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pxl-species-slot';
+    b.dataset.species = id;
+    b.title = opt.textContent;
+    b.setAttribute('role', 'radio');
+    const icon = document.createElement('span');
+    icon.className = 'pxl-species-icon';
+    icon.style.setProperty('--icon', `url("./assets/icons/${file}")`);
+    const name = document.createElement('span');
+    name.className = 'pxl-species-name';
+    name.textContent = opt.textContent;
+    b.append(icon, name);
+    b.addEventListener('click', () => { appState.activeSpeciesId = id; });
+    wrap.appendChild(b);
+  });
+  _syncSpeciesSlots();
+}
+
+function _syncSpeciesSlots() {
+  const wrap = pixelHud.speciesWrap;
+  if (!wrap) return;
+  [...wrap.children].forEach((b) => {
+    const on = b.dataset.species === appState.activeSpeciesId;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+}
+
+function _syncRangeFill(input) {
+  const min = Number(input.min) || 0;
+  const max = Number(input.max) || 1;
+  const pct = max > min ? ((Number(input.value) - min) / (max - min)) * 100 : 0;
+  input.style.setProperty('--fill', `${Math.max(0, Math.min(100, pct))}%`);
+}
+
+function _syncRangeFills() {
+  const hud = document.getElementById('hud-root');
+  if (hud && hud.querySelectorAll) hud.querySelectorAll('input[type="range"]').forEach(_syncRangeFill);
 }
 
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
