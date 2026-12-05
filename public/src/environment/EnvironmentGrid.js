@@ -930,8 +930,18 @@
     }
 
     /** Pale blue-green distant rolling hills & pixel-art treeline silhouette. */
+    /**
+     * Horizontal scale for decorative backdrop layouts authored on the original
+     * 960 px-wide world, so hills/reefs/dunes span any CONFIG.CANVAS_WIDTH.
+     * Purely visual: physics obstacles are never derived from these shapes.
+     */
+    _decorScaleX() {
+      return CONFIG.CANVAS_WIDTH / 960;
+    }
+
     _drawForestHorizon(surfaceY) {
       const W = CONFIG.CANVAS_WIDTH;
+      const k = this._decorScaleX();
       noStroke();
       // Far misty ridge (#b5dfd6).
       fill(176, 221, 212);
@@ -939,7 +949,7 @@
         [0, 74, 240], [180, 92, 280], [410, 68, 250], [610, 88, 260], [810, 72, 220]
       ];
       for (const [hx, hh, hw] of farHills) {
-        ellipse(hx + hw * 0.5, surfaceY, hw * 1.25, hh * 2);
+        ellipse((hx + hw * 0.5) * k, surfaceY, hw * 1.25 * k, hh * 2);
       }
 
       // Closer blue-green forested ridge (#8cc9b5) + pixel conifer silhouettes.
@@ -948,7 +958,7 @@
         [-30, 48, 230], [160, 56, 240], [360, 42, 220], [540, 58, 250], [750, 46, 250]
       ];
       for (const [hx, hh, hw] of nearHills) {
-        ellipse(hx + hw * 0.5, surfaceY, hw * 1.2, hh * 1.9);
+        ellipse((hx + hw * 0.5) * k, surfaceY, hw * 1.2 * k, hh * 1.9);
       }
 
       // Stepped distant treeline silhouettes along horizon.
@@ -1018,8 +1028,9 @@
         { x: 690, y: 54, s: 14 },
         { x: 860, y: 136, s: 12 }
       ];
+      const k = this._decorScaleX();
       for (const cl of clouds) {
-        const cx = (cl.x + t) % (CONFIG.CANVAS_WIDTH + 120) - 60;
+        const cx = (cl.x * k + t) % (CONFIG.CANVAS_WIDTH + 120) - 60;
         this._pixelCloud(cx, cl.y, cl.s);
       }
     }
@@ -1064,20 +1075,22 @@
 
     /** Soft distant reef seamounts and coral head silhouettes in deep teal. */
     _drawReefHorizon(surfaceY) {
+      const k = this._decorScaleX();
       noStroke();
       fill(12, 92, 118, 135);
       const mounts = [
         [20, 96, 210], [210, 74, 180], [420, 108, 240], [650, 82, 200], [820, 94, 180]
       ];
       for (const [mx, mh, mw] of mounts) {
-        rect(mx, surfaceY - mh, mw, mh, 28, 28, 0, 0);
+        rect(mx * k, surfaceY - mh, mw * k, mh, 28, 28, 0, 0);
       }
       // Distant branching/table coral silhouettes along reef crest.
       fill(8, 74, 98, 150);
       const tables = [
         [70, 112, 54], [280, 92, 46], [510, 124, 62], [735, 98, 50]
       ];
-      for (const [tx, tyOff, tw] of tables) {
+      for (const [tx0, tyOff, tw] of tables) {
+        const tx = tx0 * k;
         rect(tx + tw * 0.38, surfaceY - tyOff, tw * 0.24, tyOff);
         ellipse(tx + tw * 0.5, surfaceY - tyOff, tw, 14);
       }
@@ -1115,11 +1128,12 @@
         { x: 565, w: 76, h: 32, c: [148, 163, 184] },
         { x: 775, w: 104, h: 44, c: [100, 116, 139] }
       ];
+      const k = this._decorScaleX();
       stroke(26, 26, 26);
       strokeWeight(2);
       for (const r of rocks) {
         fill(r.c[0], r.c[1], r.c[2]);
-        rect(r.x, surfaceY - r.h, r.w, r.h, 8, 8, 0, 0);
+        rect(r.x * k, surfaceY - r.h, r.w, r.h, 8, 8, 0, 0);
       }
       noStroke();
     }
@@ -1168,9 +1182,10 @@
 
       // Soft warm sand dunes rolling across the cave floor horizon.
       fill(224, 168, 46, 175);
-      ellipse(180, surfaceY, 380, 64);
-      ellipse(520, surfaceY, 440, 52);
-      ellipse(830, surfaceY, 340, 68);
+      const k = this._decorScaleX();
+      ellipse(180 * k, surfaceY, 380 * k, 64);
+      ellipse(520 * k, surfaceY, 440 * k, 52);
+      ellipse(830 * k, surfaceY, 340 * k, 68);
 
       // Decorative limestone boulders resting on the surface.
       const rocks = [
@@ -1181,7 +1196,7 @@
       stroke(26, 26, 26);
       strokeWeight(2);
       fill(214, 211, 209);
-      for (const r of rocks) rect(r.x, surfaceY - r.h, r.w, r.h, 6, 6, 0, 0);
+      for (const r of rocks) rect(r.x * k, surfaceY - r.h, r.w, r.h, 6, 6, 0, 0);
       noStroke();
     }
 

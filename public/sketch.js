@@ -50,6 +50,7 @@ function setup() {
   cnv.parent('canvas-root');
   canvasEl = cnv.elt;
   _bindPointerTracking(canvasEl);
+  _syncCanvasCssVars();
 
   pixelDensity(1);
   turtleRenderer.ensureLayer();
@@ -148,7 +149,16 @@ function draw() {
   uiManager.updateProbe(pt.x, pt.y);
 }
 
-// --- Responsive pointer mapping (display CSS box -> 960x600 logical pixels) ---
+// --- Responsive layout hook (Farid): keep style.css in sync with CONFIG ---
+/** Publishes the logical canvas size to CSS (`--canvas-max-w`, `--canvas-aspect`). */
+function _syncCanvasCssVars() {
+  const root = typeof document !== 'undefined' && document.documentElement;
+  if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
+  root.style.setProperty('--canvas-max-w', CONFIG.CANVAS_WIDTH + 'px');
+  root.style.setProperty('--canvas-aspect', String(CONFIG.CANVAS_WIDTH / CONFIG.CANVAS_HEIGHT));
+}
+
+// --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
 
 /**
  * Maps a pointer/mouse/touch event to logical canvas coordinates using the
