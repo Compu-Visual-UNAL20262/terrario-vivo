@@ -73,6 +73,15 @@ export const CreateTerrariumSchema = z
   })
   .strict();
 
+export const CreateSharedSceneSchema = z
+  .object({
+    sceneData: SceneDataSchema.refine(
+      (v) => byteLength(v) <= LIMITS.SCENE_BYTES_MAX,
+      { message: `sceneData supera ${LIMITS.SCENE_BYTES_MAX} bytes` }
+    )
+  })
+  .strict();
+
 // ------------------------------------------------------------------
 // B. Custom Species Presets (AI Species Lab — Option B)
 // ------------------------------------------------------------------

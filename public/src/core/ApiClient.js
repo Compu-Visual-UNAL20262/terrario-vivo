@@ -105,6 +105,39 @@
       }
     }
 
+    /** Stores an unlisted scene snapshot and returns a short ID (?s=<id>). Never throws. */
+    async createSharedScene(sceneData) {
+      if (!this.isAvailable || !this.dbConfigured) return this._unavailable();
+      try {
+        const r = await this._fetch('/api/scenes', {
+          method: 'POST',
+          body: { sceneData },
+          timeout: 4000
+        });
+        if (!r.ok) {
+          return {
+            ok: false,
+            status: r.status,
+            error: this._messageForStatus(r.status, r.data)
+          };
+        }
+        return { ok: true, ...r.data };
+      } catch {
+        return this._unavailable();
+      }
+    }
+
+    /** Fetches an unlisted shared scene snapshot by short ID (?s=<id>). Never throws. */
+    async getSharedScene(id) {
+      try {
+        const r = await this._fetch(`/api/scenes?id=${encodeURIComponent(id)}`, { timeout: 4000 });
+        if (!r.ok) return { ok: false, error: this._messageForStatus(r.status, r.data), status: r.status };
+        return { ok: true, ...r.data };
+      } catch {
+        return this._unavailable();
+      }
+    }
+
     /** Publishes a terrarium to the gallery. Never throws. */
     async saveTerrarium({ title, author, biomeId, sceneData, thumbnail }) {
       if (!this.isAvailable) return this._unavailable();

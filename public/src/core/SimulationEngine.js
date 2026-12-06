@@ -822,15 +822,22 @@
         }
       }
 
+      // Deduplicate seeds sharing exact rounded position and species so brush drags
+      // never bloat shared scenes or hit the backend 50-seed limit prematurely.
+      const seeds = [];
+      const seenSeeds = new Set();
+      for (const p of this.plants) {
+        const key = `${Math.round(p.x)}:${Math.round(p.y)}:${p.speciesId}`;
+        if (seenSeeds.has(key)) continue;
+        seenSeeds.add(key);
+        seeds.push({ x: p.x, y: p.y, speciesId: p.speciesId });
+      }
+
       return {
         version: 1,
         biomeId: this.appState.activeBiomeId,
         environment: this.envGrid.exportOverrides(),
-        seeds: this.plants.map((p) => ({
-          x: p.x,
-          y: p.y,
-          speciesId: p.speciesId
-        })),
+        seeds,
         customSpecies
       };
     }

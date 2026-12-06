@@ -60,9 +60,10 @@ function setup() {
   _setupTheaterMode();
   _setupPixelHud();
 
-  // --- Automatic scene load from URL hash (#scene=...) ---
+  // --- Automatic scene load from URL hash (#scene=...) or query (?s= / ?id=) ---
   let loadedFromHash = false;
-  let hasGalleryId = false;
+  let sharedId = null;
+  let galleryId = null;
   try {
     const hash = window.location && window.location.hash ? window.location.hash : '';
     const m = hash.match(/#scene=([^&]+)/);
@@ -76,22 +77,45 @@ function setup() {
       }
     }
     const search = window.location && window.location.search ? window.location.search : '';
-    hasGalleryId = Boolean(new URLSearchParams(search).get('id'));
+    const params = new URLSearchParams(search);
+    sharedId = params.get('s');
+    galleryId = params.get('id');
   } catch (e) {
     console.warn('[sketch] no se pudo cargar la escena del hash:', e);
   }
 
-  // --- First-run living welcome scene (when opened without #scene= or ?id=) ---
-  if (!loadedFromHash && !hasGalleryId) {
+  const loadWelcomeScene = (toastMsg = '🌿 Terrario en vivo: haz clic para plantar o usa Vector [4] para girar el sol', toastKind = 'positive') => {
     simEngine.loadExperiment('canopy_competition');
     // Pre-step a few initial ticks so saplings & ferns are visibly sprouting on frame 1.
     for (let i = 0; i < 4; i++) simEngine.stepOnce();
     uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
     uiManager._refreshGrammar && uiManager._refreshGrammar();
-    uiManager.showToast && uiManager.showToast(
-      '🌿 Terrario en vivo: haz clic para plantar o usa Vector [4] para girar el sol',
-      'positive'
-    );
+    uiManager.showToast && uiManager.showToast(toastMsg, toastKind);
+  };
+
+  const applyRemoteScene = (data, label) => {
+    if (data && data.ok && data.sceneData && simEngine.importScene(data.sceneData)) {
+      uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
+      uiManager._refreshGrammar && uiManager._refreshGrammar();
+      uiManager.showToast && uiManager.showToast(`🌱 ${label} cargada`, 'positive');
+      return true;
+    }
+    if (data && data.error) console.warn('[sketch] no se pudo cargar la escena:', data.error);
+    return false;
+  };
+
+  // --- First-run living welcome scene (when opened without #scene=, ?s=, or ?id=) ---
+  if (!loadedFromHash && !sharedId && !galleryId) {
+    loadWelcomeScene();
+  }
+
+  // Fetch ?s=<id> immediately in parallel with health check to avoid sequential round-trips.
+  if (!loadedFromHash && sharedId && typeof apiClient.getSharedScene === 'function') {
+    apiClient.getSharedScene(sharedId).then((data) => {
+      if (!applyRemoteScene(data, 'Escena compartida')) {
+        loadWelcomeScene('⚠️ No se encontró la escena compartida — mostrando terrario inicial', 'warning');
+      }
+    });
   }
 
   // --- Backend health probe (non-blocking; graceful degradation) ---
@@ -101,21 +125,17 @@ function setup() {
     uiManager.refreshAiAvailability && uiManager.refreshAiAvailability();
 
     // Automatic load via ?id= (gallery): only if backend is available and no
-    // scene was already loaded from the URL hash.
-    try {
-      const idParam = new URLSearchParams(window.location.search).get('id');
-      if (idParam && !loadedFromHash && apiClient.isAvailable) {
-        apiClient.getTerrarium(idParam).then((data) => {
-          if (data && data.ok && data.sceneData) {
-            simEngine.importScene(data.sceneData);
-            uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
-          } else if (data && data.error) {
-            console.warn('[sketch] no se pudo cargar el terrario:', data.error);
-          }
-        });
+    // scene was already loaded from #scene= or ?s=.
+    if (!loadedFromHash && !sharedId && galleryId) {
+      if (!apiClient.isAvailable) {
+        loadWelcomeScene('⚠️ Backend no disponible — mostrando terrario inicial', 'warning');
+        return;
       }
-    } catch (e) {
-      console.warn('[sketch] ?id= inválido:', e);
+      apiClient.getTerrarium(galleryId).then((data) => {
+        if (!applyRemoteScene(data, 'Escena de galería')) {
+          loadWelcomeScene('⚠️ No se pudo cargar el terrario — mostrando terrario inicial', 'warning');
+        }
+      });
     }
   });
 

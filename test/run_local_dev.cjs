@@ -145,9 +145,32 @@ async function startTempServer(opts = {}) {
       rlMod.resetRateLimitForTest();
 
       const fakeRows = [];
+      const sharedRows = [];
       dbMod.setSqlExecutorForTest((strings, ...values) => {
         const q = strings.join('?').replace(/\s+/g, ' ').trim().toUpperCase();
         if (q.startsWith('CREATE')) return Promise.resolve([]);
+        if (q.startsWith('INSERT INTO SHARED_SCENES')) {
+          const [id, sceneHash, sceneJson, createdAt] = values;
+          if (!sharedRows.some((r) => r.scene_hash === sceneHash)) {
+            sharedRows.push({
+              id,
+              scene_hash: sceneHash,
+              scene_data: typeof sceneJson === 'string' ? JSON.parse(sceneJson) : sceneJson,
+              created_at: createdAt
+            });
+          }
+          return Promise.resolve([]);
+        }
+        if (q.includes('FROM SHARED_SCENES')) {
+          if (q.includes('WHERE SCENE_HASH =')) {
+            const hit = sharedRows.find((r) => r.scene_hash === values[0]);
+            return Promise.resolve(hit ? [hit] : []);
+          }
+          if (q.includes('WHERE ID =')) {
+            const hit = sharedRows.find((r) => r.id === values[0]);
+            return Promise.resolve(hit ? [hit] : []);
+          }
+        }
         if (q.includes('WHERE ID =')) {
           const hit = fakeRows.find((r) => r.id === values[0]);
           return Promise.resolve(hit ? [hit] : []);
@@ -186,6 +209,20 @@ async function startTempServer(opts = {}) {
         const terrJson = await terrRes.json();
         assert(terrRes.status === 200 && terrJson.id === 'LocalDemo1' && terrJson.sceneData.version === 1,
           'GET /api/terrariums/:id populates req.query.id cleanly');
+
+        const sharePost = await fetch(`${baseUrl}/api/scenes`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sceneData: { version: 1, biomeId: 'FOREST', environment: {}, seeds: [], customSpecies: [] } })
+        });
+        const sharePostJson = await sharePost.json();
+        assert(sharePost.status === 201 && /^[A-Za-z0-9_-]{8}$/.test(sharePostJson.id),
+          'POST /api/scenes creates short scene ID over HTTP');
+
+        const shareGet = await fetch(`${baseUrl}/api/scenes?id=${sharePostJson.id}`);
+        const shareGetJson = await shareGet.json();
+        assert(shareGet.status === 200 && shareGetJson.id === sharePostJson.id && shareGetJson.sceneData.biomeId === 'FOREST',
+          'GET /api/scenes?id= returns stored sceneData over HTTP');
 
         const notFound = await fetch(`${baseUrl}/api/unknown-endpoint`);
         assert(notFound.status === 404, 'unknown /api/* path returns 404 JSON');

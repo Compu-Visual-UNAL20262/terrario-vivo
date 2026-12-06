@@ -35,10 +35,34 @@ function mockRes() {
 // --- Fake DB: tagged-template SQL executor backed by an in-memory array ---
 function makeFakeDb() {
   const store = [];
+  const shared = [];
   const exec = (strings, ...values) => {
     const sqlText = strings.join('?').replace(/\s+/g, ' ').trim().toUpperCase();
     // DDL: CREATE TABLE / CREATE INDEX -> no-op.
     if (sqlText.startsWith('CREATE')) return Promise.resolve([]);
+    // INSERT INTO shared_scenes (...)
+    if (sqlText.startsWith('INSERT INTO SHARED_SCENES')) {
+      const [id, sceneHash, sceneJson, createdAt] = values;
+      if (!shared.some((r) => r.scene_hash === sceneHash)) {
+        shared.push({
+          id,
+          scene_hash: sceneHash,
+          scene_data: typeof sceneJson === 'string' ? JSON.parse(sceneJson) : sceneJson,
+          created_at: createdAt
+        });
+      }
+      return Promise.resolve([]);
+    }
+    if (sqlText.includes('FROM SHARED_SCENES')) {
+      if (sqlText.includes('WHERE SCENE_HASH =')) {
+        const row = shared.find((r) => r.scene_hash === values[0]);
+        return Promise.resolve(row ? [row] : []);
+      }
+      if (sqlText.includes('WHERE ID =')) {
+        const row = shared.find((r) => r.id === values[0]);
+        return Promise.resolve(row ? [row] : []);
+      }
+    }
     // INSERT INTO terrariums (...)
     if (sqlText.startsWith('INSERT INTO TERRARIUMS')) {
       const [id, title, author, biomeId, sceneJson, thumbnail, createdAt] = values;
@@ -86,9 +110,11 @@ function validScene(biomeId) {
   const db = await import(pub('api/_lib/db.js'));
   const idxMod = await import(pub('api/terrariums/index.js'));
   const idMod = await import(pub('api/terrariums/[id].js'));
+  const scenesMod = await import(pub('api/scenes.js'));
   const rl = await import(pub('api/_lib/rateLimit.js'));
   const handlerIndex = idxMod.default;
   const handlerId = idMod.default;
+  const handlerScenes = scenesMod.default;
 
   // ---------------------------------------------------------------
   // R2 — CRUD endpoints + Zod validation (with mock DB)
@@ -262,12 +288,57 @@ function validScene(biomeId) {
     mark('R4', assert(api._messageForStatus(429).includes('Demasiadas'), 'mensaje 429 en español'));
     mark('R4', assert(api._messageForStatus(503).includes('Base de datos'), 'mensaje 503 en español'));
     mark('R4', assert(api._messageForStatus(400) === 'Datos inválidos.', 'mensaje 400 en español'));
+
+    // ApiClient: createSharedScene / getSharedScene offline degrade cleanly.
+    const shareRes = await api.createSharedScene(validScene('FOREST'));
+    mark('R4', assert(shareRes && shareRes.ok === false && shareRes.unavailable === true, 'createSharedScene offline degrada'));
+    const fetchShareRes = await api.getSharedScene('AbCd1234');
+    mark('R4', assert(fetchShareRes && fetchShareRes.ok === false, 'getSharedScene offline degrada'));
+  }
+
+  // /api/scenes endpoint (short ?s= links + deduplication + 503 + rate limit)
+  section('R5', 'Enlaces cortos /api/scenes y Modal de Galería');
+  {
+    const fake = makeFakeDb();
+    db.setSqlExecutorForTest(fake.exec);
+    rl.resetRateLimitForTest();
+
+    let sRes = mockRes();
+    await handlerScenes(mockReq({ method: 'POST', body: { sceneData: validScene('FOREST') } }), sRes);
+    const shortId = sRes.json && sRes.json.id;
+    mark('R5', assert(sRes.statusCode === 201 && /^[A-Za-z0-9_-]{8}$/.test(shortId),
+      `POST /api/scenes crea id corto (${shortId})`));
+
+    // Identical scene returns the same ID without duplicating row.
+    sRes = mockRes();
+    await handlerScenes(mockReq({ method: 'POST', body: { sceneData: validScene('FOREST') } }), sRes);
+    mark('R5', assert(sRes.statusCode === 200 && sRes.json.id === shortId && sRes.json.deduplicated === true,
+      'POST /api/scenes deduplica escenas idénticas'));
+
+    // GET /api/scenes?id=<shortId>
+    sRes = mockRes();
+    await handlerScenes(mockReq({ method: 'GET', url: `/api/scenes?id=${shortId}`, query: { id: shortId } }), sRes);
+    mark('R5', assert(sRes.statusCode === 200 && sRes.json.sceneData.biomeId === 'FOREST',
+      'GET /api/scenes?id= devuelve sceneData'));
+
+    // Missing ID -> 404; invalid ID -> 400.
+    sRes = mockRes();
+    await handlerScenes(mockReq({ method: 'GET', url: '/api/scenes?id=NoExiste9', query: { id: 'NoExiste9' } }), sRes);
+    mark('R5', assert(sRes.statusCode === 404, 'GET /api/scenes?id= inexistente -> 404'));
+    sRes = mockRes();
+    await handlerScenes(mockReq({ method: 'GET', url: '/api/scenes?id=!!', query: { id: '!!' } }), sRes);
+    mark('R5', assert(sRes.statusCode === 400, 'GET /api/scenes?id= inválido -> 400'));
+
+    // No DB -> 503
+    db.resetDbForTest();
+    sRes = mockRes();
+    await handlerScenes(mockReq({ method: 'POST', body: { sceneData: validScene('FOREST') } }), sRes);
+    mark('R5', assert(sRes.statusCode === 503, 'POST /api/scenes sin DB -> 503'));
   }
 
   // ---------------------------------------------------------------
   // R5 — Gallery modal constructs without errors
   // ---------------------------------------------------------------
-  section('R5', 'Modal de Galería');
   {
     const { bootSimWorld } = require('./harness.cjs');
     const w = bootSimWorld();
