@@ -31,12 +31,18 @@ function assert(cond, msg, id) {
 
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
 
+// Logical world size read from CONFIG so the suite follows CANVAS_WIDTH/HEIGHT.
+const { CONFIG: CFG } = createWorld(['src/config.js']);
+const W = CFG.CANVAS_WIDTH;
+const H = CFG.CANVAS_HEIGHT;
+const COLS = CFG.GRID_COLS;
+
 function makeSim(biomeId = 'FOREST', w = bootSimWorld()) {
   const appState = new w.AppState();
   const envGrid = new w.EnvironmentGrid();
   const lsystemEngine = new w.LSystemEngine();
   const turtleRenderer = new w.TurtleRenderer();
-  turtleRenderer.plantLayer = makeGraphics(960, 600);
+  turtleRenderer.plantLayer = makeGraphics(W, H);
   turtleRenderer._ready = true;
   const particleSystem = new w.ParticleSystem();
   const sim = new w.SimulationEngine({ envGrid, appState, lsystemEngine, turtleRenderer, particleSystem });
@@ -122,11 +128,11 @@ function countCalls(obj, method) {
     // Shadow side flips with the sun angle (rock at column 48, row 20).
     for (let dx = -1; dx <= 1; dx++) envGrid.paintObstacle(48 + dx, 20, true);
     envGrid.setLightAngleDeg(45); // sun East -> shadow falls West (left)
-    const leftLit45 = envGrid.cells[26 * 96 + 42].light;
-    const rightLit45 = envGrid.cells[26 * 96 + 54].light;
+    const leftLit45 = envGrid.cells[26 * COLS + 42].light;
+    const rightLit45 = envGrid.cells[26 * COLS + 54].light;
     envGrid.setLightAngleDeg(135); // sun West -> shadow falls East (right)
-    const leftLit135 = envGrid.cells[26 * 96 + 42].light;
-    const rightLit135 = envGrid.cells[26 * 96 + 54].light;
+    const leftLit135 = envGrid.cells[26 * COLS + 42].light;
+    const rightLit135 = envGrid.cells[26 * COLS + 54].light;
     assert(leftLit45 < 0.5 && rightLit45 > 0.9 && rightLit135 < 0.5 && leftLit135 > 0.9,
       `rock shadow swaps sides 45° vs 135° (L ${leftLit45.toFixed(2)}/${leftLit135.toFixed(2)}, R ${rightLit45.toFixed(2)}/${rightLit135.toFixed(2)})`, 'A1');
 
@@ -219,7 +225,7 @@ function countCalls(obj, method) {
     sim.stepOnce();
     const night = envGrid.getIncidentLight();
     const topNight = envGrid.cells[5].light;
-    const soilNight = envGrid.cells[50 * 96 + 5].light;
+    const soilNight = envGrid.cells[50 * COLS + 5].light;
     appState.solarTime = 0.51;
     sim.stepOnce();
     const dusk = envGrid.getIncidentLight();
@@ -356,7 +362,7 @@ function countCalls(obj, method) {
     const fernLightBefore = envGrid.getCellAt(480, 450).light;
     const dormantBefore = fern.apices.filter((a) => a.kind !== 'root' && a.state === 'DORMANT').length;
     const fernSegsBefore = fern.segments.length;
-    const soilBefore = envGrid.cells[48 * 96 + 48].nutrients;
+    const soilBefore = envGrid.cells[48 * COLS + 48].nutrients;
     assert(fernLightBefore < 0.28 && dormantBefore > 0,
       `canopy shades the fern (light ${fernLightBefore.toFixed(3)}, ${dormantBefore} dormant apices)`, 'A4');
 
@@ -372,7 +378,7 @@ function countCalls(obj, method) {
       'seed collar and the out-of-reach parent span survive; the fern below is untouched', 'A4');
     assert(recompute.count === 1 && fernLightAfter > 0.9, `light recomputed once, understory relit (${fernLightAfter.toFixed(3)})`, 'A4');
     assert(envGrid.getCellAt(480, 300).opacity === 0 && envGrid.getCellAt(480, 320).opacity === 0, 'pruned canopy opacity removed from the grid', 'A4');
-    assert(res.freedNutrients > 0 && near(envGrid.cells[48 * 96 + 48].nutrients - soilBefore, res.freedNutrients / 3, 1e-6),
+    assert(res.freedNutrients > 0 && near(envGrid.cells[48 * COLS + 48].nutrients - soilBefore, res.freedNutrients / 3, 1e-6),
       `litter nutrients returned to the surface soil (${res.freedNutrients.toFixed(4)})`, 'A4');
     assert(renderSpy.count === 1 && renderSpy.plants === sim.plants, 'turtleRenderer.rebuildAll(plants) invoked exactly once', 'A4');
 
@@ -494,7 +500,7 @@ function countCalls(obj, method) {
 
     envGrid.addOpacity(100, 100, 100, 100, 0.4);
     const changed = envGrid.paintObstacle(10, 10, false);
-    assert(changed === false && near(envGrid.cells[10 * 96 + 10].opacity, 0.4), 'erasing a non-rock cell is a no-op (canopy opacity kept)', 'A5');
+    assert(changed === false && near(envGrid.cells[10 * COLS + 10].opacity, 0.4), 'erasing a non-rock cell is a no-op (canopy opacity kept)', 'A5');
 
     // Obstacle counter stays in sync and gates the validation raycast.
     const { w: w2, envGrid: g2, sim: sim2 } = makeSim('FOREST');
@@ -534,11 +540,11 @@ function countCalls(obj, method) {
     envGrid.paintObstacle(30, 20, true);
     envGrid.setFlowVector(29, 20, 0.9, -0.1);
     envGrid.paintObstacle(30, 20, false);
-    const c = envGrid.cells[20 * 96 + 30];
+    const c = envGrid.cells[20 * COLS + 30];
     const { envGrid: arid } = makeSim('ARID_CAVE');
     arid.paintObstacle(40, 52, true);
     arid.paintObstacle(40, 52, false);
-    const sand = arid.cells[52 * 96 + 40];
+    const sand = arid.cells[52 * COLS + 40];
     assert(c.substrateType === 'WATER' && c.flowX === 0.9 && c.flowY === -0.1 && sand.substrateType === 'SAND' && sand.isAnchorable,
       'reef erase restores WATER with the neighbor current; arid erase restores SAND', 'A5');
   }
@@ -556,21 +562,21 @@ function countCalls(obj, method) {
       'sketch.js'
     ]);
     const rectEl = (left, top, width, height) => ({ getBoundingClientRect: () => ({ left, top, width, height }) });
-    const half = rectEl(100, 50, 480, 300);
-    const p1 = w._toLogicalCoords({ clientX: 340, clientY: 200 }, -1, -1, half);
-    const big = rectEl(0, 0, 1920, 1200);
-    const p2 = w._toLogicalCoords({ clientX: 960, clientY: 300 }, -1, -1, big);
-    const p3 = w._toLogicalCoords({ changedTouches: [{ clientX: 580, clientY: 350 }] }, -1, -1, half);
-    assert(p1.x === 480 && p1.y === 300, `half-size CSS box maps to logical (480, 300) -> (${p1.x}, ${p1.y})`, 'A6');
-    assert(p2.x === 480 && p2.y === 150, `2x CSS box maps to logical (480, 150) -> (${p2.x}, ${p2.y})`, 'A6');
-    assert(p3.x === 960 && p3.y === 600, 'TouchEvent changedTouches[0] is mapped', 'A6');
+    const half = rectEl(100, 50, W / 2, H / 2);
+    const p1 = w._toLogicalCoords({ clientX: 100 + W / 4, clientY: 50 + H / 4 }, -1, -1, half);
+    const big = rectEl(0, 0, W * 2, H * 2);
+    const p2 = w._toLogicalCoords({ clientX: W, clientY: H / 2 }, -1, -1, big);
+    const p3 = w._toLogicalCoords({ changedTouches: [{ clientX: 100 + W / 2, clientY: 50 + H / 2 }] }, -1, -1, half);
+    assert(p1.x === W / 2 && p1.y === H / 2, `half-size CSS box maps to logical (${W / 2}, ${H / 2}) -> (${p1.x}, ${p1.y})`, 'A6');
+    assert(p2.x === W / 2 && p2.y === H / 4, `2x CSS box maps to logical (${W / 2}, ${H / 4}) -> (${p2.x}, ${p2.y})`, 'A6');
+    assert(p3.x === W && p3.y === H, 'TouchEvent changedTouches[0] is mapped', 'A6');
     const f1 = w._toLogicalCoords({ clientX: 10, clientY: 10 }, 7, 8, rectEl(0, 0, 0, 0));
     const f2 = w._toLogicalCoords({ clientX: 10, clientY: 10 }, 7, 8, null);
     const f3 = w._toLogicalCoords(null, 7, 8, half);
     const f4 = w._toLogicalCoords({ clientX: undefined }, 7, 8, half);
     assert([f1, f2, f3, f4].every((p) => p.x === 7 && p.y === 8), 'falls back to (mouseX, mouseY) for 0x0 box / no element / no coordinates', 'A6');
-    assert(w._insideCanvas({ x: 0, y: 0 }) && !w._insideCanvas({ x: 960, y: 10 }) && !w._insideCanvas({ x: 5, y: -1 }),
-      '_insideCanvas() bounds are [0, 960) x [0, 600)', 'A6');
+    assert(w._insideCanvas({ x: 0, y: 0 }) && !w._insideCanvas({ x: W, y: 10 }) && !w._insideCanvas({ x: 5, y: -1 }),
+      `_insideCanvas() bounds are [0, ${W}) x [0, ${H})`, 'A6');
     assert(w._pointerOpts({ shiftKey: true }).erase && w._pointerOpts({ button: 2 }).erase && !w._pointerOpts({ button: 0 }).erase,
       'Shift or right button request rock erasing', 'A6');
 
@@ -585,13 +591,13 @@ function countCalls(obj, method) {
     w.mouseX = 999;
     w.mouseY = 999;
     vm.runInContext('canvasEl = __fakeCanvas; brushTool = __fakeBrush;', w);
-    w.mousePressed({ target: half, clientX: 340, clientY: 200, shiftKey: true });
+    w.mousePressed({ target: half, clientX: 100 + W / 4, clientY: 50 + H / 4, shiftKey: true });
     w.mouseDragged({ target: half, clientX: 100, clientY: 50 });
-    w.mouseReleased({ target: half, clientX: 580, clientY: 349 });
-    w.mousePressed({ target: half, clientX: 700, clientY: 200 }); // outside the displayed box
-    w.mousePressed({ target: {}, clientX: 340, clientY: 200 });   // not the canvas
+    w.mouseReleased({ target: half, clientX: 100 + W / 2, clientY: 50 + H / 2 - 1 });
+    w.mousePressed({ target: half, clientX: 100 + W / 2 + 40, clientY: 200 }); // outside the displayed box
+    w.mousePressed({ target: {}, clientX: 100 + W / 4, clientY: 50 + H / 4 });   // not the canvas
     assert(calls.length === 3 &&
-      calls[0].join() === 'down,480,300,true' && calls[1].join() === 'move,0,0,false' && calls[2][1] === 960 && calls[2][2] === 598,
+      calls[0].join() === `down,${W / 2},${H / 2},true` && calls[1].join() === 'move,0,0,false' && calls[2][1] === W && calls[2][2] === H - 2,
       `mousePressed/mouseDragged/mouseReleased use scaled logical coordinates (${JSON.stringify(calls)})`, 'A6');
   }
 
@@ -603,7 +609,8 @@ function countCalls(obj, method) {
     const { sim, appState, particleSystem } = makeSim('FOREST');
     appState.nutrientAvailability = 1.0;
     appState.tropismStrength = 0.8;
-    for (let i = 0; i < 50; i++) sim.spawnPlant(10 + i * 19, 590, 'forest_canopy');
+    const spacing = Math.floor((W - 20) / 49); // 19 px at 960, 28 px at 1440
+    for (let i = 0; i < 50; i++) sim.spawnPlant(10 + i * spacing, 590, 'forest_canopy');
     const growth = [];
     for (let k = 0; k < 120; k++) {
       const t0 = performance.now();

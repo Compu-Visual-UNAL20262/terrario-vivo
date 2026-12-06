@@ -15,6 +15,26 @@
   --radius: 6px;
   --shadow: 3px 3px 0px var(--ink);
   --shadow-btn: 2px 2px 0px var(--ink);
+
+  /* Spacing scale (Neo-Brutalist Botanical 2.0) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 18px;
+
+  /* Logical canvas size (CONFIG.CANVAS_WIDTH x CANVAS_HEIGHT = 1440 x 600).
+     sketch.js overwrites both from CONFIG at startup so they never drift. */
+  --canvas-max-w: 1440px;
+  --canvas-aspect: 2.4;
+
+  /* Biome accent trim (overridden by body[data-biome]); defaults to ink = no visual change. */
+  --biome-trim: var(--ink);
+
+  /* Keyboard focus ring */
+  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--ink);
+
+  /* Minimum touch target (WCAG 2.5.5 / Apple HIG) */
+  --touch-min: 44px;
 }
 
 * {
@@ -34,8 +54,8 @@ body {
 
 #app-layout {
   display: grid;
-  grid-template-columns: 960px 332px;
-  grid-template-rows: 600px auto;
+  grid-template-columns: minmax(0, var(--canvas-max-w)) 332px;
+  grid-template-rows: auto auto;
   grid-template-areas:
     "canvas hud"
     "dock   .";
@@ -50,8 +70,9 @@ body {
 #canvas-root {
   grid-area: canvas;
   position: relative;
-  width: 960px;
-  height: 600px;
+  width: 100%;
+  max-width: var(--canvas-max-w);
+  aspect-ratio: var(--canvas-aspect);
   border: 2px solid var(--ink);
   border-radius: var(--radius);
   overflow: hidden;
@@ -59,8 +80,17 @@ body {
   box-shadow: var(--shadow);
 }
 
+/* p5 writes inline width/height (960x600px) on the <canvas>; override them so
+   the drawing buffer stays 960x600 while the displayed box scales with the
+   container. sketch.js `_toLogicalCoords()` maps pointer events back to 960x600. */
 #canvas-root canvas {
   display: block;
+  width: 100% !important;
+  height: auto !important;
+  touch-action: none;            /* finger drags paint/plant/prune instead of scrolling */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Sidebar HUD panel — aligned to the exact 600px height of #canvas-root */
@@ -884,7 +914,7 @@ input[type="range"] {
 /* ================= Under-Canvas Quick Control Bar ================= */
 .quick-bar {
   grid-area: dock;
-  width: 960px;
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -949,27 +979,1425 @@ input[type="range"] {
   background: var(--accent);
 }
 
-/* Responsive: stack canvas, quick bar, and HUD cleanly on narrow viewports. */
-@media (max-width: 1340px) {
+/* =========================================================================
+   Responsive architecture — Neo-Brutalist Botanical 2.0 (feat/farid-frontend-ux)
+   - Wide desktop >= 1830px : base rules above (full 1440x600 stage + 332px HUD).
+   - Desktop 1500-1829px : same side-by-side layout, the canvas shrinks
+     and the HUD matches its height.
+   - Laptop / tablet 768-1499px : stacked canvas / quick bar / multi-column
+     HUD card grid.
+   - Mobile < 768px : sticky canvas, horizontally scrollable quick bar,
+     single-column HUD, bottom-sheet modals.
+   Pointer accuracy at any displayed size is handled by `_toLogicalCoords()`
+   in sketch.js (display CSS box -> 960x600 logical pixels).
+   ========================================================================= */
+
+/* Keyboard focus ring (mouse clicks do not trigger :focus-visible). */
+:where(button, select, input, textarea, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+/* Biome accent trim. Activates only when UIManager sets
+   document.body.dataset.biome (contract with Ariadna); no-op otherwise. */
+body[data-biome="FOREST"] { --biome-trim: #15803d; }
+body[data-biome="CORAL_REEF"] { --biome-trim: #e11d48; }
+body[data-biome="ARID_CAVE"] { --biome-trim: #b45309; }
+
+body[data-biome] .hud-section,
+body[data-biome] .quick-bar {
+  border-top-width: 4px;
+  border-top-color: var(--biome-trim);
+}
+
+/* ---------- Desktop: keep side-by-side, let the canvas shrink ---------- */
+@media (min-width: 1500px) and (max-width: 1829.98px) {
   #app-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, var(--canvas-max-w)) 332px;
+    grid-template-rows: auto auto;
+    padding: var(--space-4) var(--space-3);
+  }
+
+  /* `contain: size` removes the HUD's intrinsic height so the grid row is
+     sized by the canvas alone; the HUD then stretches to that height and scrolls. */
+  #hud-root {
+    height: auto;
+    max-height: none;
+    contain: size;
+    align-self: stretch;
+  }
+
+  .quick-bar {
+    width: 100%;
+  }
+}
+
+/* ---------- Tablet and below: stacked layout ---------- */
+@media (max-width: 1499.98px) {
+  #app-layout {
+    grid-template-columns: minmax(0, var(--canvas-max-w));
     grid-template-rows: auto auto auto;
     grid-template-areas:
       "canvas"
       "dock"
       "hud";
-    justify-items: center;
+    justify-content: center;
+    align-content: start;
+    gap: var(--space-3);
+    padding: var(--space-3);
   }
 
   .quick-bar {
-    width: 960px;
-    max-width: 100%;
+    width: 100%;
+  }
+
+  /* HUD becomes a card grid (2-4 columns) so sliders and telemetry sit side by side. */
+  #hud-root {
+    width: 100%;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+    align-items: start;
+    gap: var(--space-3);
+    padding: 0 4px 4px 0;
+  }
+
+  .hud-tabs {
+    grid-column: 1 / -1;
+    position: static;
+  }
+}
+
+/* ---------- Mobile: touch-first terrarium mode ---------- */
+@media (max-width: 767.98px) {
+  #app-layout {
+    gap: var(--space-2);
+    padding: var(--space-2);
+    padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Canvas stays visible while scrolling through controls. */
+  #canvas-root {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 30;
+    justify-self: center;
+    box-shadow: var(--shadow-btn);
+  }
+
+  /* Quick bar: one thumb-scrollable row instead of wrapping into a tall block. */
+  .quick-bar {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+    gap: var(--space-2);
+    padding: 6px 8px;
+  }
+
+  .qb-group {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    scroll-snap-align: start;
+  }
+
+  .qb-group + .qb-group {
+    padding-left: var(--space-2);
+    border-left: 2px dashed var(--ink);
+  }
+
+  .qb-btn {
+    white-space: nowrap;
   }
 
   #hud-root {
-    width: 960px;
-    max-width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  /* 16px inputs stop iOS Safari from zooming the page on focus. */
+  select,
+  input,
+  textarea,
+  .ai-textarea,
+  .gallery-input {
+    font-size: 16px;
+  }
+
+  .terrario-toast {
+    right: 8px;
+    bottom: 8px;
+    font-size: 11px;
+    padding: 6px 9px;
+  }
+
+  /* Modals become bottom sheets that leave room for the virtual keyboard. */
+  .gallery-overlay,
+  .ai-overlay {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .gallery-modal,
+  .ai-modal {
+    width: 100%;
+    max-height: 92vh;
+    max-height: 92dvh;
+    border-radius: 12px 12px 0 0;
+    border-bottom: none;
+    box-shadow: 0 -4px 0 var(--ink);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .gallery-header,
+  .ai-header {
+    padding: 10px 12px;
+  }
+
+  .gallery-title,
+  .ai-title {
+    font-size: 16px;
+  }
+
+  .gallery-tabs {
+    padding: 10px 12px 0;
+  }
+
+  .gallery-body,
+  .ai-body {
+    padding: var(--space-3);
+  }
+
+  .gallery-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 10px;
+  }
+
+  .gallery-preview {
+    width: 100%;
     height: auto;
-    max-height: none;
+    aspect-ratio: 16 / 10;
+  }
+}
+
+/* ---------- Short landscape screens (phones turned sideways) ---------- */
+/* Keep the whole terrarium inside the viewport height. */
+@media (orientation: landscape) and (max-height: 540px) {
+  #canvas-root {
+    justify-self: center;
+    max-width: min(100%, calc(86vh * var(--canvas-aspect)));
+    max-width: min(100%, calc(86dvh * var(--canvas-aspect)));
+  }
+}
+
+/* ---------- Touch ergonomics (any width, e.g. tablets and touch laptops) ---------- */
+@media (pointer: coarse) {
+  .hud-btn,
+  .qb-btn,
+  .hud-tab-btn,
+  select,
+  .gallery-tab,
+  .gallery-filter,
+  .ai-chip {
+    min-height: var(--touch-min);
+  }
+
+  .gallery-close,
+  .ai-close {
+    width: var(--touch-min);
+    height: var(--touch-min);
+  }
+
+  .hud-check input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+  }
+
+  input[type="range"] {
+    min-height: var(--touch-min);
+  }
+
+  /* No physical keyboard on most touch devices: hide shortcut hints. */
+  .qb-btn kbd {
+    display: none;
+  }
+
+  /* Hover states stick after a tap on touch screens. */
+  .hud-btn:hover {
+    filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-btn,
+  .hud-btn:active,
+  .ai-chip:active,
+  .gallery-close:active,
+  .ai-close:active {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* =========================================================================
+   Theater / fullscreen mode (sketch.js `toggleTheater()`, shortcut [F])
+   body.is-theater         -> terrarium fills the viewport, letterboxed
+   body.theater-hud-open   -> floating HUD panel slides in from the right
+   body.theater-bar-hidden -> floating quick bar hidden
+   Selectors are prefixed with `body.is-theater` so they win over every
+   responsive breakpoint above without !important.
+   ========================================================================= */
+.theater-dock {
+  display: none;
+}
+
+body.is-theater {
+  overflow: hidden;
+  background: #0f172a;
+}
+
+body.is-theater #app-layout {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+}
+
+/* Largest 2.4:1 box that fits the viewport. */
+body.is-theater #canvas-root {
+  position: relative;
+  top: auto;
+  width: min(100vw, calc(100vh * var(--canvas-aspect)));
+  width: min(100vw, calc(100dvh * var(--canvas-aspect)));
+  max-width: none;
+  border-width: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Floating quick bar (bottom center). */
+body.is-theater .quick-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 40;
+  width: auto;
+  max-width: calc(100vw - 2 * var(--space-3));
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  background: rgba(255, 255, 255, 0.9);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+body.is-theater .quick-bar .qb-group {
+  flex-wrap: nowrap;
+  flex: 0 0 auto;
+}
+
+body.is-theater.theater-bar-hidden .quick-bar {
+  display: none;
+}
+
+/* Floating, hideable HUD panel (right side). */
+body.is-theater #hud-root {
+  position: fixed;
+  top: calc(var(--space-3) + 52px);
+  right: var(--space-3);
+  z-index: 45;
+  width: min(360px, calc(100vw - 2 * var(--space-3)));
+  height: auto;
+  max-height: calc(100vh - 150px);
+  max-height: calc(100dvh - 150px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+  overflow-y: auto;
+  contain: none;
+  padding: var(--space-2);
+  background: rgba(230, 244, 252, 0.94);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transform: translateX(calc(100% + 2 * var(--space-3)));
+  visibility: hidden;
+  transition: transform 0.2s ease, visibility 0.2s;
+}
+
+body.is-theater.theater-hud-open #hud-root {
+  transform: none;
+  visibility: visible;
+}
+
+body.is-theater .hud-tabs {
+  position: sticky;
+  top: calc(-1 * var(--space-2));
+  background: transparent;
+}
+
+/* Floating dock: Panel / Barra / Salir (top right). */
+body.is-theater .theater-dock {
+  display: flex;
+  gap: var(--space-2);
+  position: fixed;
+  top: calc(var(--space-3) + env(safe-area-inset-top, 0px));
+  right: var(--space-3);
+  z-index: 50;
+}
+
+.theater-dock .hud-btn {
+  flex: 0 0 auto;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.theater-dock .hud-btn.active {
+  background: var(--accent);
+}
+
+.theater-dock .hud-btn.danger {
+  background: var(--danger-soft);
+}
+
+@media (max-width: 767.98px) {
+  body.is-theater .theater-dock .qb-btn {
+    padding: 5px 7px;
+  }
+
+  body.is-theater #hud-root {
+    top: calc(var(--space-2) + 52px);
+    right: var(--space-2);
+    width: calc(100vw - 2 * var(--space-2));
+    max-height: calc(100dvh - 130px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.is-theater #hud-root {
+    transition: none;
+  }
+}
+
+/* Portrait phones: the 2.4:1 world is tiny, so suggest rotating the device. */
+@media (orientation: portrait) and (max-width: 767.98px) {
+  body.is-theater #app-layout::before {
+    content: "↻ Gira el celular para ver el terrario más grande";
+    position: absolute;
+    left: 50%;
+    top: 22%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100vw - 2 * var(--space-4));
+    padding: var(--space-2) var(--space-3);
+    background: var(--accent);
+    color: var(--ink);
+    border: 2px solid var(--ink);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-btn);
+    font-weight: 800;
+    font-size: 13px;
+    text-align: center;
+  }
+}
+
+/* =========================================================================
+   Pixel HUD (official interface) — everything under body.pixel-hud
+   Full-bleed terrarium, floating playback controls on top, inventory hotbar
+   at the bottom, round heatmap button and a cream side panel that overlays
+   the terrarium. The rules above remain the fallback layout.
+   Assets: assets/ui = StationSupply "Pixel Farming UI" free sample (see
+   assets/ui/LICENSE.txt), assets/icons = custom, Silkscreen font = SIL OFL.
+   ========================================================================= */
+@font-face {
+  font-family: "Silkscreen";
+  src: url("./assets/fonts/Silkscreen-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+
+.pxl-panel-tab {
+  display: none;
+}
+
+body.pixel-hud {
+  --pixel-panel-w: 340px;
+  --pixel-sky: #bfe8ff;
+  --pixel-cream: #f5efe6;
+  --pixel-card: #fffaf2;
+  --pixel-wood: #5a3a1e;
+  --pixel-font: "Silkscreen", "Press Start 2P", ui-monospace, monospace;
+  --slot-size: 102px;   /* 3x the 34px slot art: crisp nearest-neighbour scaling */
+  --slot-icon: 48px;    /* 3x the 16px icon grid */
+  --ctl-icon: 32px;     /* 2x the 16px icon grid */
+  overflow: hidden;
+  background: var(--pixel-sky);
+  transition: background-color 0.4s ease;
+}
+
+body.pixel-hud .theater-dock {
+  display: none;
+}
+
+/* ---------- Stage: terrarium anchored to the bottom, sky fills the rest ---------- */
+body.pixel-hud #app-layout {
+  position: fixed;
+  inset: 0;
+  display: block;
+  min-height: 0;
+  padding: 0;
+}
+
+body.pixel-hud #canvas-root {
+  position: absolute;
+  top: auto;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: min(100vw, calc(100vh * var(--canvas-aspect)));
+  width: min(100vw, calc(100dvh * var(--canvas-aspect)));
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* Toasts float centered right below the top controls. */
+body.pixel-hud .terrario-toast {
+  position: fixed;
+  top: calc(76px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  z-index: 41;
+  transition: left 0.22s ease;
+}
+
+/* The quick bar box disappears; its groups are placed individually. */
+body.pixel-hud .quick-bar {
+  display: contents;
+}
+
+/* ---------- Top: Pausar / Paso / Resetear (no background) ---------- */
+body.pixel-hud .qb-playback {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 18px;
+  transition: left 0.22s ease;
+}
+
+body.pixel-hud .qb-playback .qb-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 56px;
+  min-height: 0;
+  padding: 2px;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  font-size: 0;            /* hides the emoji text UIManager writes */
+  color: transparent;
+  cursor: pointer;
+}
+
+body.pixel-hud .qb-playback .qb-btn::before {
+  content: "";
+  width: var(--ctl-icon);
+  height: var(--ctl-icon);
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 2px 0 rgba(26, 26, 26, 0.25));
+  transition: transform 0.08s;
+}
+
+body.pixel-hud .qb-playback .qb-btn::after {
+  font: 11px/1 var(--pixel-font);
+  color: #ffffff;
+  white-space: nowrap;
+  text-shadow: 1px 0 #1a1a1a, -1px 0 #1a1a1a, 0 1px #1a1a1a, 0 -1px #1a1a1a;
+}
+
+body.pixel-hud .qb-playback .qb-btn:hover::before {
+  transform: translateY(-2px);
+}
+
+body.pixel-hud .qb-playback .qb-btn:active {
+  transform: translateY(1px);
+}
+
+body.pixel-hud .pxl-play::before { background-image: url("./assets/icons/ctl_pause.png"); }
+body.pixel-hud .pxl-play::after { content: "Pausar"; }
+body.pixel-hud .pxl-play[data-state="paused"]::before { background-image: url("./assets/icons/ctl_play.png"); }
+body.pixel-hud .pxl-play[data-state="paused"]::after { content: "Reanudar"; }
+body.pixel-hud .pxl-step::before { background-image: url("./assets/icons/ctl_step.png"); }
+body.pixel-hud .pxl-step::after { content: "Paso"; }
+body.pixel-hud .pxl-reset::before { background-image: url("./assets/icons/ctl_reset.png"); }
+body.pixel-hud .pxl-reset::after { content: "Resetear"; }
+
+/* ---------- Bottom: inventory hotbar (slots 1-4) ---------- */
+body.pixel-hud .qb-hotbar {
+  position: fixed;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  transition: left 0.22s ease;
+}
+
+body.pixel-hud .qb-hotbar .tool-btn {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--slot-size);
+  height: var(--slot-size);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 0;
+  color: transparent;
+  background: url("./assets/ui/slot_normal.png") 0 0 / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 rgba(26, 26, 26, 0.3));
+}
+
+body.pixel-hud .qb-hotbar .tool-btn:hover {
+  background-image: url("./assets/ui/slot_hover.png");
+  filter: drop-shadow(0 3px 0 rgba(26, 26, 26, 0.3));
+}
+
+body.pixel-hud .qb-hotbar .tool-btn.active {
+  background-image: url("./assets/ui/slot_selected.png");
+}
+
+body.pixel-hud .qb-hotbar .tool-btn:active {
+  background-image: url("./assets/ui/slot_pressed.png");
+  transform: translateY(2px);
+}
+
+body.pixel-hud .qb-hotbar .tool-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: var(--slot-icon);
+  height: var(--slot-icon);
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+body.pixel-hud .qb-hotbar .tool-btn.active::before {
+  transform: translateY(-2px) scale(1.06);
+}
+
+body.pixel-hud .tool-btn[data-tool="SEED"]::before { background-image: url("./assets/icons/tool_seed.png"); }
+body.pixel-hud .tool-btn[data-tool="OBSTACLE"]::before { background-image: url("./assets/icons/tool_rock.png"); }
+body.pixel-hud .tool-btn[data-tool="FERTILIZER"]::before { background-image: url("./assets/icons/tool_fertilizer.png"); }
+body.pixel-hud .tool-btn[data-tool="VECTOR"]::before { background-image: url("./assets/icons/tool_vector.png"); }
+
+/* Slot number in the top-left corner (visible on touch screens too). */
+body.pixel-hud .qb-hotbar .tool-btn kbd {
+  display: block;
+  position: absolute;
+  top: 21px;
+  left: 22px;
+  margin: 0;
+  padding: 0;
+  font: 14px/1 var(--pixel-font);
+  color: var(--pixel-wood);
+  background: none;
+  border: 0;
+}
+
+/* ---------- Round heatmap button (bottom right) ---------- */
+body.pixel-hud .qb-heatmap {
+  position: fixed;
+  right: 18px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  width: 72px;
+  height: 72px;
+  min-height: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: rgba(26, 26, 26, 0.78);
+  box-shadow: none;
+  font-size: 0;
+  color: #ffffff;
+  transition: right 0.22s ease, background 0.12s;
+}
+
+body.pixel-hud .qb-heatmap::before {
+  content: "Heatmap";
+  font: 10px/1 var(--pixel-font);
+}
+
+body.pixel-hud .qb-heatmap kbd {
+  display: block;
+  margin: 0;
+  padding: 0;
+  font: 10px/1 var(--pixel-font);
+  color: inherit;
+  background: none;
+  border: 0;
+}
+
+body.pixel-hud .qb-heatmap kbd::before { content: "["; }
+body.pixel-hud .qb-heatmap kbd::after { content: "]"; }
+
+body.pixel-hud .qb-heatmap.active {
+  background: var(--accent);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+/* ---------- Cream side panel (overlays the terrarium) ---------- */
+body.pixel-hud #hud-root {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  width: var(--pixel-panel-w);
+  height: auto;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  overflow-y: auto;
+  contain: none;
+  padding: 12px 12px 16px;
+  background: var(--pixel-cream);
+  border-left: 3px solid var(--ink);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 0.22s ease, visibility 0.22s;
+}
+
+body.pixel-hud.pixel-panel-open #hud-root {
+  transform: none;
+  visibility: visible;
+}
+
+body.pixel-hud .hud-tabs {
+  position: sticky;
+  top: -12px;
+  padding: 0 0 6px;
+  background: var(--pixel-cream);
+}
+
+body.pixel-hud .hud-tab-btn,
+body.pixel-hud .hud-section h3 {
+  font-family: var(--pixel-font);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+
+body.pixel-hud .hud-section {
+  background: var(--pixel-card);
+  border-radius: 10px;
+}
+
+body.pixel-hud .slider-val,
+body.pixel-hud .hud-metrics b {
+  font-family: var(--pixel-font);
+  font-weight: 400;
+}
+
+body.pixel-hud .pxl-extras .qb-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+}
+
+/* Vertical tab glued to the panel's left edge. */
+body.pixel-hud .pxl-panel-tab {
+  display: block;
+  position: fixed;
+  top: 50%;
+  right: 0;
+  z-index: 46;
+  transform: translateY(-50%) rotate(180deg);
+  writing-mode: vertical-rl;
+  padding: 16px 9px;
+  background: var(--pixel-cream);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-left: 0;                 /* becomes the right edge after the rotation */
+  border-radius: 0 10px 10px 0;
+  font: 11px/1 var(--pixel-font);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: right 0.22s ease;
+}
+
+body.pixel-hud .pxl-panel-tab:hover {
+  background: var(--accent);
+}
+
+/* Panel open: tab, controls and hotbar shift to the visible area. */
+body.pixel-hud.pixel-panel-open .pxl-panel-tab {
+  right: var(--pixel-panel-w);
+}
+
+body.pixel-hud.pixel-panel-open .qb-playback,
+body.pixel-hud.pixel-panel-open .qb-hotbar,
+body.pixel-hud.pixel-panel-open .terrario-toast {
+  left: calc((100vw - var(--pixel-panel-w)) / 2);
+  max-width: calc(100vw - var(--pixel-panel-w) - 32px);
+}
+
+body.pixel-hud.pixel-panel-open .qb-heatmap {
+  right: calc(var(--pixel-panel-w) + 18px);
+}
+
+/* ---------- Smaller screens ---------- */
+@media (max-width: 1023.98px) {
+  body.pixel-hud {
+    --slot-size: 68px;   /* 2x slot art */
+    --slot-icon: 32px;
+  }
+
+  body.pixel-hud .qb-hotbar .tool-btn kbd {
+    top: 14px;
+    left: 15px;
+    font-size: 10px;
+  }
+
+  body.pixel-hud .qb-heatmap {
+    width: 58px;
+    height: 58px;
+  }
+
+  body.pixel-hud .qb-heatmap::before {
+    font-size: 8px;
+  }
+}
+
+@media (max-width: 767.98px) {
+  body.pixel-hud {
+    --pixel-panel-w: calc(100vw - 40px);
+  }
+
+  /* With the panel open on a phone it covers almost everything: keep the
+     controls centered instead of squeezing them into the last 40 px. */
+  body.pixel-hud.pixel-panel-open .qb-playback,
+  body.pixel-hud.pixel-panel-open .qb-hotbar,
+  body.pixel-hud.pixel-panel-open .terrario-toast {
+    left: 50%;
+    max-width: calc(100vw - 32px);
+  }
+}
+
+/* Portrait screens: terrarium right below the top controls, hotbar under it. */
+@media (max-aspect-ratio: 1 / 1) {
+  body.pixel-hud #canvas-root {
+    top: 72px;
+    bottom: auto;
+  }
+
+  body.pixel-hud .qb-heatmap {
+    bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.pixel-hud,
+  body.pixel-hud #hud-root,
+  body.pixel-hud .pxl-panel-tab,
+  body.pixel-hud .qb-playback,
+  body.pixel-hud .qb-hotbar,
+  body.pixel-hud .qb-heatmap {
+    transition: none;
+  }
+}
+
+/* =========================================================================
+   Pixel HUD — side panel skin (wood frame, paper cards, pack buttons)
+   Pack pieces (1x art, scaled 2x-3x with nearest-neighbour):
+     wood_panel 55x38, paper_panel 54x38  -> 6 px 9-slice margin
+     button_wide 70x28 (padded)           -> 9 8 9 9 px 9-slice margin
+   ========================================================================= */
+body.pixel-hud {
+  --wood-ink: #2c181e;
+  --wood-dark: #693e28;
+  --wood-mid: #c07940;
+  --wood: #d48c49;
+  --wood-light: #e29953;
+  --paper: #efd2a1;
+  --paper-light: #f6e3bd;
+  --paper-ink: #3b2414;
+  --paper-muted: #7a5230;
+  --leaf: #6cc95a;
+  --pxl-planks:
+    repeating-linear-gradient(180deg,
+      var(--wood-light) 0 2px,
+      var(--wood) 2px 26px,
+      var(--wood-mid) 26px 29px,
+      var(--wood-dark) 29px 30px);
+}
+
+/* Wooden panel: 9-slice frame + plank pattern inside. */
+body.pixel-hud #hud-root {
+  padding: 4px 4px 10px;
+  background: var(--pxl-planks) padding-box;
+  border: 12px solid transparent;
+  border-image: url("./assets/ui/wood_panel.png") 6 / 12px stretch;
+  image-rendering: pixelated;
+  scrollbar-color: var(--wood-dark) var(--wood);
+}
+
+body.pixel-hud .pxl-panel-tab {
+  background: var(--wood-light);
+  border-color: var(--wood-ink);
+  color: var(--wood-ink);
+}
+
+body.pixel-hud .pxl-panel-tab:hover {
+  background: var(--accent);
+}
+
+/* Hanging wooden sign with the biome name. */
+body.pixel-hud .pxl-sign {
+  position: relative;
+  flex: 0 0 auto;
+  margin: 18px 6px 2px;
+  padding: 10px 8px;
+  text-align: center;
+  border: 12px solid transparent;
+  border-image: url("./assets/ui/wood_panel.png") 6 fill / 12px stretch;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 rgba(44, 24, 30, 0.45));
+}
+
+body.pixel-hud .pxl-sign span {
+  display: block;
+  font: 15px/1.1 var(--pixel-font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #fff3d6;
+  text-shadow: 2px 2px 0 var(--wood-ink);
+}
+
+/* Ropes / hooks. */
+body.pixel-hud .pxl-sign::before,
+body.pixel-hud .pxl-sign::after {
+  content: "";
+  position: absolute;
+  top: -32px;
+  width: 6px;
+  height: 22px;
+  background: var(--wood-dark);
+  border: 2px solid var(--wood-ink);
+}
+
+body.pixel-hud .pxl-sign::before { left: 18%; }
+body.pixel-hud .pxl-sign::after { right: 18%; }
+
+/* Tabs as pack wide buttons. */
+body.pixel-hud .hud-tabs {
+  top: -4px;
+  padding: 4px 0 8px;
+  background: var(--pxl-planks);
+  gap: 8px;
+}
+
+/* Buttons inside the panel use the wide wooden button art. */
+body.pixel-hud .hud-tab-btn,
+body.pixel-hud #hud-root .hud-btn {
+  min-height: 42px;
+  padding: 0 6px;
+  color: var(--paper-ink);
+  background: none;
+  border-style: solid;
+  border-width: 16px 14px;
+  border-radius: 0;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 16px 14px stretch;
+  box-shadow: none;
+  image-rendering: pixelated;
+  line-height: 1.1;
+}
+
+body.pixel-hud .hud-tab-btn {
+  font: 11px/1.1 var(--pixel-font);
+}
+
+body.pixel-hud #hud-root .hud-btn {
+  font-weight: 800;
+  font-size: 12px;
+}
+
+body.pixel-hud .hud-tab-btn:hover,
+body.pixel-hud #hud-root .hud-btn:hover {
+  filter: none;
+  border-image-source: url("./assets/ui/button_wide_hover.png");
+}
+
+body.pixel-hud .hud-tab-btn:active,
+body.pixel-hud .hud-tab-btn.active,
+body.pixel-hud #hud-root .hud-btn:active,
+body.pixel-hud #hud-root .hud-btn.active {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+  color: #fff3d6;
+  text-shadow: 1px 1px 0 var(--wood-ink);
+  transform: none;
+}
+
+body.pixel-hud #hud-root .hud-btn:disabled,
+body.pixel-hud #hud-root .ai-species-btn:disabled {
+  border-image-source: url("./assets/ui/button_wide_disabled.png");
+  color: #5b5550;
+  text-shadow: none;
+  opacity: 1;
+}
+
+body.pixel-hud #hud-root .hud-btn kbd {
+  font: 9px/1 var(--pixel-font);
+  background: rgba(255, 243, 214, 0.7);
+  border-color: var(--wood-dark);
+  color: var(--paper-ink);
+}
+
+/* Paper cards. */
+body.pixel-hud .hud-section {
+  padding: 4px 6px 6px;
+  color: var(--paper-ink);
+  background: none;
+  border: 12px solid transparent;
+  border-radius: 0;
+  border-image: url("./assets/ui/paper_panel.png") 6 fill / 12px stretch;
+  box-shadow: none;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 rgba(44, 24, 30, 0.35));
+}
+
+body.pixel-hud[data-biome] .hud-section {
+  border-top-width: 12px;
+}
+
+body.pixel-hud .hud-section h3 {
+  font-size: 13px;
+  color: var(--paper-ink);
+  border-bottom: 2px dashed rgba(105, 62, 40, 0.35);
+  padding-bottom: 6px;
+}
+
+body.pixel-hud .hud-field label,
+body.pixel-hud .hud-tip-icon {
+  color: var(--paper-muted);
+}
+
+/* Sections already covered by the floating controls. !important beats the
+   inline display that UIManager.switchHudTab() writes. */
+body.pixel-hud .hud-section.pxl-dup {
+  display: none !important;
+}
+
+/* Inputs: paper fields with wooden outline. */
+body.pixel-hud #hud-root select,
+body.pixel-hud #hud-root .gallery-input {
+  background: var(--paper-light);
+  color: var(--paper-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 2px;
+  box-shadow: 0 2px 0 var(--wood-dark);
+}
+
+body.pixel-hud .hud-note,
+body.pixel-hud .hud-probe,
+body.pixel-hud .grammar-legend,
+body.pixel-hud .hud-metrics div {
+  background: var(--paper-light);
+  color: var(--paper-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+body.pixel-hud .hud-metrics span,
+body.pixel-hud .hud-note,
+body.pixel-hud .probe-empty {
+  color: var(--paper-muted);
+}
+
+body.pixel-hud .hud-metrics b,
+body.pixel-hud .probe-row b {
+  color: var(--paper-ink);
+}
+
+body.pixel-hud .slider-val {
+  background: #ffd166;
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  font-size: 11px;
+  padding: 1px 5px;
+}
+
+body.pixel-hud .grammar-rules {
+  border-color: var(--wood-ink);
+  border-radius: 2px;
+}
+
+body.pixel-hud .g-badge,
+body.pixel-hud .grammar-specs code {
+  border-color: var(--wood-ink);
+  border-radius: 2px;
+}
+
+/* Wooden sliders: green filled part driven by --fill (sketch.js). */
+body.pixel-hud #hud-root input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 24px;
+  min-height: 24px;
+  background: transparent;
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root input[type="range"]::-webkit-slider-runnable-track {
+  height: 12px;
+  border: 2px solid var(--wood-dark);
+  background: linear-gradient(90deg, var(--leaf) 0 var(--fill, 50%), var(--paper-light) var(--fill, 50%) 100%);
+  box-shadow: inset 0 2px 0 rgba(44, 24, 30, 0.15);
+}
+
+body.pixel-hud #hud-root input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 22px;
+  margin-top: -7px;
+  background: #eca34d;
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: inset -2px -2px 0 var(--wood-mid), inset 2px 2px 0 #ffd08a;
+}
+
+body.pixel-hud #hud-root input[type="range"]::-moz-range-track {
+  height: 8px;
+  border: 2px solid var(--wood-dark);
+  background: var(--paper-light);
+}
+
+body.pixel-hud #hud-root input[type="range"]::-moz-range-progress {
+  height: 8px;
+  background: var(--leaf);
+}
+
+body.pixel-hud #hud-root input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 20px;
+  background: #eca34d;
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: inset -2px -2px 0 var(--wood-mid), inset 2px 2px 0 #ffd08a;
+}
+
+/* Species inventory (replaces the species <select>, which stays in the DOM). */
+body.pixel-hud #hud-root .hud-field select + .pxl-species,
+body.pixel-hud .pxl-species {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+  gap: 6px;
+}
+
+body.pixel-hud .hud-field:has(.pxl-species) select {
+  display: none;
+}
+
+.pxl-species {
+  display: none;
+}
+
+body.pixel-hud .pxl-species-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  color: var(--paper-ink);
+}
+
+body.pixel-hud .pxl-species-icon {
+  display: block;
+  width: 68px;            /* 2x the 34px slot art */
+  height: 68px;
+  background-image: var(--icon), url("./assets/ui/slot_normal.png");
+  background-position: center, 0 0;
+  background-size: 32px 32px, 100% 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+body.pixel-hud .pxl-species-slot:hover .pxl-species-icon {
+  background-image: var(--icon), url("./assets/ui/slot_hover.png");
+}
+
+body.pixel-hud .pxl-species-slot.active .pxl-species-icon {
+  background-image: var(--icon), url("./assets/ui/slot_selected.png");
+}
+
+body.pixel-hud .pxl-species-slot:active .pxl-species-icon {
+  background-image: var(--icon), url("./assets/ui/slot_pressed.png");
+}
+
+body.pixel-hud .pxl-species-name {
+  max-width: 76px;
+  font: 9px/1.15 var(--pixel-font);
+  text-align: center;
+  color: var(--paper-muted);
+}
+
+body.pixel-hud .pxl-species-slot.active .pxl-species-name {
+  color: var(--paper-ink);
+}
+
+/* =========================================================================
+   Pixel HUD — typography
+   Silkscreen (caps only) stays for titles, numbers and short labels;
+   Pixelify Sans (SIL OFL, has lowercase + Spanish accents) is the body
+   font for everything else, so the panel reads as one pixel-art family.
+   Form controls do not inherit fonts by default: force it in pixel mode.
+   ========================================================================= */
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("./assets/fonts/pixelify-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("./assets/fonts/pixelify-sans-latin-700-normal.woff2") format("woff2");
+  font-weight: 700 900;
+  font-display: swap;
+}
+
+body.pixel-hud {
+  --pixel-body: "Pixelify Sans", ui-monospace, monospace;
+}
+
+body.pixel-hud #hud-root,
+body.pixel-hud .ai-modal,
+body.pixel-hud .gallery-modal,
+body.pixel-hud .terrario-toast {
+  font-family: var(--pixel-body);
+}
+
+body.pixel-hud #hud-root :is(button, select, option, input, textarea),
+body.pixel-hud .ai-modal :is(button, select, input, textarea),
+body.pixel-hud .gallery-modal :is(button, select, input, textarea) {
+  font-family: inherit;
+}
+
+/* Pixel fonts look best a touch larger than system UI text. */
+body.pixel-hud #hud-root .hud-btn,
+body.pixel-hud #hud-root select,
+body.pixel-hud .hud-field label,
+body.pixel-hud .hud-note,
+body.pixel-hud .grammar-specs .g-row,
+body.pixel-hud .probe-body {
+  font-size: 14px;
+}
+
+body.pixel-hud #hud-root .hud-btn {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+body.pixel-hud .hud-metrics span,
+body.pixel-hud .g-badge,
+body.pixel-hud .grammar-legend,
+body.pixel-hud .grammar-subtitle {
+  font-size: 12px;
+}
+
+/* Keep the L-system rules in a real monospace font: they are code. */
+body.pixel-hud .grammar-rules,
+body.pixel-hud .grammar-specs code {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+
+/* Titles and numbers keep Silkscreen. */
+body.pixel-hud .hud-section h3,
+body.pixel-hud #hud-root .hud-tab-btn,
+body.pixel-hud .slider-val,
+body.pixel-hud .hud-metrics b,
+body.pixel-hud .pxl-sign span,
+body.pixel-hud .pxl-species-name {
+  font-family: var(--pixel-font);
+}
+
+/* =========================================================================
+   Pixel HUD — "Gira tu celular" prompt (portrait phones only)
+   Hidden everywhere except portrait screens narrower than 768 px, so it
+   disappears by itself as soon as the phone is turned. `pxl-rotate-dismissed`
+   ("Seguir en vertical") hides it for the rest of the session.
+   ========================================================================= */
+.pxl-rotate {
+  display: none;
+}
+
+@media (orientation: portrait) and (max-width: 767.98px) {
+  body.pixel-hud:not(.pxl-rotate-dismissed) .pxl-rotate {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 24px;
+    text-align: center;
+    background: rgba(44, 24, 30, 0.88);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    color: #fff3d6;
+  }
+}
+
+/* Pixel phone that turns to landscape and back. */
+.pxl-rotate-phone {
+  position: relative;
+  width: 52px;
+  height: 88px;
+  margin-bottom: 18px;
+  background: var(--paper-light, #f6e3bd);
+  border: 4px solid #1a1a1a;
+  border-radius: 8px;
+  box-shadow: 0 0 0 4px var(--wood, #d48c49), 6px 6px 0 4px rgba(0, 0, 0, 0.35);
+  animation: pxl-rotate-turn 2.4s steps(1, end) infinite;
+}
+
+/* Sky-blue screen (neutral, so it reads well in both orientations). */
+.pxl-rotate-phone::before {
+  content: "";
+  position: absolute;
+  inset: 6px 5px 12px;
+  background: #9fdcff;
+  border: 2px solid #1a1a1a;
+  box-shadow: inset 3px 3px 0 #d6f1ff;
+}
+
+.pxl-rotate-phone::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 8px;
+  height: 4px;
+  margin-left: -4px;
+  background: #1a1a1a;
+}
+
+/* Stepped rotation keeps the pixel-art feel. */
+@keyframes pxl-rotate-turn {
+  0%, 30% { transform: rotate(0deg); }
+  35% { transform: rotate(-30deg); }
+  40% { transform: rotate(-60deg); }
+  45%, 85% { transform: rotate(-90deg); }
+  90% { transform: rotate(-45deg); }
+}
+
+.pxl-rotate h2 {
+  margin: 0;
+  font: 18px/1.2 var(--pixel-font, monospace);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 #1a1a1a;
+}
+
+.pxl-rotate p {
+  margin: 0;
+  max-width: 260px;
+  font: 15px/1.35 var(--pixel-body, sans-serif);
+  color: #f6e3bd;
+}
+
+.pxl-rotate-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(280px, 100%);
+  margin-top: 8px;
+}
+
+.pxl-rotate-btn {
+  min-height: 48px;
+  padding: 0 8px;
+  font: 700 15px/1.1 var(--pixel-body, sans-serif);
+  color: var(--paper-ink, #3b2414);
+  background: none;
+  border-style: solid;
+  border-width: 16px 14px;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 16px 14px stretch;
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+
+.pxl-rotate-btn:active {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+}
+
+/* Secondary action: plain text link style. */
+.pxl-rotate-btn:not(.primary) {
+  min-height: 40px;
+  border: 0;
+  border-image: none;
+  color: #f6e3bd;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pxl-rotate-phone {
+    animation: none;
+    transform: rotate(-90deg);
   }
 }
