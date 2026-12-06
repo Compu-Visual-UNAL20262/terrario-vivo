@@ -27,10 +27,10 @@ Before starting work on any branch, every team member must observe these workspa
 
 | Developer | Branch | Primary Scope | Mission in This Iteration |
 | :--- | :--- | :--- | :--- |
-| **Ángel** | `feat/angel-core` | Core, API, Local Dev Server, Physics & Brush Contracts | **Mandatory P0 "Do-This-Now" Foundation:** Local AI runtime, direct solar-angle/diurnal physics, wind/current & canopy-density snapshots, pruning & obstacle-eraser hooks, responsive pointer scaling, perf benchmarks. |
+| **Ángel** | `main` (`feat/angel-core`) | Core, API, Local Dev Server, Physics & Brush Contracts | ✅ **Completed:** Local AI runtime, direct solar-angle/diurnal physics, wind/current & canopy-density snapshots, pruning & obstacle-eraser hooks, responsive pointer scaling, CPU benchmarks, hybrid short `?s=` scene links (`api/scenes.js`, `b2.` codec), and deterministic chronological replay. |
 | **Nicolas** | `feat/nicolas-lsystems` | `Ecosystems.js`, `LSystemEngine.js`, `TurtleRenderer.js` | **Adaptive Plant Physiology & Botanical Craft:** Hormonal auxin apical dominance, crown shyness, pruning subtree regrowth, seasonal senescence/recycling, dynamic wind-sway overlay, seed dispersal. |
 | **Ariadna** | `feat/ariadna-ui` | `AppState.js`, `UIManager.js`, `ParticleSystem.js` | **Direct Controls & Pedagogical Laboratory:** Interactive Sun Compass Dial, diurnal & climate presets UI, Pruning Brush UI & particles, individual Plant Biological Inspector, Guided Challenges & a11y. |
-| **Farid** | `feat/farid-frontend-ux` | `public/style.css` + responsive DOM/pointer coordination | **Frontend Redesign & Full Responsiveness:** Fluid `16:10` canvas scaling, Desktop/Tablet/Mobile responsive architecture, mobile Bottom-Sheet drawer, touch ergonomics & pinch-to-zoom, Neo-Brutalist 2.0 visual polish. |
+| **Farid** | `main` (`exp/farid-pixel-hud`) | `public/style.css`, `public/assets/`, & responsive DOM/pointer coordination | ✅ **Delivered on `main` (PR #1):** `1440×600` (`144×60`) wide world (`_decorScaleX()`), fluid `2.4:1` canvas scaling, 3-tier responsive layout, `[F]` fullscreen mode, mobile landscape-rotate prompt, and official Pixel-Art Game HUD. |
 
 ---
 
@@ -40,16 +40,17 @@ Before starting work on any branch, every team member must observe these workspa
 
 ### Completed in Baseline Handoff
 - Created zero-dependency [`scripts/dev-server.mjs`](../scripts/dev-server.mjs) loading `.env` and `.env.local` (`process.env` > `.env.local` > `.env`), serving `public/`, routing `/api/*` directly to `api/*.js`, and supporting optional offline `LOCAL_AI_MOCK=1`.
-- Wired `npm run dev`, `npm run dev:ai-mock`, and `npm test` in [`package.json`](../package.json), updated [`.env.example`](../.env.example), and added [`test/run_local_dev.cjs`](../test/run_local_dev.cjs) (`21 / 21 PASS`).
+- Wired `npm run dev`, `npm run dev:ai-mock`, and `npm test` in [`package.json`](../package.json), updated [`.env.example`](../.env.example), and added [`test/run_local_dev.cjs`](../test/run_local_dev.cjs) (`21 / 21 PASS` at baseline; expanded to `23 / 23 PASS` with `/api/scenes`).
 
-### Completed in `feat/angel-core` (P0 Block)
-All five action items below are implemented and verified by [`test/benchmark_angel.cjs`](../test/benchmark_angel.cjs) (`89 / 89 PASS`, wired into `npm test`; full suite `828 / 828 PASS`). With `diurnalEnabled = false` and no calls to the new APIs, an 80-tick `canopy_competition` run is bit-identical to the previous pipeline, and the pre-existing grid fingerprint matches `main`.
+### Completed in `feat/angel-core` & Hybrid Sharing Follow-Ups (On `main`)
+All five P0 action items plus the hybrid short-link & deterministic replay architecture are implemented and verified (`test/benchmark_angel.cjs`: `89 / 89 PASS`; full suite `851 / 851 PASS`). With `diurnalEnabled = false` and no calls to the new APIs, an 80-tick `canopy_competition` run is bit-identical to the previous pipeline, and the pre-existing grid fingerprint matches `main`.
 
 - ✅ **1. Sun angle & diurnal cycle:** `setLightAngleDeg` / `getLightAngleDeg`, `setIncidentLight`, `AppState.{diurnalEnabled, solarTime, diurnalSpeed}`, `SimulationEngine._advanceDiurnal` (recomputes light only on 2° steps, ≤ `181` passes per simulated day; night floor `0.35`).
 - ✅ **2. Wind & canopy snapshot:** `setWindVector` / `getWindVector`, snapshot `{ windX, windY, lightAngleDeg }`, `readCanopyDensity(px, py)` over a fixed `5×5` window.
-- ✅ **3. Pruning & rock eraser:** `CONFIG.TOOLS.PRUNE`, `simEngine.pruneAt()`, `BrushTool` PRUNE + scissor reticle, `paintObstacle(cx, cy, false)` now restores the original substrate (before, an erased rock stayed `ROCK`, so the cell could not be planted).
-- ✅ **4. Responsive pointer mapping:** `_toLogicalCoords()` in `sketch.js` for press/drag/release, cursor and Cell Probe.
-- ✅ **5. Benchmark & API:** 50 `forest_canopy` trees (`5,339` segments): `runTick(0.25)` averages `2.7–3.5 ms` during the growth burst and `~0.2–0.4 ms` at steady state (baseline `main`: `8.4–9.1 ms` / `4.8–5.0 ms`). Gallery `GET /api/terrariums?offset=` + `nextOffset` + `Server-Timing` header, identical through `scripts/dev-server.mjs`. `EnvironmentGrid` also tracks `_obstacleCount`/`hasObstacles()` so `_validateSegment` skips the obstacle raycast on rock-free scenes (same verdict).
+- ✅ **3. Pruning & rock eraser:** `CONFIG.TOOLS.PRUNE`, `simEngine.pruneAt()`, `BrushTool` PRUNE + scissor reticle, `paintObstacle(cx, cy, false)` restores the original substrate.
+- ✅ **4. Responsive pointer mapping:** `_toLogicalCoords()` in `sketch.js` for press/drag/release, cursor and Cell Probe (scaled dynamically to `CONFIG.CANVAS_WIDTH × CONFIG.CANVAS_HEIGHT`).
+- ✅ **5. Benchmark & API:** 50 `forest_canopy` trees (`6,555` segments on `1440×600`): `runTick(0.25)` averages `~2.4–3.9 ms` during the growth burst (tight near the `4 ms` cap due to `+50%` wider grid) and `~0.2–0.5 ms` at steady state. Gallery `GET /api/terrariums?offset=` + `nextOffset` + `Server-Timing` header, identical through `scripts/dev-server.mjs`.
+- ✅ **6. Hybrid Short Scene Links (`?s=`) & Deterministic Chronological Replay:** `api/scenes.js` (`shared_scenes` table, SHA-256 deduplicated `?s=<nanoid(8)>`), `EnvironmentGrid.exportOverrides()` baseline-diffing + rectangle compaction, `UIManager` `b2.`/`z2.`/`z1.` binary/LZ77 codecs, `LSystemEngine.resetSequence()`, and `SimulationEngine` chronological `bornTick` / `tickCount` / `appParams` / `events` replay.
 
 ### Concrete Action Plan
 1. **Direct Solar Azimuth/Angle & Diurnal Cycle Physics (`EnvironmentGrid.js`, `SimulationEngine.js`, `AppState.js`):**
@@ -118,7 +119,7 @@ Ariadna transforms passive sliders into an intuitive scientific workbench across
    - Clicking an existing plant while inspecting (e.g., Shift+Click or dedicated `🔍 Inspeccionar` mode, avoiding conflict with planting/painting) selects `selectedPlantId` and displays a live card: species badge, age in ticks, **Root-to-Shoot Ratio**, energy balance (**Root Pumping + Photosynthesis vs. Metabolism**), active vs. dormant/auxin-inhibited buds, and rule expansion trace.
 4. **Guided Ecological Challenges & High-Res Export (`UIManager.js`):**
    - Add an optional *Retos* strip/drawer featuring 3 concrete interactive goals (*Helecho bajo Dosel*, *Oasis Subterráneo*, *Arrecife en Equilibrio*) that auto-evaluate simulation telemetry and trigger celebratory confetti particles + toast on completion.
-   - Add a `📸 Guardar PNG` button capturing the full `960×600` canvas cleanly for lab reports, plus full modal accessibility (`aria-modal`, `role="dialog"`, focus trapping, `aria-label` on icon buttons).
+   - Add a `📸 Guardar PNG` button capturing the full `1440×600` canvas cleanly for lab reports, plus full modal accessibility (`aria-modal`, `role="dialog"`, focus trapping, `aria-label` on icon buttons).
 
 ### Creative Freedom & Optional Exploration
 - Prototype a **Live Genetic Grammar Sandbox** allowing users to tweak `angle`, `branchProb`, or `axiom`/`rules` directly in the Inspector card to spawn mutated variants without calling an LLM.
@@ -126,42 +127,21 @@ Ariadna transforms passive sliders into an intuitive scientific workbench across
 
 ---
 
-## 5. Farid (`feat/farid-frontend-ux`) — Frontend Redesign & Full Multi-Device Responsiveness
+## 5. Farid (`main` via PR #1 `exp/farid-pixel-hud`) — Pixel-Art HUD, Wide World & Multi-Device Responsiveness
 
-Farid leads the visual uplift and end-to-end responsive experience so **Terrario Vivo** feels crisp, welcoming, and effortless across 4K monitors, laptops, tablets, and mobile phones.
+Farid delivered the `1440×600` wide-world expansion, multi-device responsive layout, fullscreen mode, and official Pixel-Art Game HUD on `main` (PR #1), keeping all `UIManager.refs.*` hooks and `public/index.html` untouched.
 
-### Critical Guardrails Before Editing CSS/DOM
-- [`test/verify_redesign.cjs`](../test/verify_redesign.cjs) `[R5]` verifies that `#hud-root { ... height: 600px }` and `.quick-bar { ... grid-area: dock }` appear in [`public/style.css`](../public/style.css). **Keep those base desktop rules intact** at default desktop resolution, placing fluid tablet/mobile layout overrides cleanly inside `@media (max-width: ...)` breakpoints!
-- Coordinate closely with **Ángel** on canvas bounding-rect coordinate scaling (`sketch.js`) and with **Ariadna** whenever refactoring HTML classes inside `#hud-root` or `.quick-bar` so every `ui.refs.*` DOM node stays mounted and tested cleanly.
-
-### Concrete Action Plan
-1. **Fluid `16:10` Responsive Canvas Scaling (`style.css` + `sketch.js` hook with Ángel):**
-   - Ensure `#canvas-root` scales fluidly down to `100%` of viewport width with `aspect-ratio: 16 / 10`, `max-width: 960px`, and `#canvas-root canvas { width: 100% !important; height: auto !important; display: block; image-rendering: pixelated; }`.
-   - Zero horizontal overflow (`overflow-x: hidden` never hides content—the grid itself reflows cleanly down to `320 px` screens!).
-2. **Three-Tier Responsive Architecture (`style.css` + coordinated UI helpers):**
-   - **Desktop (`>= 1280 px`):** Elevated **Neo-Brutalist Botanical 2.0** workspace—balanced top header/status pill, crisp `960×600` focal stage, streamlined under-canvas Quick Bar, and balanced `600 px`-tall sidebar with refined spacing and clean custom scrollbars.
-   - **Tablet (`768 px – 1279 px`):** Centered fluid canvas (`16:10`), full-width Quick Bar with wrapping pill groups, and a 2-column responsive HUD card grid underneath so telemetry & sliders sit side-by-side without endless scrolling.
-   - **Mobile (`< 768 px`):** True **"Touch-First" Terrarium Mode**:
-     - Sticky/top responsive canvas occupying clean vertical viewport priority.
-     - Horizontally scrollable / thumb-friendly Quick Bar (`min-height: 44px` hit targets, clear icons + short labels).
-     - Collapsible **Bottom Sheet / Drawer** toggle for `#hud-root` (`🎛️ Controles` / `🧬 Gramática` / `📊 Métricas`) so mobile users can watch trees grow live while sliding parameters!
-     - Full-screen / bottom-anchored responsive modals (`#ai-species-modal`, `#gallery-modal`) with comfortable virtual keyboard spacing.
-3. **Touch Ergonomics & Gesture Protection (`style.css` + `sketch.js` coordination):**
-   - Enforce `touch-action: none` on `#canvas-root canvas` so dragging with a finger plants, paints fertilizer, prunes, or rotates `VECTOR` sun rays without hijacking browser page scroll or pull-to-refresh.
-   - Replace hover-only `title` tooltips with tap-friendly info popovers/micro-captions (`?` pills) on touch screens where hover doesn't exist.
-4. **"Neo-Brutalismo Botánico 2.0" Visual Polish (`style.css`):**
-   - Establish refined spacing tokens (`--space-1..4`), high-contrast readable typography, biome-reactive UI accent trims (`body[data-biome="FOREST" | "CORAL_REEF" | "ARID_CAVE"]` shifting subtle card/border tint accents), clearer visual separation between primary controls vs. advanced telemetry, and crisp focus-visible rings (`2px solid #1a1a1a` + offset glow) for keyboard navigation.
-
-### Creative Freedom & Optional Exploration
-- Design a **Zen / Theater Showcase Mode** (`[F]` button expanding the terrarium cleanly with a minimal translucent floating HUD pill for classroom presentations).
-- Implement adaptive ambient UI tinting linked to Ariadna & Ángel's **Diurnal Cycle** (warm morning paper, crisp noon sky, soft twilight indigo trim).
-- Add subtle two-finger pinch-to-zoom & pan lens CSS/transform support on mobile canvases for inspecting microscopic fern pinnae, cactus spines, and coral polyps.
+### Delivered on `main`
+- ✅ **Wide World (`1440×600` / `144×60` cells):** Updated [`public/src/config.js`](../public/src/config.js) (`2.4:1` aspect ratio), added `_decorScaleX()` in [`EnvironmentGrid.js`](../public/src/environment/EnvironmentGrid.js) so backdrop hills/reefs/dunes scale cleanly without altering physics, and updated [`test/benchmark_angel.cjs`](../test/benchmark_angel.cjs) to read `CONFIG` dynamically.
+- ✅ **Fluid Responsive Layout & Touch Ergonomics:** `_syncCanvasCssVars()` + 3-tier breakpoints in [`public/style.css`](../public/style.css) (desktop, tablet, phone) with `touch-action: none` on canvas and `_setupRotatePrompt()` asking portrait mobile users to rotate to landscape.
+- ✅ **Fullscreen Mode (`[F]`):** `_setupTheaterMode()` / `_toggleNativeFullscreen()` in [`public/sketch.js`](../public/sketch.js).
+- ✅ **Official Pixel-Art Game HUD (`body.pixel-hud`):** Top simulation controls, bottom inventory hotbar `1–4`, round Heatmap button, collapsible wood/paper side panel with hanging biome sign and species slots (`public/assets/{fonts,icons,ui}` with Silkscreen & Pixelify Sans OFL licenses).
 
 ---
 
 ## 6. Shared Cross-Branch Integration Contracts
 
-### 6.1 Final Signatures Delivered by Ángel (`feat/angel-core`)
+### 6.1 Final Signatures Delivered on `main` (`Ángel` & `Farid`)
 
 **`EnvironmentGrid` (`envGrid`)**
 - `setLightAngleDeg(deg) -> number` — clamps to `[0, 180]` (`0` East/sunrise, `90` zenith, `180` West/sunset), ignores non-finite input, recomputes light immediately, returns the applied angle. Ray vector: `dy = max(0.15, sin θ)`, `dx = -sign(cos θ)·sqrt(1 - dy²)`.
@@ -199,16 +179,17 @@ Farid leads the visual uplift and end-to-end responsive experience so **Terrario
 - PRUNE: click cuts; drag re-cuts after moving `PRUNE_RADIUS_PX / 2`; result in `brushTool.lastPruneResult`; calls the optional **`particleSystem.emitPruneEffect(x, y, result)`** (Ariadna) when `cutSegments > 0`.
 
 **`sketch.js` (Farid / Ariadna)**
-- `_toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) -> { x, y }` — `(clientX - rect.left) · 960 / rect.width`, same for Y; supports `TouchEvent.changedTouches[0]`; falls back to p5 `mouseX/mouseY` when there is no measurable box. The hover cursor and Cell Probe use the last window `pointermove` position through the same mapper, so any CSS size or `transform: scale()` on the canvas stays pixel-accurate.
+- `_toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) -> { x, y }` — `(clientX - rect.left) · CONFIG.CANVAS_WIDTH / rect.width`, same for Y (`1440×600`); supports `TouchEvent.changedTouches[0]`; falls back to p5 `mouseX/mouseY` when there is no measurable box. The hover cursor and Cell Probe use the last window `pointermove` position through the same mapper, so any CSS size or `transform: scale()` on the canvas stays pixel-accurate.
 - Shift+click or right click on `OBSTACLE` erases rocks; the canvas context menu is suppressed.
 
-**`ApiClient` / API**
+**`ApiClient` / API & Hybrid Scene Sharing**
 - `apiClient.listTerrariums(biome = 'ALL', { limit, offset } = {}) -> { ok, items, nextOffset }` (the old one-argument call is unchanged).
 - `GET /api/terrariums?biome=&limit=1..50&offset=0..10000` -> `{ items, nextOffset }` (`null` on the last page) + `Server-Timing: db;dur=<ms>`.
+- `apiClient.createSharedScene(sceneData)` / `apiClient.getSharedScene(id)` -> `POST /api/scenes` (`201` `{ id }` or `200` `{ id, deduplicated: true }`) & `GET /api/scenes?id=<id>` for short `?s=<nanoid(8)>` URLs, falling back offline to `UIManager.encodeScene` (`b2.`/`z2.`/`z1.`/#scene=).
 
 **Known follow-ups for consumers**
 - *Nicolas:* at night (`incidentLight = 0.35`), the existing shade self-prune rule in `PlantInstance.step()` (`depth >= max(4, maxDepth - 2)` and `segments > 45`) removes more inner canopy twigs than by day. Gate it on `snapshot.incidentLight` if that is undesired. Matured plants (`growing = false`) do not regrow after a prune until the auxin/regrowth work lands.
-- *Nicolas:* a prune on the 50-tree / `5,339`-segment benchmark takes `~70–90 ms` headless, mostly the full `buildGeometry` replay. An optimized `rebuildAll` would help smooth PRUNE drags.
+- *Nicolas:* a prune on the 50-tree / `6,555`-segment benchmark takes `~70–125 ms` headless, mostly the full `buildGeometry` replay. An optimized `rebuildAll` would help smooth PRUNE drags.
 
 ### 6.2 Contract Matrix
 
@@ -219,5 +200,6 @@ Agreeing on exact symbols prevents merge conflicts across the 4 branches:
 | Sun angle & diurnal state | **Ángel** ✅ | **Ariadna**, **Nicolas** | `envGrid.setLightAngleDeg(deg)`, `envGrid.getLightAngleDeg()`, `appState.diurnalEnabled` / `solarTime` / `diurnalSpeed`, `simEngine.getSolarState()` |
 | Snapshot fields (`wind`, `canopy`) | **Ángel** ✅ | **Nicolas** | `snapshot.readAtPixel(x, y)` includes `{ windX, windY, lightAngleDeg }`, `snapshot.readCanopyDensity(x, y)` |
 | Pruning pipeline | **Ángel** (`simEngine`) ✅ | **Nicolas** (`LSystem`/`Renderer`), **Ariadna** (`UIManager`) | `CONFIG.TOOLS.PRUNE`, `simEngine.pruneAt(px, py, r)` $\rightarrow$ calls `plant.pruneBranch(hitIndices, { x, y, radius })` & `turtleRenderer.rebuildAll(plants)`; particles via `particleSystem.emitPruneEffect(x, y, result)` |
-| Responsive canvas pointer scaling | **Ángel** (`sketch.js`) ✅ | **Farid** (`style.css`), **Ariadna** (`UIManager`) | `canvasEl.getBoundingClientRect()` linear scale from displayed CSS box to `960×600` logical pixels |
+| Responsive canvas pointer scaling | **Ángel** (`sketch.js`) ✅ | **Farid** (`style.css`), **Ariadna** (`UIManager`) | `canvasEl.getBoundingClientRect()` linear scale from displayed CSS box to `CONFIG.CANVAS_WIDTH × CONFIG.CANVAS_HEIGHT` (`1440×600`) logical pixels |
+| Hybrid short links & faithful replay | **Ángel** (`api/scenes.js`, `SimulationEngine`, `UIManager`) ✅ | **Ariadna**, **Nicolas** | `POST/GET /api/scenes` (`?s=<id>`), `UIManager.encodeScene`/`decodeScene` (`b2.`/`z2.`/`z1.`/plain), `LSystemEngine.resetSequence()`, `bornTick` / `tickCount` / `appParams` / `events` |
 | Biome theme hook & mobile drawer state | **Ariadna** (`UIManager`) | **Farid** (`style.css`) | `document.body.dataset.biome = activeBiomeId`; `.hud-drawer-toggle` / `.hud-collapsed` classes |
