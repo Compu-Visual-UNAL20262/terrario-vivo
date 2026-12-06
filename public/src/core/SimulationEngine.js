@@ -931,10 +931,7 @@
         // Rock outcrops resting on the reef floor (REEF).
         addRock(22, surfaceRow + 1, 3);
         addRock(74, surfaceRow + 1, 3);
-        const flows = [];
-        for (let y = 0; y < surfaceRow; y++) {
-          for (let x = 0; x < cols; x++) flows.push([x, y, 0.85, -0.05]);
-        }
+        const flows = [[0, 0, 0.85, -0.05, cols - 1, surfaceRow - 1]];
         return {
           version: 1,
           biomeId: 'CORAL_REEF',
@@ -972,12 +969,9 @@
         const cactusCols = [42, 60];
         // Underground fertilizer pocket offset to the RIGHT of each cactus.
         for (const bc of cactusCols) {
-          for (let cy = surfaceRow + 2; cy < rows; cy++) {
-            for (let dx = 3; dx <= 6; dx++) {
-              const nx = bc + dx;
-              if (nx < cols) nutrients.push([nx, cy, 1.0]);
-            }
-          }
+          const x0 = bc + 3;
+          const x1 = Math.min(cols - 1, bc + 6);
+          if (x0 <= x1) nutrients.push([x0, surfaceRow + 2, 1.0, x1, rows - 1]);
         }
         return {
           version: 1,

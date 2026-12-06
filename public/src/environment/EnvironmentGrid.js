@@ -94,6 +94,7 @@
         flowY: 0.0,
         isObstacle: false,
         isAnchorable: false,
+        _fertilized: false,
         substrateType: substrateType
       };
     }
@@ -256,6 +257,7 @@
       if (!this.inBounds(cx, cy)) return;
       const c = this.cells[this._idx(cx, cy)];
       c.nutrients = Math.min(1.0, c.nutrients + amount);
+      if (amount > 0) c._fertilized = true;
     }
 
     /** Sets absolute nutrient value in [0..1] (used by experiments/import). */
@@ -263,6 +265,7 @@
       if (!this.inBounds(cx, cy)) return;
       const c = this.cells[this._idx(cx, cy)];
       c.nutrients = Math.max(0, Math.min(1.0, value));
+      c._fertilized = c.nutrients >= 0.9;
     }
 
     /**
@@ -1356,23 +1359,88 @@
     }
 
 
-    // --- Override serialization (diffs relative to biome default reset) ---
-    exportOverrides() {
-      const obstacles = [];
-      const nutrients = [];
-      const flows = [];
+    /**
+     * Merges matching grid cells into horizontal runs and axis-aligned rectangles.
+     * Single cells stay `[x, y, ...vals]` (v1-compatible); wider runs/rects append
+     * `x1` or `x1, y1` so contiguous regions stay compact in URL hashes.
+     */
+    _compactGridEntries(readCell) {
+      const rects = [];
+      let prevRow = new Map();
       for (let y = 0; y < this.rows; y++) {
-        for (let x = 0; x < this.cols; x++) {
-          const c = this.cells[this._idx(x, y)];
-          if (c.isObstacle) obstacles.push([x, y]);
-          if (c.flowX !== 0 || c.flowY !== 0) flows.push([x, y, c.flowX, c.flowY]);
-          // Saturated fertilizer pockets (deliberate user or experiment overrides).
-          // Rounded to 2 decimals to keep URL hash payloads compact.
-          if (c.nutrients >= 0.9 && !c.isObstacle) {
-            nutrients.push([x, y, Math.round(c.nutrients * 100) / 100]);
+        const curRow = new Map();
+        let x = 0;
+        while (x < this.cols) {
+          const item = readCell(x, y);
+          if (!item) { x++; continue; }
+          const x0 = x;
+          while (x + 1 < this.cols) {
+            const next = readCell(x + 1, y);
+            if (!next || next.key !== item.key) break;
+            x++;
+          }
+          const spanKey = `${x0}:${x}:${item.key}`;
+          const above = prevRow.get(spanKey);
+          if (above) {
+            above.y1 = y;
+            curRow.set(spanKey, above);
+            prevRow.delete(spanKey);
+          } else {
+            curRow.set(spanKey, { x0, y0: y, x1: x, y1: y, vals: item.vals });
+          }
+          x++;
+        }
+        for (const done of prevRow.values()) rects.push(done);
+        prevRow = curRow;
+      }
+      for (const done of prevRow.values()) rects.push(done);
+
+      return rects.map(({ x0, y0, x1, y1, vals }) => {
+        if (x0 === x1 && y0 === y1) return [x0, y0, ...vals];
+        if (y0 === y1) return [x0, y0, ...vals, x1];
+        return [x0, y0, ...vals, x1, y1];
+      });
+    }
+
+    /** Expands `[x, y, ...vals]`, `[x0, y, ...vals, x1]`, or `[x0, y0, ...vals, x1, y1]`. */
+    _expandGridEntries(entries, baseLen, applyCell) {
+      if (!Array.isArray(entries)) return;
+      for (const entry of entries) {
+        if (!Array.isArray(entry) || entry.length < baseLen) continue;
+        const x0 = entry[0];
+        const y0 = entry[1];
+        const vals = entry.slice(2, baseLen);
+        const x1 = entry.length >= baseLen + 1 ? entry[baseLen] : x0;
+        const y1 = entry.length >= baseLen + 2 ? entry[baseLen + 1] : y0;
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            applyCell(x, y, vals);
           }
         }
       }
+    }
+
+    // --- Override serialization (diffs relative to biome default reset) ---
+    exportOverrides() {
+      const WATER = CONFIG.SUBSTRATES.WATER;
+      const obstacles = this._compactGridEntries((x, y) => {
+        const c = this.cells[this._idx(x, y)];
+        return c.isObstacle ? { key: '1', vals: [] } : null;
+      });
+      const nutrients = this._compactGridEntries((x, y) => {
+        const c = this.cells[this._idx(x, y)];
+        if (!c._fertilized || c.nutrients < 0.9 || c.isObstacle) return null;
+        const n = Math.round(c.nutrients * 100) / 100;
+        return { key: String(n), vals: [n] };
+      });
+      const flows = this._compactGridEntries((x, y) => {
+        const c = this.cells[this._idx(x, y)];
+        const baseFx = (!c.isObstacle && c.substrateType === WATER) ? 0.4 : 0;
+        if (Math.abs(c.flowX - baseFx) <= 1e-4 && Math.abs(c.flowY) <= 1e-4) return null;
+        const fx = Math.round(c.flowX * 1000) / 1000;
+        const fy = Math.round(c.flowY * 1000) / 1000;
+        return { key: `${fx},${fy}`, vals: [fx, fy] };
+      });
       const out = {
         biomeId: this.biomeId,
         obstacles,
@@ -1393,9 +1461,9 @@
     importOverrides(data) {
       if (!data) return;
       if (data.biomeId && data.biomeId !== this.biomeId) this.reset(data.biomeId);
-      (data.obstacles || []).forEach(([x, y]) => this.paintObstacle(x, y, true));
-      (data.flows || []).forEach(([x, y, fx, fy]) => this.setFlowVector(x, y, fx, fy));
-      (data.nutrients || []).forEach(([x, y, n]) => this.setNutrients(x, y, n));
+      this._expandGridEntries(data.obstacles, 2, (x, y) => this.paintObstacle(x, y, true));
+      this._expandGridEntries(data.flows, 4, (x, y, [fx, fy]) => this.setFlowVector(x, y, fx, fy));
+      this._expandGridEntries(data.nutrients, 3, (x, y, [n]) => this.setNutrients(x, y, n));
       // Scenes without a `wind` field (all legacy payloads) load as calm air.
       if (Array.isArray(data.wind) && data.wind.length === 2) {
         this.setWindVector(data.wind[0], data.wind[1]);

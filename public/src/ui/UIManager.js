@@ -1363,35 +1363,140 @@
     }
 
     // --- URL hash scene codec (#scene=...) ---
-    /** Serializes a v1 scene object to URL-safe base64. */
-    static encodeScene(scene) {
-      const json = JSON.stringify(scene);
+    static _toBase64Url(bytes) {
       let b64;
       if (typeof btoa === 'function') {
-        // UTF-8 safe encoding before calling btoa.
-        b64 = btoa(unescape(encodeURIComponent(json)));
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        b64 = btoa(bin);
       } else if (typeof Buffer !== 'undefined') {
-        b64 = Buffer.from(json, 'utf8').toString('base64');
+        b64 = Buffer.from(bytes).toString('base64');
       } else {
         return '';
       }
       return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
-    /** Decodes a v1 scene from URL-safe base64 (returns null if malformed). */
+    static _fromBase64Url(str) {
+      let b64 = String(str).replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      if (typeof atob === 'function') {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      }
+      if (typeof Buffer !== 'undefined') {
+        return new Uint8Array(Buffer.from(b64, 'base64'));
+      }
+      return null;
+    }
+
+    static _utf8Encode(str) {
+      if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str);
+      const bin = unescape(encodeURIComponent(str));
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    static _utf8Decode(bytes) {
+      if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return decodeURIComponent(escape(bin));
+    }
+
+    /** Fast O(n) byte-level LZ77 compressor: literals (0x00..0x7f), matches (0x80..0xff + u16 dist). */
+    static _lzCompress(src) {
+      const n = src.length;
+      const out = [];
+      const head = new Map();
+      let litStart = 0;
+      const flushLit = (end) => {
+        let p = litStart;
+        while (p < end) {
+          const chunk = Math.min(128, end - p);
+          out.push(chunk - 1);
+          for (let k = 0; k < chunk; k++) out.push(src[p + k]);
+          p += chunk;
+        }
+      };
+      let i = 0;
+      while (i < n) {
+        let bestLen = 0;
+        let bestDist = 0;
+        if (i + 4 <= n) {
+          const key = (src[i] << 24) | (src[i + 1] << 16) | (src[i + 2] << 8) | src[i + 3];
+          const prev = head.get(key);
+          head.set(key, i);
+          if (prev !== undefined && i - prev <= 65535) {
+            const dist = i - prev;
+            const maxLen = Math.min(131, n - i);
+            let len = 4;
+            while (len < maxLen && src[prev + len] === src[i + len]) len++;
+            bestLen = len;
+            bestDist = dist;
+          }
+        }
+        if (bestLen >= 4) {
+          flushLit(i);
+          out.push(0x80 | (bestLen - 4));
+          out.push((bestDist >> 8) & 0xff, bestDist & 0xff);
+          for (let k = 1; k < bestLen && i + k + 4 <= n; k++) {
+            const j = i + k;
+            const key = (src[j] << 24) | (src[j + 1] << 16) | (src[j + 2] << 8) | src[j + 3];
+            head.set(key, j);
+          }
+          i += bestLen;
+          litStart = i;
+        } else {
+          i++;
+        }
+      }
+      flushLit(n);
+      return new Uint8Array(out);
+    }
+
+    static _lzDecompress(src) {
+      const out = [];
+      let i = 0;
+      while (i < src.length) {
+        const ctrl = src[i++];
+        if (ctrl < 0x80) {
+          const len = ctrl + 1;
+          if (i + len > src.length) throw new Error('truncated literal');
+          for (let k = 0; k < len; k++) out.push(src[i++]);
+        } else {
+          if (i + 2 > src.length) throw new Error('truncated match');
+          const len = (ctrl & 0x7f) + 4;
+          const dist = (src[i] << 8) | src[i + 1];
+          i += 2;
+          if (dist <= 0 || dist > out.length) throw new Error('invalid distance');
+          for (let k = 0; k < len; k++) out.push(out[out.length - dist]);
+        }
+      }
+      return new Uint8Array(out);
+    }
+
+    /** Serializes a v1 scene object to URL-safe base64 (compressed with `z1.` when smaller). */
+    static encodeScene(scene) {
+      const raw = UIManager._utf8Encode(JSON.stringify(scene));
+      const plain = UIManager._toBase64Url(raw);
+      if (!plain) return '';
+      const compressed = 'z1.' + UIManager._toBase64Url(UIManager._lzCompress(raw));
+      return compressed.length < plain.length ? compressed : plain;
+    }
+
+    /** Decodes a v1 scene from URL-safe base64 (`z1.` compressed or legacy plain). */
     static decodeScene(encoded) {
       try {
-        let b64 = String(encoded).replace(/-/g, '+').replace(/_/g, '/');
-        while (b64.length % 4) b64 += '=';
-        let json;
-        if (typeof atob === 'function') {
-          json = decodeURIComponent(escape(atob(b64)));
-        } else if (typeof Buffer !== 'undefined') {
-          json = Buffer.from(b64, 'base64').toString('utf8');
-        } else {
-          return null;
-        }
-        const scene = JSON.parse(json);
+        const s = String(encoded);
+        const isCompressed = s.startsWith('z1.');
+        const bytes = UIManager._fromBase64Url(isCompressed ? s.slice(3) : s);
+        if (!bytes) return null;
+        const jsonBytes = isCompressed ? UIManager._lzDecompress(bytes) : bytes;
+        const scene = JSON.parse(UIManager._utf8Decode(jsonBytes));
         return (scene && scene.version === 1) ? scene : null;
       } catch (e) {
         console.warn('[UIManager] hash de escena inválido:', e);

@@ -78,6 +78,31 @@ section('R2', 'Experimentos Prearmados y URL Scene');
   mark('R2', assert(fresh.envGrid.cells.some((c) => Math.abs(c.flowX - 0.85) < 0.01), 'restaura el vector de corriente'));
 
   mark('R2', assert(w.UIManager.decodeScene('@@no-base64@@') === null, 'decodeScene devuelve null ante hash corrupto'));
+
+  // --- Compact URL encoding & baseline diffing ---
+  mark('R2', assert(encoded.length < 700, `reef_current URL hash compacto (<700 chars, got ${encoded.length})`));
+
+  // Legacy plain base64url (sin prefijo z1.) sigue siendo decodificable.
+  const legacyB64 = Buffer.from(JSON.stringify(before), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const legacyDecoded = w.UIManager.decodeScene(legacyB64);
+  mark('R2', assert(legacyDecoded && legacyDecoded.biomeId === 'CORAL_REEF', 'decodeScene mantiene retrocompatibilidad con hashes sin comprimir'));
+
+  // FOREST tras regeneración natural de nutrientes no debe exportar todo el subsuelo.
+  const forestEng = makeEngine('FOREST');
+  forestEng.sim.loadExperiment('canopy_competition');
+  for (let i = 0; i < 60; i++) forestEng.envGrid.update(1.0, { nutrientAvailability: 1.0 });
+  const forestExport = forestEng.sim.exportScene();
+  const forestHash = w.UIManager.encodeScene(forestExport);
+  mark('R2', assert(forestExport.environment.nutrients.length === 0,
+    `FOREST sin fertilizante manual no exporta nutrientes base (got ${forestExport.environment.nutrients.length})`));
+  mark('R2', assert(forestHash.length < 500,
+    `FOREST URL hash compacto (<500 chars, got ${forestHash.length})`));
+
+  // CORAL_REEF recién iniciado no debe exportar las 6912 celdas de corriente base.
+  const reefEng = makeEngine('CORAL_REEF');
+  const reefExport = reefEng.sim.exportScene();
+  mark('R2', assert(reefExport.environment.flows.length === 0,
+    `CORAL_REEF sin cambios no exporta flows base (got ${reefExport.environment.flows.length})`));
 }
 
 // ---------------------------------------------------------------------------
