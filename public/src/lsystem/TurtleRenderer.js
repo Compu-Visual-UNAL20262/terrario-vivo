@@ -443,6 +443,21 @@
     }
 
     /**
+     * Redraws the complete plant topology once after a discrete edit (pruning,
+     * reset, or scene import). Normal frames continue to use incremental draw.
+     * @param {object[]} plants Plants whose committed segments should be replayed.
+     */
+    rebuildAll(plants) {
+      this.clearLayer();
+      if (!Array.isArray(plants)) return;
+      for (const plant of plants) {
+        if (plant.alive && Array.isArray(plant.segments) && plant.segments.length) {
+          this.buildGeometry(plant, plant.segments);
+        }
+      }
+    }
+
+    /**
      * Blits the cached plant buffer onto the main canvas and overlays DYNAMIC
      * indicators (never burned into `plantLayer`) for aerial/marine apices in
      * `DORMANT` state.

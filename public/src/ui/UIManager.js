@@ -8,7 +8,7 @@
 //   - AI Species Lab button and modal (Option B)
 //   - Live L-System Grammar Inspector + per-tick telemetry badges
 //   - Prebuilt ecological experiments
-//   - 4 brush tool buttons (SEED, OBSTACLE, FERTILIZER, VECTOR)
+//   - 5 brush tool buttons (SEED, OBSTACLE, FERTILIZER, VECTOR, PRUNE)
 //   - Simulation playback controls (Play/Pause, Step, Reset) + Heatmap toggle
 //   - AppState parameter sliders (growthSpeed, tropismStrength, nutrientAvailability)
 //   - Live metrics panel + real-time Cell Probe
@@ -207,14 +207,15 @@
       });
       simGrp.append(qPlay, qStep, qReset);
 
-      // 2. Brush selector group (keys 1-4)
+      // 2. Brush selector group (keys 1-5)
       const toolGrp = document.createElement('div');
       toolGrp.className = 'qb-group';
       const quickTools = [
         [CONFIG.TOOLS.SEED, '🌰 Semilla', '1', 'Plantar semilla de la especie activa [1]', 'positive'],
         [CONFIG.TOOLS.OBSTACLE, '🪨 Roca', '2', 'Pintar rocas que bloquean luz y anclan líquenes/corales [2]', 'danger'],
         [CONFIG.TOOLS.FERTILIZER, '💧 Abono', '3', 'Enriquecer nutrientes del suelo, arena o agua [3]', ''],
-        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '4', 'Arrastrar en el canvas para girar el sol o la corriente marina [4]', '']
+        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '4', 'Arrastrar en el canvas para girar el sol o la corriente marina [4]', ''],
+        [CONFIG.TOOLS.PRUNE, '✂️ Podar', '5', 'Podar una rama o parte de la corona al hacer clic o arrastrar [5]', 'danger']
       ];
       this.refs.quickToolButtons = {};
       quickTools.forEach(([tool, label, keyHint, tip, variant]) => {
@@ -316,7 +317,7 @@
 
     /**
      * Global keyboard shortcut handler (ignored while typing inside form controls):
-     *   Space -> Play/Pause | 1-4 -> Brushes | H -> Heatmap | R -> Reset | Esc -> Close modals.
+     *   Space -> Play/Pause | 1-5 / P -> Brushes | H -> Heatmap | R -> Reset | Esc -> Close modals.
      */
     handleKeyDown(e) {
       if (!e) return;
@@ -351,6 +352,8 @@
         this.appState.activeTool = CONFIG.TOOLS.FERTILIZER;
       } else if (key === '4') {
         this.appState.activeTool = CONFIG.TOOLS.VECTOR;
+      } else if (key === '5' || key.toLowerCase() === 'p') {
+        this.appState.activeTool = CONFIG.TOOLS.PRUNE;
       } else if (key === 'h' || key === 'H') {
         this.appState.showHeatmap = !this.appState.showHeatmap;
         this.showToast(this.appState.showHeatmap ? '🗺️ Heatmap activado' : '🗺️ Heatmap oculto', 'info');
@@ -814,7 +817,8 @@
         [CONFIG.TOOLS.SEED, '🌰 Semilla', 'positive', 'Plantar semilla de la especie activa [1]'],
         [CONFIG.TOOLS.OBSTACLE, '🪨 Obstáculo', 'danger', 'Pintar rocas que proyectan sombra [2]'],
         [CONFIG.TOOLS.FERTILIZER, '💧 Fertilizar', '', 'Añadir nutrientes al sustrato o agua [3]'],
-        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '', 'Arrastrar para orientar el sol o la corriente [4]']
+        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '', 'Arrastrar para orientar el sol o la corriente [4]'],
+        [CONFIG.TOOLS.PRUNE, '✂️ Podar', 'danger', 'Eliminar una rama o la corona seleccionada [5 / P]']
       ];
       this.refs.toolButtons = {};
       tools.forEach(([tool, label, variant, tip]) => {

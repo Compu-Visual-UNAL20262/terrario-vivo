@@ -365,7 +365,7 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(Boolean(ui.refs.sliders.tropismStrength.title), 'sliders expose ecological tooltip text', 'R5');
   assert(/title=/.test(ui.refs.grammarBadges.innerHTML), 'telemetry badges expose explanatory tooltips', 'R5');
 
-  // Verify keyboard shortcuts: 1-4, Space, H, R, Esc
+  // Verify keyboard shortcuts: 1-5 / P, Space, H, R, Esc
   ui.handleKeyDown({ key: '2', code: 'Digit2' });
   assert(appState.activeTool === 'OBSTACLE', 'key [2] selects OBSTACLE brush', 'R5');
   ui.handleKeyDown({ key: '3', code: 'Digit3' });
@@ -374,6 +374,12 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(appState.activeTool === 'VECTOR', 'key [4] selects VECTOR brush', 'R5');
   ui.handleKeyDown({ key: '1', code: 'Digit1' });
   assert(appState.activeTool === 'SEED', 'key [1] selects SEED brush', 'R5');
+  ui.handleKeyDown({ key: '5', code: 'Digit5' });
+  assert(appState.activeTool === 'PRUNE', 'key [5] selects PRUNE brush', 'R5');
+  ui.handleKeyDown({ key: 'p', code: 'KeyP' });
+  assert(appState.activeTool === 'PRUNE', 'key [P] selects PRUNE brush', 'R5');
+  assert(Boolean(ui.refs.toolButtons['PRUNE']) && Boolean(ui.refs.quickToolButtons['PRUNE']),
+    'PRUNE is available in the HUD brush card and quick bar', 'R5');
 
   const pausedBefore = appState.isPaused;
   ui.handleKeyDown({ key: ' ', code: 'Space', preventDefault() {} });
@@ -383,6 +389,7 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(appState.showHeatmap === true, 'key [H] toggles Heatmap on', 'R5');
 
   // Shortcuts ignored while typing in <input> or <textarea>
+  ui.handleKeyDown({ key: '1', code: 'Digit1' });
   ui.handleKeyDown({ key: '2', code: 'Digit2', target: { tagName: 'INPUT' } });
   assert(appState.activeTool === 'SEED', 'shortcuts ignored when typing inside <input>', 'R5');
   ui.handleKeyDown({ key: 'h', code: 'KeyH', target: { tagName: 'TEXTAREA' } });

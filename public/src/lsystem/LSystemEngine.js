@@ -130,6 +130,7 @@
 
       // Deterministic per-plant PRNG seed for reproducible organic variation.
       this._rng = ((_plantSeq * 2654435761) ^ (Math.round(x) * 73856093)) >>> 0;
+      this._segmentSeq = 0;
 
       // Normalized grammar definition for this plant.
       this._grammar = this._normalizeGrammar(this.preset);
@@ -174,6 +175,7 @@
 
       // Confirmed segments (used for serialization and aggregate metrics).
       this.segments = [];
+      this._lastSegmentId = null;
       this._lastProposals = [];
       // Events emitted during the last tick (consumed by HUD telemetry/debug).
       this.tickEvents = [];
@@ -930,6 +932,10 @@
       for (const p of accepted) {
         const apex = p.apexRef;
         if (apex) {
+          const parentSegId = apex._lastSegmentId || p.parentSegId || null;
+          const segmentId = `S${this.id}_${++this._segmentSeq}`;
+          p._segmentId = segmentId;
+          p.parentSegId = parentSegId;
           const originX = p.x1;
           const originY = p.y1;
           apex.x = p.x2;
@@ -981,6 +987,7 @@
                 id: `${apex.id}[${i}`,
                 x: originX,
                 y: originY,
+                parentSegId: apex._lastSegmentId || null,
                 heading: normAngle(b.heading + gp.tropismDelta * 0.35),
                 droop: b.droop,
                 side: b.side,
@@ -1001,6 +1008,7 @@
                 id: `${apex.id}[${i}`,
                 x: p.x2,
                 y: p.y2,
+                parentSegId: p._segmentId || null,
                 heading: normAngle(b.heading + gp.tropismDelta * 0.5),
                 droop: b.droop,
                 side: b.side,
@@ -1026,7 +1034,11 @@
           }
         }
 
+        const segmentId = p._segmentId || `S${this.id}_${++this._segmentSeq}`;
+        if (apex) apex._lastSegmentId = segmentId;
         this.segments.push({
+          id: segmentId,
+          parentSegId: p.parentSegId ?? apex._lastSegmentId ?? null,
           x1: p.x1,
           y1: p.y1,
           x2: p.x2,
@@ -1063,6 +1075,127 @@
     /** Adds energy to the shared reserve (from root uptake, photosynthesis, or fertilizer). */
     addEnergy(amount) {
       this.energy = Math.max(0, Math.min(1.6, this.energy + amount));
+    }
+
+    /**
+     * Prunes the segments selected by the engine and every descendant segment.
+     * Segment ids are used when available; coordinate links provide compatibility
+     * with serialized and synthetic scenes that predate parentSegId metadata.
+     * @param {number[]} hitIndices Indices in this.segments.
+     * @param {{x:number,y:number,radius:number}} context Cut location.
+     * @returns {object[]} Removed segment objects.
+     */
+    pruneBranch(hitIndices, context = {}) {
+      if (!Array.isArray(hitIndices) || hitIndices.length === 0 || !Array.isArray(this.segments)) {
+        return [];
+      }
+
+      const segs = this.segments;
+      const removedIdx = new Set();
+      const initial = hitIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < segs.length);
+      for (const i of initial) {
+        const segment = segs[i];
+        if (segment && !segment.isRoot) removedIdx.add(i);
+      }
+
+      // Traverse descendants from every cut segment. ID links handle new segments;
+      // exact coordinate links keep pruning compatible with scenes/snapshots that
+      // predate parentSegId metadata or synthetic/test segments.
+      const queue = Array.from(removedIdx);
+      while (queue.length) {
+        const removedIndex = queue.shift();
+        const removed = segs[removedIndex];
+        if (!removed) continue;
+
+        for (let i = 0; i < segs.length; i++) {
+          if (removedIdx.has(i) || segs[i].isRoot) continue;
+          const child = segs[i];
+          const linkedById =
+            typeof removed.id === 'string' &&
+            typeof child.parentSegId === 'string' &&
+            child.parentSegId === removed.id;
+          const linkedByTip =
+            child.x1 === removed.x2 &&
+            child.y1 === removed.y2;
+          if (linkedById || linkedByTip) {
+            removedIdx.add(i);
+            queue.push(i);
+          }
+        }
+      }
+
+      const r = Math.max(2, Number(context.radius) || 18);
+      const cx = Number(context.x);
+      const cy = Number(context.y);
+      const removed = [];
+      const kept = [];
+      for (let i = 0; i < segs.length; i++) {
+        if (removedIdx.has(i)) removed.push(segs[i]);
+        else kept.push(segs[i]);
+      }
+
+      const removedIds = new Set(
+        removed.map((segment) => segment.id).filter((id) => typeof id === 'string')
+      );
+      const deadTips = new Set();
+      for (const s of removed) deadTips.add(`${s.x2},${s.y2}`);
+      for (const s of kept) deadTips.delete(`${s.x2},${s.y2}`);
+
+      this.segments = kept;
+
+      const r2 = r * r;
+      this.apices = (this.apices || []).filter((apex) => {
+        if (apex.kind === 'root') return true;
+        if (removedIds.has(apex.parentSegId)) return false;
+        if (deadTips.has(`${apex.x},${apex.y}`)) return false;
+        const dx = apex.x - cx;
+        const dy = apex.y - cy;
+        return apex.x === this.x && apex.y === this.y || dx * dx + dy * dy > r2;
+      });
+
+      const cutBoundary = [];
+      for (const s of kept) {
+        if (!s.isRoot) {
+          const dx = s.x2 - cx;
+          const dy = s.y2 - cy;
+          if (dx * dx + dy * dy <= r2 * 4) cutBoundary.push(s);
+        }
+      }
+      if (cutBoundary.length === 0 && kept.some((s) => !s.isRoot)) {
+        cutBoundary.push(...kept.filter((s) => !s.isRoot).slice(-3));
+      }
+
+      if (removed.length > 0) {
+        const interval = Math.max(1, this.preset.growthIntervalTicks || 1);
+        const existingParents = new Set(this.apices.map((a) => a.parentSegId));
+        for (const s of cutBoundary) {
+          if (existingParents.has(s.id)) continue;
+          if (this.apices.length >= 8) break;
+          this.apices.push({
+            id: `${this.id}R${s.id || this.apices.length}`,
+            x: s.x2,
+            y: s.y2,
+            heading: -Math.PI / 2,
+            droop: s.droop || 0,
+            side: s.depth % 2 === 0 ? 1 : -1,
+            depth: s.depth || 0,
+            kind: 'shoot',
+            state: 'ACTIVE',
+            cooldown: interval - 1,
+            parentSegId: s.id || null,
+            ops: this._compileInitialTape('F'),
+            pc: 0
+          });
+        }
+      }
+
+      this.moduleCount = Math.max(1, (this.moduleCount || 1) - removed.length);
+      if (this.apices.length === 0) {
+        this.growing = false;
+      } else {
+        this.growing = true;
+      }
+      return removed;
     }
 
     /** Minimal serializable representation (for exportScene). */
