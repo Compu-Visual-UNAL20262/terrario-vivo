@@ -2196,3 +2196,79 @@ body.pixel-hud .pxl-species-name {
 body.pixel-hud .pxl-species-slot.active .pxl-species-name {
   color: var(--paper-ink);
 }
+
+/* =========================================================================
+   Pixel HUD — typography
+   Silkscreen (caps only) stays for titles, numbers and short labels;
+   Pixelify Sans (SIL OFL, has lowercase + Spanish accents) is the body
+   font for everything else, so the panel reads as one pixel-art family.
+   Form controls do not inherit fonts by default: force it in pixel mode.
+   ========================================================================= */
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("./assets/fonts/pixelify-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("./assets/fonts/pixelify-sans-latin-700-normal.woff2") format("woff2");
+  font-weight: 700 900;
+  font-display: swap;
+}
+
+body.pixel-hud {
+  --pixel-body: "Pixelify Sans", ui-monospace, monospace;
+}
+
+body.pixel-hud #hud-root,
+body.pixel-hud .ai-modal,
+body.pixel-hud .gallery-modal,
+body.pixel-hud .terrario-toast {
+  font-family: var(--pixel-body);
+}
+
+body.pixel-hud #hud-root :is(button, select, option, input, textarea),
+body.pixel-hud .ai-modal :is(button, select, input, textarea),
+body.pixel-hud .gallery-modal :is(button, select, input, textarea) {
+  font-family: inherit;
+}
+
+/* Pixel fonts look best a touch larger than system UI text. */
+body.pixel-hud #hud-root .hud-btn,
+body.pixel-hud #hud-root select,
+body.pixel-hud .hud-field label,
+body.pixel-hud .hud-note,
+body.pixel-hud .grammar-specs .g-row,
+body.pixel-hud .probe-body {
+  font-size: 14px;
+}
+
+body.pixel-hud #hud-root .hud-btn {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+body.pixel-hud .hud-metrics span,
+body.pixel-hud .g-badge,
+body.pixel-hud .grammar-legend,
+body.pixel-hud .grammar-subtitle {
+  font-size: 12px;
+}
+
+/* Keep the L-system rules in a real monospace font: they are code. */
+body.pixel-hud .grammar-rules,
+body.pixel-hud .grammar-specs code {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+
+/* Titles and numbers keep Silkscreen. */
+body.pixel-hud .hud-section h3,
+body.pixel-hud #hud-root .hud-tab-btn,
+body.pixel-hud .slider-val,
+body.pixel-hud .hud-metrics b,
+body.pixel-hud .pxl-sign span,
+body.pixel-hud .pxl-species-name {
+  font-family: var(--pixel-font);
+}
