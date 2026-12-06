@@ -46,6 +46,16 @@
         tickCount: 0,
         lastTickStats: { proposed: 0, accepted: 0, rejected: 0 }
       };
+
+      // Timeline & deterministic replay state (for faithful scene links).
+      this._timeline = [];
+      this._initialEnv = null;
+      this._initialParams = this._captureAppParams();
+      this._replaying = false;
+      this._advancingDiurnal = false;
+      if (typeof appState.subscribe === 'function') {
+        appState.subscribe((_s, key) => this._onAppParamChange(key));
+      }
     }
 
     // ------------------------------------------------------------------
@@ -139,7 +149,7 @@
         plant.commitProposals({ accepted, rejected });
 
         if (accepted.length) {
-          turtleRenderer.buildGeometry(plant, accepted);
+          if (!this._replaying) turtleRenderer.buildGeometry(plant, accepted);
           for (const p of accepted) {
             // Only aerial/marine shoots (not roots) cast shadows onto the light map.
             if (this._stampSegmentOpacity(plant, p)) opacityChanged = true;
@@ -159,7 +169,7 @@
       if (opacityChanged) envGrid.recomputeLight();
 
       // Lightweight ambient particle emission.
-      if (particleSystem && this.metrics.tickCount % 4 === 0) {
+      if (!this._replaying && particleSystem && this.metrics.tickCount % 4 === 0) {
         particleSystem.emitAmbient(appState.activeBiomeId);
       }
 
@@ -273,12 +283,14 @@
         return false;
       }
 
+      this._advancingDiurnal = true;
       if (this._solarApplied && Math.abs(envGrid.getLightAngleDeg() - this._solarApplied.deg) > 1e-6) {
         appState.solarTime = SimulationEngine.solarTimeForAngle(envGrid.getLightAngleDeg());
       }
 
       const speed = appState.diurnalSpeed ?? 1;
       appState.solarTime = appState.solarTime + (dt * speed) / CONFIG.DIURNAL.DAY_SECONDS;
+      this._advancingDiurnal = false;
 
       const q = CONFIG.DIURNAL.ANGLE_QUANTUM_DEG;
       const step = Math.floor((appState.solarTime * 360) / q);
@@ -359,8 +371,11 @@
         this.rebuildCanopyOpacity();
         this.envGrid.recomputeLight();
         result.freedNutrients = this._returnLitterNutrients(x, y, Math.min(0.6, litter));
-        this._rebuildPlantLayer();
+        if (!this._replaying) this._rebuildPlantLayer();
         this._recomputeAggregateMetrics();
+        if (!this._replaying && this.metrics.tickCount > 0) {
+          this.recordEnvAction('p', Math.round(x), Math.round(y), Math.round(r));
+        }
       }
       this.lastPrune = { ...result };
       return result;
@@ -741,9 +756,10 @@
       }
 
       const plant = this.lsystemEngine.createPlant(spawnX, spawnY, preset);
+      plant.bornTick = this.metrics.tickCount;
       this.plants.push(plant);
       this._recomputeAggregateMetrics();
-      if (this.particleSystem) {
+      if (!this._replaying && this.particleSystem) {
         // Biome-specific burst style (soil/bubbles/dust).
         this.particleSystem.emitSeedPlant(spawnX, spawnY, plant.biomeId || preset.biomeId);
       }
@@ -756,6 +772,10 @@
       this._accumulator = 0;
       this.metrics.tickCount = 0;
       this.metrics.lastTickStats = { proposed: 0, accepted: 0, rejected: 0 };
+      this.lsystemEngine.resetSequence?.();
+      this._timeline = [];
+      this._initialEnv = null;
+      this._initialParams = this._captureAppParams();
       this.envGrid.reset(biomeId);
       this.turtleRenderer.clearLayer();
       if (this.particleSystem) this.particleSystem.reset();
@@ -804,6 +824,107 @@
     }
 
     // ------------------------------------------------------------------
+    // Timeline capture & chronological replay (faithful scene links)
+    // ------------------------------------------------------------------
+    _captureAppParams() {
+      const s = this.appState || {};
+      return {
+        tropismStrength: Math.round((s.tropismStrength ?? 0.5) * 1000) / 1000,
+        nutrientAvailability: Math.round((s.nutrientAvailability ?? 0.7) * 1000) / 1000,
+        growthSpeed: Math.round((s.growthSpeed ?? 1.0) * 1000) / 1000,
+        diurnalEnabled: Boolean(s.diurnalEnabled),
+        solarTime: Math.round((s.solarTime ?? 0.25) * 10000) / 10000,
+        diurnalSpeed: Math.round((s.diurnalSpeed ?? 1.0) * 1000) / 1000,
+        isPaused: Boolean(s.isPaused)
+      };
+    }
+
+    _hasNonDefaultParams(p) {
+      return (
+        Math.abs((p.tropismStrength ?? 0.5) - 0.5) > 1e-4 ||
+        Math.abs((p.nutrientAvailability ?? 0.7) - 0.7) > 1e-4 ||
+        Math.abs((p.growthSpeed ?? 1.0) - 1.0) > 1e-4 ||
+        Boolean(p.diurnalEnabled) ||
+        Math.abs((p.diurnalSpeed ?? 1.0) - 1.0) > 1e-4 ||
+        Math.abs((p.solarTime ?? 0.25) - 0.25) > 1e-4 ||
+        Boolean(p.isPaused)
+      );
+    }
+
+    _applyAppParams(p, includePaused = false) {
+      if (!p || !this.appState) return;
+      const s = this.appState;
+      if (p.tropismStrength !== undefined) s.tropismStrength = p.tropismStrength;
+      if (p.nutrientAvailability !== undefined) s.nutrientAvailability = p.nutrientAvailability;
+      if (p.growthSpeed !== undefined) s.growthSpeed = p.growthSpeed;
+      if (p.diurnalEnabled !== undefined) s.diurnalEnabled = Boolean(p.diurnalEnabled);
+      if (p.solarTime !== undefined) s.solarTime = p.solarTime;
+      if (p.diurnalSpeed !== undefined) s.diurnalSpeed = p.diurnalSpeed;
+      if (includePaused && p.isPaused !== undefined) s.isPaused = Boolean(p.isPaused);
+    }
+
+    _onAppParamChange(key) {
+      if (this._replaying || this._advancingDiurnal) return;
+      const TRACKED = ['tropismStrength', 'nutrientAvailability', 'growthSpeed', 'diurnalEnabled', 'diurnalSpeed', 'solarTime'];
+      if (!TRACKED.includes(key)) return;
+      if (this.metrics.tickCount === 0) {
+        this._initialParams = this._captureAppParams();
+        return;
+      }
+      this.recordEnvAction('a', key, this.appState[key]);
+    }
+
+    /** Snapshots tick-0 environment before any mid-run brush edit mutates envGrid. */
+    prepareEnvAction() {
+      if (!this._replaying && this.metrics.tickCount > 0 && !this._initialEnv) {
+        this._initialEnv = this.envGrid.exportOverrides();
+      }
+    }
+
+    /** Records an interactive edit into the replay timeline (coalesced by tick). */
+    recordEnvAction(kind, ...args) {
+      if (this._replaying) return;
+      const tick = this.metrics.tickCount;
+      if (tick === 0) {
+        this._initialEnv = this.envGrid.exportOverrides();
+        return;
+      }
+      if (!this._initialEnv) this._initialEnv = this.envGrid.exportOverrides();
+      const tl = this._timeline;
+      const last = tl.length ? tl[tl.length - 1] : null;
+      if (last && last[1] === tick && last[0] === kind) {
+        if (kind === 'l' || kind === 'c' || (kind === 'a' && last[2] === args[0])) {
+          tl[tl.length - 1] = [kind, tick, ...args];
+          return;
+        }
+        if ((kind === 'o' || kind === 'f') &&
+            last.length === args.length + 2 &&
+            args.every((v, i) => last[i + 2] === v)) {
+          return;
+        }
+      }
+      if (tl.length < 800) tl.push([kind, tick, ...args]);
+    }
+
+    _applyTimelineEvent(ev) {
+      if (!Array.isArray(ev) || ev.length < 2) return;
+      const kind = ev[0];
+      if (kind === 'p') {
+        this.pruneAt(ev[2], ev[3], ev[4]);
+      } else if (kind === 'o') {
+        this.envGrid.paintObstacleCircle?.(ev[2], ev[3], Boolean(ev[4]), ev[5] ?? 2);
+      } else if (kind === 'f') {
+        this.envGrid.applyFertilizerCircle?.(ev[2], ev[3], ev[4] ?? 2);
+      } else if (kind === 'l') {
+        this.envGrid.setLightDirection(ev[2], ev[3]);
+      } else if (kind === 'c') {
+        this.envGrid.setAllWaterFlow?.(ev[2], ev[3]);
+      } else if (kind === 'a' && typeof ev[2] === 'string') {
+        if (ev[2] in this.appState) this.appState[ev[2]] = ev[3];
+      }
+    }
+
+    // ------------------------------------------------------------------
     // Scene serialization (v1 contract)
     // ------------------------------------------------------------------
     exportScene() {
@@ -822,29 +943,46 @@
         }
       }
 
-      // Deduplicate seeds sharing exact rounded position and species so brush drags
-      // never bloat shared scenes or hit the backend 50-seed limit prematurely.
-      const seeds = [];
-      const seenSeeds = new Set();
-      for (const p of this.plants) {
-        const key = `${Math.round(p.x)}:${Math.round(p.y)}:${p.speciesId}`;
-        if (seenSeeds.has(key)) continue;
-        seenSeeds.add(key);
-        seeds.push({ x: p.x, y: p.y, speciesId: p.speciesId });
-      }
+      // Preserve exact plant sequence & bornTick so replay PRNG and shade timing match 1:1.
+      const seeds = this.plants.map((p) => {
+        const s = { x: p.x, y: p.y, speciesId: p.speciesId };
+        if (p.bornTick > 0) s.bornTick = p.bornTick;
+        return s;
+      });
 
-      return {
+      const hasMidEnvEdits = this._timeline.some(
+        (e) => e[0] === 'o' || e[0] === 'f' || e[0] === 'l' || e[0] === 'c'
+      );
+      const environment = (hasMidEnvEdits && this._initialEnv)
+        ? this._initialEnv
+        : this.envGrid.exportOverrides();
+
+      const out = {
         version: 1,
         biomeId: this.appState.activeBiomeId,
-        environment: this.envGrid.exportOverrides(),
+        environment,
         seeds,
         customSpecies
       };
+
+      const ticks = this.metrics.tickCount;
+      if (ticks > 0) out.tickCount = ticks;
+
+      const initParams = this._initialParams || this._captureAppParams();
+      const exportedParams = { ...initParams, isPaused: Boolean(this.appState.isPaused) };
+      if (ticks > 0 || this._hasNonDefaultParams(exportedParams)) {
+        out.appParams = exportedParams;
+      }
+
+      if (this._timeline.length > 0) {
+        out.events = this._timeline.map((e) => e.slice());
+      }
+      return out;
     }
 
     /**
-     * Reconstructs a scene from a v1 payload. Re-plants from seed coordinates
-     * (growth regenerates deterministically via simulation, keeping payload size small).
+     * Reconstructs a scene from a v1 payload. Replays chronological planting,
+     * pruning, and parameter timeline deterministically when `tickCount > 0`.
      */
     importScene(payload) {
       if (!payload || payload.version !== 1) {
@@ -852,18 +990,89 @@
         return false;
       }
       const biomeId = payload.biomeId || CONFIG.BIOMES.FOREST;
-      this.appState.activeBiomeId = biomeId;
-      this.reset(biomeId);
+      this._replaying = true;
+      try {
+        this.appState.activeBiomeId = biomeId;
+        this.reset(biomeId);
 
-      if (payload.environment) this.envGrid.importOverrides(payload.environment);
+        if (payload.appParams) this._applyAppParams(payload.appParams, false);
+        if (payload.environment) this.envGrid.importOverrides(payload.environment);
 
-      // Register custom species before spawning seeds (Option B).
-      (payload.customSpecies || []).forEach((sp) => {
-        global.Ecosystems?.registerCustomSpecies?.(sp.biomeId || biomeId, sp);
-      });
+        this._initialEnv = this.envGrid.exportOverrides();
+        this._initialParams = this._captureAppParams();
 
-      (payload.seeds || []).forEach((s) => this.spawnPlant(s.x, s.y, s.speciesId));
-      return true;
+        // Register custom species before spawning seeds (Option B).
+        (payload.customSpecies || []).forEach((sp) => {
+          global.Ecosystems?.registerCustomSpecies?.(sp.biomeId || biomeId, sp);
+        });
+
+        const seeds = Array.isArray(payload.seeds) ? payload.seeds : [];
+        const events = Array.isArray(payload.events) ? payload.events : [];
+        const targetTicks = payload.tickCount > 0
+          ? Math.min(2400, Math.max(0, Math.trunc(payload.tickCount)))
+          : 0;
+
+        if (targetTicks === 0) {
+          seeds.forEach((s) => this.spawnPlant(s.x, s.y, s.speciesId));
+          events.forEach((ev) => this._applyTimelineEvent(ev));
+          if (payload.appParams && payload.appParams.isPaused !== undefined) {
+            this.appState.isPaused = Boolean(payload.appParams.isPaused);
+          }
+          this._timeline = events.map((e) => e.slice());
+          return true;
+        }
+
+        const seedsByTick = new Map();
+        let maxScheduledTick = 0;
+        for (const s of seeds) {
+          const bt = s.bornTick > 0 ? Math.min(targetTicks, Math.trunc(s.bornTick)) : 0;
+          if (bt === 0) {
+            this.spawnPlant(s.x, s.y, s.speciesId);
+          } else {
+            if (bt > maxScheduledTick) maxScheduledTick = bt;
+            let list = seedsByTick.get(bt);
+            if (!list) { list = []; seedsByTick.set(bt, list); }
+            list.push(s);
+          }
+        }
+
+        const eventsByTick = new Map();
+        for (const ev of events) {
+          if (!Array.isArray(ev) || ev.length < 2) continue;
+          const et = Math.min(targetTicks, Math.max(0, Math.trunc(ev[1])));
+          if (et > maxScheduledTick) maxScheduledTick = et;
+          let list = eventsByTick.get(et);
+          if (!list) { list = []; eventsByTick.set(et, list); }
+          list.push(ev);
+        }
+
+        const applyScheduledAt = (t) => {
+          const evList = eventsByTick.get(t);
+          if (evList) for (const ev of evList) this._applyTimelineEvent(ev);
+          const sList = seedsByTick.get(t);
+          if (sList) for (const s of sList) this.spawnPlant(s.x, s.y, s.speciesId);
+        };
+
+        for (let t = 0; t < targetTicks; t++) {
+          if (t > 0) applyScheduledAt(t);
+          this.runTick(CONFIG.TICK_INTERVAL_SECONDS);
+          if (this.metrics.growingCount === 0 && t >= maxScheduledTick && !this.appState.diurnalEnabled) {
+            this.metrics.tickCount = targetTicks;
+            break;
+          }
+        }
+        applyScheduledAt(targetTicks);
+
+        this._rebuildPlantLayer();
+        this._recomputeAggregateMetrics();
+        this._timeline = events.map((e) => e.slice());
+        if (payload.appParams && payload.appParams.isPaused !== undefined) {
+          this.appState.isPaused = Boolean(payload.appParams.isPaused);
+        }
+        return true;
+      } finally {
+        this._replaying = false;
+      }
     }
 
     // ------------------------------------------------------------------

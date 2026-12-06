@@ -102,7 +102,10 @@
      * @param {LSystemEngine} engine Parent LSystemEngine instance.
      */
     constructor(x, y, speciesPreset, engine) {
-      this.id = `plant_${++_plantSeq}`;
+      const seq = engine && typeof engine.nextSequence === 'function'
+        ? engine.nextSequence()
+        : ++_plantSeq;
+      this.id = `plant_${seq}`;
       this.x = x;
       this.y = y;
       this.preset = speciesPreset || {};
@@ -129,7 +132,7 @@
       );
 
       // Deterministic per-plant PRNG seed for reproducible organic variation.
-      this._rng = ((_plantSeq * 2654435761) ^ (Math.round(x) * 73856093)) >>> 0;
+      this._rng = ((seq * 2654435761) ^ (Math.round(x) * 73856093)) >>> 0;
 
       // Normalized grammar definition for this plant.
       this._grammar = this._normalizeGrammar(this.preset);
@@ -1080,6 +1083,17 @@
   class LSystemEngine {
     constructor() {
       this.version = '3.2';
+      this._plantSeq = 0;
+    }
+
+    /** Resets the per-engine sequence counter so scene replays produce identical PRNG seeds. */
+    resetSequence() {
+      this._plantSeq = 0;
+    }
+
+    /** Returns the next deterministic plant sequence index for this engine instance. */
+    nextSequence() {
+      return ++this._plantSeq;
     }
 
     /** Instantiates a PlantInstance from a species preset. */

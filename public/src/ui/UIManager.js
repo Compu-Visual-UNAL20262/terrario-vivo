@@ -107,6 +107,9 @@
         if (key === 'activeTool') this._syncToolButtons();
         if (key === 'showHeatmap') this._syncHeatmapControls();
         if (key === 'isPaused') this._syncPlayButtons();
+        if (this.refs.sliders && this.refs.sliders[key] && typeof this.refs.sliders[key]._syncVal === 'function') {
+          this.refs.sliders[key]._syncVal();
+        }
       });
 
       this._built = true;
@@ -921,6 +924,10 @@
         this.appState[prop] = parseFloat(input.value);
         val.textContent = Number(this.appState[prop]).toFixed(2);
       });
+      input._syncVal = () => {
+        input.value = String(this.appState[prop]);
+        val.textContent = Number(this.appState[prop]).toFixed(2);
+      };
       if (!this.refs.sliders) this.refs.sliders = {};
       this.refs.sliders[prop] = input;
       const hint = document.createElement('span');
@@ -1583,6 +1590,10 @@
       const hasWind = Math.abs(wd[0]) > 1e-4 || Math.abs(wd[1]) > 1e-4;
       const custom = Array.isArray(scene.customSpecies) ? scene.customSpecies : [];
       const seeds = Array.isArray(scene.seeds) ? scene.seeds : [];
+      const tickCount = scene.tickCount > 0 ? Math.trunc(scene.tickCount) : 0;
+      const appParams = scene.appParams && typeof scene.appParams === 'object' ? scene.appParams : null;
+      const events = Array.isArray(scene.events) && scene.events.length ? scene.events : null;
+      const hasBornTicks = seeds.some((s) => s && s.bornTick > 0);
 
       const out = [];
       const writeVarUint = (v) => {
@@ -1604,7 +1615,22 @@
         (nutrients.length ? 32 : 0) |
         (flows.length ? 64 : 0) |
         (custom.length ? 128 : 0);
-      out.push(flags);
+      const metaFlags =
+        (tickCount > 0 ? 1 : 0) |
+        (appParams ? 2 : 0) |
+        (hasBornTicks ? 4 : 0) |
+        (events ? 8 : 0);
+      out.push(flags, metaFlags);
+
+      if (tickCount > 0) writeVarUint(tickCount);
+      if (appParams) {
+        out.push((appParams.diurnalEnabled ? 1 : 0) | (appParams.isPaused ? 2 : 0));
+        writeVarUint(Math.max(0, Math.round((appParams.tropismStrength ?? 0.5) * 1000)));
+        writeVarUint(Math.max(0, Math.round((appParams.nutrientAvailability ?? 0.7) * 1000)));
+        writeVarUint(Math.max(0, Math.round((appParams.growthSpeed ?? 1.0) * 1000)));
+        writeVarUint(Math.max(0, Math.round((appParams.diurnalSpeed ?? 1.0) * 1000)));
+        writeVarUint(Math.max(0, Math.round((appParams.solarTime ?? 0.25) * 10000)));
+      }
 
       if (hasLight) { writeInt16(ld[0] * 1000); writeInt16(ld[1] * 1000); }
       if (hasWind) { writeInt16(wd[0] * 1000); writeInt16(wd[1] * 1000); }
@@ -1664,6 +1690,12 @@
         }
         writeVarUint(sx);
         writeVarUint(sy);
+        if (hasBornTicks) writeVarUint(s.bornTick > 0 ? Math.trunc(s.bornTick) : 0);
+      }
+      if (events) {
+        const eBytes = UIManager._utf8Encode(JSON.stringify(events));
+        writeVarUint(eBytes.length);
+        for (let i = 0; i < eBytes.length; i++) out.push(eBytes[i]);
       }
       return new Uint8Array(out);
     }
@@ -1696,6 +1728,7 @@
       };
 
       const flags = readByte();
+      const metaFlags = readByte();
       const biomeId = BIOMES[flags & 3];
       if (!biomeId) throw new Error('invalid biome');
       const hasLight = Boolean(flags & 4);
@@ -1704,6 +1737,26 @@
       const hasNutr = Boolean(flags & 32);
       const hasFlows = Boolean(flags & 64);
       const hasCustom = Boolean(flags & 128);
+
+      const hasTickCount = Boolean(metaFlags & 1);
+      const hasAppParams = Boolean(metaFlags & 2);
+      const hasBornTicks = Boolean(metaFlags & 4);
+      const hasEvents = Boolean(metaFlags & 8);
+
+      const tickCount = hasTickCount ? readVarUint() : 0;
+      let appParams = null;
+      if (hasAppParams) {
+        const pFlags = readByte();
+        appParams = {
+          diurnalEnabled: Boolean(pFlags & 1),
+          isPaused: Boolean(pFlags & 2),
+          tropismStrength: readVarUint() / 1000,
+          nutrientAvailability: readVarUint() / 1000,
+          growthSpeed: readVarUint() / 1000,
+          diurnalSpeed: readVarUint() / 1000,
+          solarTime: readVarUint() / 10000
+        };
+      }
 
       const lightDir = hasLight ? [readInt16() / 1000, readInt16() / 1000] : [0, 1];
       const wind = hasWind ? [readInt16() / 1000, readInt16() / 1000] : null;
@@ -1754,12 +1807,29 @@
         }
         const x = readVarUint();
         const y = readVarUint();
-        seeds.push({ x, y, speciesId });
+        const seed = { x, y, speciesId };
+        if (hasBornTicks) {
+          const bt = readVarUint();
+          if (bt > 0) seed.bornTick = bt;
+        }
+        seeds.push(seed);
+      }
+
+      let events = null;
+      if (hasEvents) {
+        const len = readVarUint();
+        need(len);
+        events = JSON.parse(UIManager._utf8Decode(src.subarray(p, p + len)));
+        p += len;
       }
 
       const environment = { biomeId, obstacles, nutrients, flows, lightDir };
       if (wind) environment.wind = wind;
-      return { version: 1, biomeId, environment, seeds, customSpecies };
+      const out = { version: 1, biomeId, environment, seeds, customSpecies };
+      if (tickCount > 0) out.tickCount = tickCount;
+      if (appParams) out.appParams = appParams;
+      if (events) out.events = events;
+      return out;
     }
 
     /** Serializes a v1 scene object using the shortest URL-safe format (`b2.`, `z2.`, `z1.`, or plain). */

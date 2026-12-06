@@ -340,6 +340,52 @@
       c.flowY = fy;
     }
 
+    /** Paints or erases a circular rock brush and recomputes shadows when changed. */
+    paintObstacleCircle(cx, cy, paint = true, radius = 2) {
+      let changed = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (dx * dx + dy * dy <= radius * radius + 1) {
+            if (this.paintObstacle(cx + dx, cy + dy, paint)) changed++;
+          }
+        }
+      }
+      if (paint || changed > 0) this.recomputeLight();
+      return changed;
+    }
+
+    /** Applies radial soft-falloff fertilizer onto valid substrates. */
+    applyFertilizerCircle(cx, cy, radius = 2) {
+      const S = CONFIG.SUBSTRATES;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const d = Math.hypot(dx, dy);
+          if (d > radius + 0.5) continue;
+          const ix = cx + dx;
+          const iy = cy + dy;
+          if (!this.inBounds(ix, iy)) continue;
+          const c = this.cells[this._idx(ix, iy)];
+          if (!c || c.isObstacle) continue;
+          if (c.substrateType === S.SOIL || c.substrateType === S.SAND || c.substrateType === S.WATER) {
+            const falloff = Math.max(0, 1 - d / (radius + 1));
+            this.addNutrients(ix, iy, 0.3 * falloff);
+          }
+        }
+      }
+    }
+
+    /** Applies uniform marine current (vx, vy) to all WATER cells. */
+    setAllWaterFlow(vx, vy) {
+      const WATER = CONFIG.SUBSTRATES.WATER;
+      for (let i = 0; i < this.cells.length; i++) {
+        const c = this.cells[i];
+        if (c && c.substrateType === WATER) {
+          c.flowX = vx;
+          c.flowY = vy;
+        }
+      }
+    }
+
     /**
      * Sets global light direction (sun). Normalizes the vector and enforces a
      * minimum downward component (vy >= 0.15) so light always travels toward

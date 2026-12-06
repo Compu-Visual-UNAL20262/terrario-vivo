@@ -147,18 +147,59 @@ section('R2', 'Experimentos Prearmados y URL Scene');
     'decodeScene reconstruye fielmente obstáculos, nutrientes, flujos, viento y customSpecies desde b2/z2'
   ));
 
-  // Deduplicación de semillas en SimulationEngine.exportScene()
+  // Deduplicación de clics repetidos en BrushTool (evita acumular semillas sobre la misma celda)
   const dupEng = makeEngine('FOREST');
-  dupEng.sim.spawnPlant(255, 480, 'forest_pioneer');
-  dupEng.sim.spawnPlant(255, 480, 'forest_pioneer');
-  dupEng.sim.spawnPlant(255, 480, 'forest_pioneer');
-  dupEng.sim.spawnPlant(645, 480, 'forest_canopy');
+  const dupBrush = new dupEng.w.BrushTool({ envGrid: dupEng.envGrid, appState: dupEng.appState, simEngine: dupEng.sim });
+  dupEng.appState.activeTool = dupEng.w.CONFIG.TOOLS.SEED;
+  dupEng.appState.activeSpeciesId = 'forest_pioneer';
+  dupBrush.onPointerDown(255, 480);
+  dupBrush.onPointerDown(255, 480);
+  dupBrush.onPointerDown(255, 480);
+  dupEng.appState.activeSpeciesId = 'forest_canopy';
+  dupBrush.onPointerDown(645, 480);
   const dupScene = dupEng.sim.exportScene();
-  const dupHash = w.UIManager.encodeScene(dupScene);
+  const dupHash = dupEng.w.UIManager.encodeScene(dupScene);
   mark('R2', assert(dupScene.seeds.length === 2,
-    `exportScene deduplica semillas repetidas en misma coordenada (got ${dupScene.seeds.length})`));
+    `BrushTool evita duplicar semillas en misma celda/especie (got ${dupScene.seeds.length})`));
   mark('R2', assert(dupHash.length < 100,
     `escena simple en formato b2. es ultra-compacta (<100 chars, got ${dupHash.length})`));
+
+  // Reproducción fiel y determinista: orden cronológico (bornTick), poda, appParams y PRNG reset
+  const orig = makeEngine('FOREST');
+  // Simular actividad previa para desfasar el antiguo _plantSeq antes de resetear
+  orig.sim.spawnPlant(100, 480, 'forest_pioneer');
+  orig.sim.spawnPlant(120, 480, 'forest_canopy');
+  orig.sim.loadExperiment('canopy_competition');
+  runTicks(orig.sim, 50); // los árboles iniciales crecen y proyectan sombra
+  const lateShaded = orig.sim.spawnPlant(285, 480, 'forest_canopy'); // bajo sombra de la copa izquierda
+  const lateSunlit = orig.sim.spawnPlant(950, 480, 'forest_pioneer');
+  runTicks(orig.sim, 15);
+  orig.appState.tropismStrength = 0.85;
+  orig.sim.pruneAt(645, 360, 28);
+  runTicks(orig.sim, 25); // tickCount total = 90
+
+  const fidExport = orig.sim.exportScene();
+  const fidEncoded = orig.w.UIManager.encodeScene(fidExport);
+  const fidDecoded = orig.w.UIManager.decodeScene(fidEncoded);
+
+  const replay = makeEngine('CORAL_REEF');
+  replay.sim.importScene(fidDecoded);
+  const segsOrig = JSON.stringify(orig.sim.plants.map((p) => p.segments));
+  const segsReplay = JSON.stringify(replay.sim.plants.map((p) => p.segments));
+  mark('R2', assert(
+    replay.sim.metrics.plantCount === orig.sim.metrics.plantCount &&
+    replay.sim.metrics.tickCount === 90 &&
+    replay.appState.tropismStrength === 0.85 &&
+    replay.sim.metrics.totalSegments === orig.sim.metrics.totalSegments &&
+    segsOrig === segsReplay,
+    `replay cronológico reproduce exactamente la escena (${orig.sim.metrics.totalSegments} segmentos, ${replay.sim.metrics.totalSegments} en replay)`
+  ));
+  mark('R2', assert(
+    lateShaded.segments.length === replay.sim.plants[5].segments.length &&
+    lateSunlit.segments.length === replay.sim.plants[6].segments.length &&
+    lateShaded.segments.length < 15,
+    `semilla tardía bajo sombra mantiene dormancia en el replay (${lateShaded.segments.length} segs vs libre ${lateSunlit.segments.length})`
+  ));
 }
 
 // ---------------------------------------------------------------------------
