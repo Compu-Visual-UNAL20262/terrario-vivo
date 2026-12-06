@@ -300,20 +300,18 @@ function _modalOpen() {
   );
 }
 
-// --- Pixel HUD prototype (Farid, exp/farid-pixel-hud) ------------------------
-// Game-style layer on top of the DOM that UIManager already builds. Nothing is
-// rebuilt or removed: existing nodes only get extra classes, so every
-// `uiManager.refs.*` reference keeps working. All styling hangs off
-// `body.pixel-hud`; open the page with `?hud=clasico` to compare with the
-// previous layout.
+// --- Pixel HUD (Farid) -------------------------------------------------------
+// Official game-style interface, layered on top of the DOM that UIManager
+// already builds. Nothing is rebuilt or removed: existing nodes only get extra
+// classes, so every `uiManager.refs.*` reference keeps working. All styling
+// hangs off `body.pixel-hud`; if this setup ever fails, the page keeps the
+// base responsive layout and the theater mode as a fallback.
 const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null, signText: null, speciesWrap: null };
 const PIXEL_PANEL_OPEN_MIN_WIDTH = 1024; // panel starts open on screens >= 1024 px
 
 function _setupPixelHud() {
   try {
     if (typeof document === 'undefined' || !document.body || typeof document.querySelector !== 'function') return;
-    const search = (typeof window !== 'undefined' && window.location && window.location.search) || '';
-    if (/[?&]hud=clasico\b/.test(search)) return;
     pixelHud.enabled = true;
     document.body.classList.add('pixel-hud');
 

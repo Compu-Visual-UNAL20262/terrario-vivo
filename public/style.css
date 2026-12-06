@@ -1416,10 +1416,10 @@ body.is-theater .theater-dock {
 }
 
 /* =========================================================================
-   Pixel HUD prototype (exp/farid-pixel-hud) — everything under body.pixel-hud
+   Pixel HUD (official interface) — everything under body.pixel-hud
    Full-bleed terrarium, floating playback controls on top, inventory hotbar
    at the bottom, round heatmap button and a cream side panel that overlays
-   the terrarium. Open the page with ?hud=clasico to see the previous layout.
+   the terrarium. The rules above remain the fallback layout.
    Assets: assets/ui = StationSupply "Pixel Farming UI" free sample (see
    assets/ui/LICENSE.txt), assets/icons = custom, Silkscreen font = SIL OFL.
    ========================================================================= */
