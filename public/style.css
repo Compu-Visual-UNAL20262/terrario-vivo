@@ -2272,3 +2272,132 @@ body.pixel-hud .pxl-sign span,
 body.pixel-hud .pxl-species-name {
   font-family: var(--pixel-font);
 }
+
+/* =========================================================================
+   Pixel HUD — "Gira tu celular" prompt (portrait phones only)
+   Hidden everywhere except portrait screens narrower than 768 px, so it
+   disappears by itself as soon as the phone is turned. `pxl-rotate-dismissed`
+   ("Seguir en vertical") hides it for the rest of the session.
+   ========================================================================= */
+.pxl-rotate {
+  display: none;
+}
+
+@media (orientation: portrait) and (max-width: 767.98px) {
+  body.pixel-hud:not(.pxl-rotate-dismissed) .pxl-rotate {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 24px;
+    text-align: center;
+    background: rgba(44, 24, 30, 0.88);
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    color: #fff3d6;
+  }
+}
+
+/* Pixel phone that turns to landscape and back. */
+.pxl-rotate-phone {
+  position: relative;
+  width: 52px;
+  height: 88px;
+  margin-bottom: 18px;
+  background: var(--paper-light, #f6e3bd);
+  border: 4px solid #1a1a1a;
+  border-radius: 8px;
+  box-shadow: 0 0 0 4px var(--wood, #d48c49), 6px 6px 0 4px rgba(0, 0, 0, 0.35);
+  animation: pxl-rotate-turn 2.4s steps(1, end) infinite;
+}
+
+/* Sky-blue screen (neutral, so it reads well in both orientations). */
+.pxl-rotate-phone::before {
+  content: "";
+  position: absolute;
+  inset: 6px 5px 12px;
+  background: #9fdcff;
+  border: 2px solid #1a1a1a;
+  box-shadow: inset 3px 3px 0 #d6f1ff;
+}
+
+.pxl-rotate-phone::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 8px;
+  height: 4px;
+  margin-left: -4px;
+  background: #1a1a1a;
+}
+
+/* Stepped rotation keeps the pixel-art feel. */
+@keyframes pxl-rotate-turn {
+  0%, 30% { transform: rotate(0deg); }
+  35% { transform: rotate(-30deg); }
+  40% { transform: rotate(-60deg); }
+  45%, 85% { transform: rotate(-90deg); }
+  90% { transform: rotate(-45deg); }
+}
+
+.pxl-rotate h2 {
+  margin: 0;
+  font: 18px/1.2 var(--pixel-font, monospace);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-shadow: 2px 2px 0 #1a1a1a;
+}
+
+.pxl-rotate p {
+  margin: 0;
+  max-width: 260px;
+  font: 15px/1.35 var(--pixel-body, sans-serif);
+  color: #f6e3bd;
+}
+
+.pxl-rotate-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(280px, 100%);
+  margin-top: 8px;
+}
+
+.pxl-rotate-btn {
+  min-height: 48px;
+  padding: 0 8px;
+  font: 700 15px/1.1 var(--pixel-body, sans-serif);
+  color: var(--paper-ink, #3b2414);
+  background: none;
+  border-style: solid;
+  border-width: 16px 14px;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 16px 14px stretch;
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+
+.pxl-rotate-btn:active {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+}
+
+/* Secondary action: plain text link style. */
+.pxl-rotate-btn:not(.primary) {
+  min-height: 40px;
+  border: 0;
+  border-image: none;
+  color: #f6e3bd;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pxl-rotate-phone {
+    animation: none;
+    transform: rotate(-90deg);
+  }
+}

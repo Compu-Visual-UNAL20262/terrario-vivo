@@ -368,6 +368,9 @@ function _setupPixelHud() {
     _schedulePixelSky();
     // 5. Side panel skin: hanging biome sign, species slots, duplicates hidden.
     _setupPixelPanel();
+
+    // 6. Portrait phones: ask to rotate to landscape.
+    _setupRotatePrompt();
   } catch (e) {
     console.warn('[sketch] HUD pixel no disponible:', e);
   }
@@ -544,6 +547,77 @@ function _syncRangeFill(input) {
 function _syncRangeFills() {
   const hud = document.getElementById('hud-root');
   if (hud && hud.querySelectorAll) hud.querySelectorAll('input[type="range"]').forEach(_syncRangeFill);
+}
+
+// --- Rotate-to-landscape prompt (Farid) ----------------------------------------
+// The 2.4:1 world is tiny on a portrait phone. Pages cannot rotate the screen,
+// so: (1) a full-screen prompt asks the user to turn the phone (CSS shows it only
+// in portrait on small screens, so it disappears by itself after rotating);
+// (2) where the browser allows it (Android Chrome), a button enters fullscreen
+// and locks the orientation to landscape; (3) "Seguir en vertical" dismisses it
+// for the rest of the session.
+const PIXEL_ROTATE_DISMISS_KEY = 'terrario.rotatePromptDismissed';
+
+function _setupRotatePrompt() {
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem(PIXEL_ROTATE_DISMISS_KEY) === '1'; } catch (_) { /* storage blocked */ }
+  if (dismissed) document.body.classList.add('pxl-rotate-dismissed');
+
+  const box = document.createElement('div');
+  box.className = 'pxl-rotate';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-labelledby', 'pxl-rotate-title');
+
+  const phone = document.createElement('div');
+  phone.className = 'pxl-rotate-phone';
+  phone.setAttribute('aria-hidden', 'true');
+
+  const title = document.createElement('h2');
+  title.id = 'pxl-rotate-title';
+  title.textContent = 'Gira tu celular';
+
+  const text = document.createElement('p');
+  text.textContent = 'El terrario se ve y se juega mejor en horizontal.';
+
+  const actions = document.createElement('div');
+  actions.className = 'pxl-rotate-actions';
+
+  const canLock = Boolean(
+    typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.lock === 'function' &&
+    document.documentElement && typeof document.documentElement.requestFullscreen === 'function'
+  );
+  if (canLock) {
+    const lockBtn = document.createElement('button');
+    lockBtn.type = 'button';
+    lockBtn.className = 'pxl-rotate-btn primary';
+    lockBtn.textContent = '⛶ Girar a pantalla completa';
+    lockBtn.addEventListener('click', _rotateToLandscape);
+    actions.appendChild(lockBtn);
+  }
+
+  const stayBtn = document.createElement('button');
+  stayBtn.type = 'button';
+  stayBtn.className = 'pxl-rotate-btn';
+  stayBtn.textContent = 'Seguir en vertical';
+  stayBtn.addEventListener('click', () => {
+    document.body.classList.add('pxl-rotate-dismissed');
+    try { sessionStorage.setItem(PIXEL_ROTATE_DISMISS_KEY, '1'); } catch (_) { /* storage blocked */ }
+  });
+  actions.appendChild(stayBtn);
+
+  box.append(phone, title, text, actions);
+  document.body.appendChild(box);
+}
+
+/** Fullscreen first (required by browsers), then lock to landscape. */
+async function _rotateToLandscape() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await screen.orientation.lock('landscape');
+  } catch (_) {
+    /* unsupported or denied (e.g. iPhone Safari): the prompt stays until the user rotates */
+  }
 }
 
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
