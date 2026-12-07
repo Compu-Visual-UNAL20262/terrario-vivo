@@ -247,11 +247,12 @@ function applyLocalCors(req, res) {
  */
 async function loadApiModules(rootDir) {
   const modUrl = (rel) => pathToFileURL(path.join(rootDir, rel)).href;
-  const [healthMod, genMod, terrIndexMod, terrIdMod] = await Promise.all([
+  const [healthMod, genMod, terrIndexMod, terrIdMod, scenesMod] = await Promise.all([
     import(modUrl('api/health.js')),
     import(modUrl('api/generate-species.js')),
     import(modUrl('api/terrariums/index.js')),
-    import(modUrl('api/terrariums/[id].js'))
+    import(modUrl('api/terrariums/[id].js')),
+    import(modUrl('api/scenes.js'))
   ]);
   return {
     health: healthMod.default,
@@ -259,7 +260,8 @@ async function loadApiModules(rootDir) {
     setSpeciesGeneratorForTest: genMod.setSpeciesGeneratorForTest,
     resetSpeciesGeneratorForTest: genMod.resetSpeciesGeneratorForTest,
     terrariumsIndex: terrIndexMod.default,
-    terrariumsById: terrIdMod.default
+    terrariumsById: terrIdMod.default,
+    scenes: scenesMod.default
   };
 }
 
@@ -329,6 +331,11 @@ export async function createDevServer(opts = {}) {
             return;
           }
           await handlers.generateSpecies(req, res);
+          return;
+        }
+
+        if (pathname === '/api/scenes' || pathname === '/api/scenes/') {
+          await handlers.scenes(req, res);
           return;
         }
 

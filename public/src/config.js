@@ -18,10 +18,10 @@
 
   const CONFIG = {
     // --- Canvas and grid ---
-    CANVAS_WIDTH: 960,
+    CANVAS_WIDTH: 1440,
     CANVAS_HEIGHT: 600,
-    CELL_SIZE: 10, // => 96 x 60 cells
-    GRID_COLS: 96, // CANVAS_WIDTH / CELL_SIZE
+    CELL_SIZE: 10, // => 144 x 60 cells
+    GRID_COLS: 144, // CANVAS_WIDTH / CELL_SIZE
     GRID_ROWS: 60, // CANVAS_HEIGHT / CELL_SIZE
 
     // --- Simulation ---

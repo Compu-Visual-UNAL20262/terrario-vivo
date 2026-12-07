@@ -92,31 +92,49 @@
       const cy = Math.floor(y / cell);
 
       switch (tool) {
-        case CONFIG.TOOLS.SEED:
-          this.simEngine.spawnPlant(x, y, this.appState.activeSpeciesId);
+        case CONFIG.TOOLS.SEED: {
+          const spId = this.appState.activeSpeciesId;
+          const surface = this.envGrid.isPlantablePixel(x, y)
+            ? this.envGrid.findPlantableSurface(x, 0)
+            : this.envGrid.findPlantableSurface(x, y);
+          if (surface && Array.isArray(this.simEngine.plants) &&
+              this.simEngine.plants.some((p) =>
+                p.alive && p.speciesId === spId &&
+                Math.round(p.x) === Math.round(surface.x) && Math.round(p.y) === Math.round(surface.y))) {
+            break;
+          }
+          this.simEngine.spawnPlant(x, y, spId);
           break;
+        }
 
         case CONFIG.TOOLS.OBSTACLE: {
-          // Circular rock brush: sets isObstacle, opacity 1.0, substrate ROCK,
-          // anchorable in reef/cave (handled by envGrid.paintObstacle).
-          // Erase mode restores the original substrate of each rock cell.
           const paint = !this._isErase(opts);
-          let changed = 0;
-          this._forEachInRadius(cx, cy, (ix, iy) => {
-            if (this.envGrid.paintObstacle(ix, iy, paint)) changed++;
-          });
-          if (paint || changed > 0) this.envGrid.recomputeLight();
-          if (this.particles && (paint || changed > 0)) this.particles.emitBrushEffect(x, y, tool);
+          this.simEngine.prepareEnvAction?.();
+          const changed = typeof this.envGrid.paintObstacleCircle === 'function'
+            ? this.envGrid.paintObstacleCircle(cx, cy, paint, this.radius)
+            : (() => {
+              let n = 0;
+              this._forEachInRadius(cx, cy, (ix, iy) => { if (this.envGrid.paintObstacle(ix, iy, paint)) n++; });
+              if (paint || n > 0) this.envGrid.recomputeLight();
+              return n;
+            })();
+          if (paint || changed > 0) {
+            this.simEngine.recordEnvAction?.('o', cx, cy, paint ? 1 : 0, this.radius);
+            if (this.particles) this.particles.emitBrushEffect(x, y, tool);
+          }
           break;
         }
 
         case CONFIG.TOOLS.FERTILIZER:
-          // Soft-falloff nutrients (strongest at center) on valid substrates.
-          this._forEachSoftRadius(cx, cy, (ix, iy, falloff) => {
-            if (this._isFertilizable(ix, iy)) {
-              this.envGrid.addNutrients(ix, iy, 0.3 * falloff);
-            }
-          });
+          this.simEngine.prepareEnvAction?.();
+          if (typeof this.envGrid.applyFertilizerCircle === 'function') {
+            this.envGrid.applyFertilizerCircle(cx, cy, this.radius);
+          } else {
+            this._forEachSoftRadius(cx, cy, (ix, iy, falloff) => {
+              if (this._isFertilizable(ix, iy)) this.envGrid.addNutrients(ix, iy, 0.3 * falloff);
+            });
+          }
+          this.simEngine.recordEnvAction?.('f', cx, cy, this.radius);
           if (this.particles) this.particles.emitBrushEffect(x, y, tool);
           break;
 
@@ -150,24 +168,29 @@
       if (Math.abs(vx) < 0.01 && Math.abs(vy) < 0.01) return; // ignore zero drag
 
       const B = CONFIG.BIOMES;
+      this.simEngine.prepareEnvAction?.();
       if (this.envGrid.biomeId === B.CORAL_REEF) {
-        // Marine current: apply (flowX, flowY) across all WATER cells.
-        const S = CONFIG.SUBSTRATES;
-        for (let y = 0; y < this.envGrid.rows; y++) {
-          for (let x = 0; x < this.envGrid.cols; x++) {
-            const c = this.envGrid.cells[y * this.envGrid.cols + x];
-            if (c && c.substrateType === S.WATER) {
-              this.envGrid.setFlowVector(x, y, vx, vy);
+        if (typeof this.envGrid.setAllWaterFlow === 'function') {
+          this.envGrid.setAllWaterFlow(vx, vy);
+        } else {
+          const S = CONFIG.SUBSTRATES;
+          for (let y = 0; y < this.envGrid.rows; y++) {
+            for (let x = 0; x < this.envGrid.cols; x++) {
+              const c = this.envGrid.cells[y * this.envGrid.cols + x];
+              if (c && c.substrateType === S.WATER) this.envGrid.setFlowVector(x, y, vx, vy);
             }
           }
         }
+        this.simEngine.recordEnvAction?.('c', Math.round(vx * 1000) / 1000, Math.round(vy * 1000) / 1000);
       } else {
         // FOREST / ARID_CAVE: rotate the global sun light direction vector.
         // Keep a healthy downward component so horizontal drags tilt sun smoothly.
         // setLightDirection() also refreshes envGrid.getLightAngleDeg(), so the
         // Sun Compass and the diurnal cycle (which adopts external sun edits)
         // read the dragged angle on their next update.
-        this.envGrid.setLightDirection(vx, Math.max(0.38, vy));
+        const dy = Math.max(0.38, vy);
+        this.envGrid.setLightDirection(vx, dy);
+        this.simEngine.recordEnvAction?.('l', Math.round(this.envGrid.lightDirX * 1000) / 1000, Math.round(this.envGrid.lightDirY * 1000) / 1000);
       }
     }
 

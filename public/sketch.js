@@ -50,16 +50,20 @@ function setup() {
   cnv.parent('canvas-root');
   canvasEl = cnv.elt;
   _bindPointerTracking(canvasEl);
+  _syncCanvasCssVars();
 
   pixelDensity(1);
   turtleRenderer.ensureLayer();
 
   // --- HUD ---
   uiManager.build();
+  _setupTheaterMode();
+  _setupPixelHud();
 
-  // --- Automatic scene load from URL hash (#scene=...) ---
+  // --- Automatic scene load from URL hash (#scene=...) or query (?s= / ?id=) ---
   let loadedFromHash = false;
-  let hasGalleryId = false;
+  let sharedId = null;
+  let galleryId = null;
   try {
     const hash = window.location && window.location.hash ? window.location.hash : '';
     const m = hash.match(/#scene=([^&]+)/);
@@ -73,22 +77,45 @@ function setup() {
       }
     }
     const search = window.location && window.location.search ? window.location.search : '';
-    hasGalleryId = Boolean(new URLSearchParams(search).get('id'));
+    const params = new URLSearchParams(search);
+    sharedId = params.get('s');
+    galleryId = params.get('id');
   } catch (e) {
     console.warn('[sketch] no se pudo cargar la escena del hash:', e);
   }
 
-  // --- First-run living welcome scene (when opened without #scene= or ?id=) ---
-  if (!loadedFromHash && !hasGalleryId) {
+  const loadWelcomeScene = (toastMsg = '🌿 Terrario en vivo: haz clic para plantar o usa Vector [4] para girar el sol', toastKind = 'positive') => {
     simEngine.loadExperiment('canopy_competition');
     // Pre-step a few initial ticks so saplings & ferns are visibly sprouting on frame 1.
     for (let i = 0; i < 4; i++) simEngine.stepOnce();
     uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
     uiManager._refreshGrammar && uiManager._refreshGrammar();
-    uiManager.showToast && uiManager.showToast(
-      '🌿 Terrario en vivo: haz clic para plantar o usa Vector [4] para girar el sol',
-      'positive'
-    );
+    uiManager.showToast && uiManager.showToast(toastMsg, toastKind);
+  };
+
+  const applyRemoteScene = (data, label) => {
+    if (data && data.ok && data.sceneData && simEngine.importScene(data.sceneData)) {
+      uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
+      uiManager._refreshGrammar && uiManager._refreshGrammar();
+      uiManager.showToast && uiManager.showToast(`🌱 ${label} cargada`, 'positive');
+      return true;
+    }
+    if (data && data.error) console.warn('[sketch] no se pudo cargar la escena:', data.error);
+    return false;
+  };
+
+  // --- First-run living welcome scene (when opened without #scene=, ?s=, or ?id=) ---
+  if (!loadedFromHash && !sharedId && !galleryId) {
+    loadWelcomeScene();
+  }
+
+  // Fetch ?s=<id> immediately in parallel with health check to avoid sequential round-trips.
+  if (!loadedFromHash && sharedId && typeof apiClient.getSharedScene === 'function') {
+    apiClient.getSharedScene(sharedId).then((data) => {
+      if (!applyRemoteScene(data, 'Escena compartida')) {
+        loadWelcomeScene('⚠️ No se encontró la escena compartida — mostrando terrario inicial', 'warning');
+      }
+    });
   }
 
   // --- Backend health probe (non-blocking; graceful degradation) ---
@@ -98,21 +125,17 @@ function setup() {
     uiManager.refreshAiAvailability && uiManager.refreshAiAvailability();
 
     // Automatic load via ?id= (gallery): only if backend is available and no
-    // scene was already loaded from the URL hash.
-    try {
-      const idParam = new URLSearchParams(window.location.search).get('id');
-      if (idParam && !loadedFromHash && apiClient.isAvailable) {
-        apiClient.getTerrarium(idParam).then((data) => {
-          if (data && data.ok && data.sceneData) {
-            simEngine.importScene(data.sceneData);
-            uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
-          } else if (data && data.error) {
-            console.warn('[sketch] no se pudo cargar el terrario:', data.error);
-          }
-        });
+    // scene was already loaded from #scene= or ?s=.
+    if (!loadedFromHash && !sharedId && galleryId) {
+      if (!apiClient.isAvailable) {
+        loadWelcomeScene('⚠️ Backend no disponible — mostrando terrario inicial', 'warning');
+        return;
       }
-    } catch (e) {
-      console.warn('[sketch] ?id= inválido:', e);
+      apiClient.getTerrarium(galleryId).then((data) => {
+        if (!applyRemoteScene(data, 'Escena de galería')) {
+          loadWelcomeScene('⚠️ No se pudo cargar el terrario — mostrando terrario inicial', 'warning');
+        }
+      });
     }
   });
 
@@ -148,7 +171,476 @@ function draw() {
   uiManager.updateProbe(pt.x, pt.y);
 }
 
-// --- Responsive pointer mapping (display CSS box -> 960x600 logical pixels) ---
+// --- Responsive layout hook (Farid): keep style.css in sync with CONFIG ---
+/** Publishes the logical canvas size to CSS (`--canvas-max-w`, `--canvas-aspect`). */
+function _syncCanvasCssVars() {
+  const root = typeof document !== 'undefined' && document.documentElement;
+  if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
+  root.style.setProperty('--canvas-max-w', CONFIG.CANVAS_WIDTH + 'px');
+  root.style.setProperty('--canvas-aspect', String(CONFIG.CANVAS_WIDTH / CONFIG.CANVAS_HEIGHT));
+}
+
+// --- Theater / fullscreen mode (Farid) ---------------------------------------
+// The terrarium fills the screen; the quick bar floats at the bottom and the HUD
+// becomes a hideable floating panel. Pure DOM + CSS classes on <body>:
+//   body.is-theater            theater layout active
+//   body.theater-hud-open      floating HUD panel visible
+//   body.theater-bar-hidden    floating quick bar hidden
+// The Fullscreen API is used when available (best effort); browsers without it
+// (e.g. iPhone Safari) still get the CSS-only theater layout.
+const theater = { active: false, hudOpen: false, barHidden: false, usedFullscreen: false, els: null };
+
+/** Builds the quick-bar toggle, the floating theater dock and the [F] shortcut. */
+function _setupTheaterMode() {
+  try {
+    if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
+    const mkBtn = (label, title, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'hud-btn qb-btn';
+      b.innerHTML = label;
+      b.title = title;
+      b.addEventListener && b.addEventListener('click', onClick);
+      return b;
+    };
+
+    // Quick-bar entry point.
+    const enterBtn = mkBtn('⛶ Pantalla completa <kbd>F</kbd>', 'Ver el terrario en pantalla completa [F]', () => toggleTheater());
+    enterBtn.classList && enterBtn.classList.add('theater-toggle');
+    const bar = document.querySelector ? document.querySelector('.quick-bar') : null;
+    if (bar && bar.appendChild) {
+      const grp = document.createElement('div');
+      grp.className = 'qb-group qb-view';
+      grp.appendChild(enterBtn);
+      bar.appendChild(grp);
+    }
+
+    // Floating dock shown only in theater mode.
+    const dock = document.createElement('div');
+    dock.className = 'theater-dock';
+    dock.setAttribute && dock.setAttribute('role', 'toolbar');
+    dock.setAttribute && dock.setAttribute('aria-label', 'Controles de pantalla completa');
+    const hudBtn = mkBtn('🎛️ Panel', 'Mostrar u ocultar el panel de controles', () => _setTheaterHud(!theater.hudOpen));
+    const barBtn = mkBtn('🧰 Barra', 'Mostrar u ocultar la barra de herramientas', () => _setTheaterBar(!theater.barHidden));
+    const exitBtn = mkBtn('✕ Salir <kbd>F</kbd>', 'Salir de pantalla completa [F]', () => toggleTheater(false));
+    exitBtn.classList && exitBtn.classList.add('danger');
+    [hudBtn, barBtn, exitBtn].forEach((b) => dock.appendChild(b));
+    document.body.appendChild(dock);
+    theater.els = { enterBtn, hudBtn, barBtn, exitBtn };
+
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('keydown', _onTheaterKey);
+    }
+    if (document.addEventListener) {
+      document.addEventListener('fullscreenchange', () => {
+        if (document.fullscreenElement) {
+          theater.usedFullscreen = true;
+        } else if (theater.active && theater.usedFullscreen) {
+          toggleTheater(false); // user left native fullscreen (Esc / system gesture)
+        }
+      });
+    }
+    _syncTheaterUi();
+  } catch (e) {
+    console.warn('[sketch] modo pantalla completa no disponible:', e);
+  }
+}
+
+/** Enters/leaves theater mode. @param {boolean} [force] */
+function toggleTheater(force) {
+  if (pixelHud.enabled) return _toggleNativeFullscreen(); // pixel HUD: [F] = native fullscreen only
+  const on = typeof force === 'boolean' ? force : !theater.active;
+  if (on === theater.active) return theater.active;
+  theater.active = on;
+  theater.hudOpen = false;
+  theater.barHidden = false;
+  if (!on) theater.usedFullscreen = false;
+  const de = document.documentElement;
+  try {
+    if (on && de && de.requestFullscreen && !document.fullscreenElement) {
+      const p = de.requestFullscreen({ navigationUI: 'hide' });
+      if (p && p.catch) p.catch(() => {}); // denied / unsupported -> CSS-only theater
+    } else if (!on && document.fullscreenElement && document.exitFullscreen) {
+      const p = document.exitFullscreen();
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (_) { /* CSS-only fallback */ }
+  _syncTheaterUi();
+  return theater.active;
+}
+
+function _setTheaterHud(open) {
+  theater.hudOpen = Boolean(open) && theater.active;
+  _syncTheaterUi();
+}
+
+function _setTheaterBar(hidden) {
+  theater.barHidden = Boolean(hidden) && theater.active;
+  _syncTheaterUi();
+}
+
+function _syncTheaterUi() {
+  const body = document.body;
+  if (!body || !body.classList) return;
+  body.classList.toggle('is-theater', theater.active);
+  body.classList.toggle('theater-hud-open', theater.active && theater.hudOpen);
+  body.classList.toggle('theater-bar-hidden', theater.active && theater.barHidden);
+  const els = theater.els;
+  if (!els) return;
+  const press = (b, v) => {
+    if (!b) return;
+    b.classList && b.classList.toggle('active', v);
+    b.setAttribute && b.setAttribute('aria-pressed', String(v));
+  };
+  press(els.enterBtn, theater.active);
+  els.enterBtn.innerHTML = theater.active ? '✕ Salir <kbd>F</kbd>' : '⛶ Pantalla completa <kbd>F</kbd>';
+  press(els.hudBtn, theater.hudOpen);
+  press(els.barBtn, !theater.barHidden);
+}
+
+/** [F] toggles theater mode; [Esc] leaves it (unless a modal is open). */
+function _onTheaterKey(e) {
+  if (!e || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target || {};
+  const tag = String(t.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+  const key = e.key || '';
+  if (key === 'f' || key === 'F') {
+    if (e.preventDefault) e.preventDefault();
+    toggleTheater();
+  } else if (key === 'Escape' && theater.active && !theater.usedFullscreen && !_modalOpen()) {
+    toggleTheater(false);
+  }
+}
+
+function _modalOpen() {
+  if (!document.querySelectorAll) return false;
+  return [...document.querySelectorAll('.ai-overlay, .gallery-overlay')].some(
+    (el) => el.style && el.style.display !== 'none'
+  );
+}
+
+// --- Pixel HUD (Farid) -------------------------------------------------------
+// Official game-style interface, layered on top of the DOM that UIManager
+// already builds. Nothing is rebuilt or removed: existing nodes only get extra
+// classes, so every `uiManager.refs.*` reference keeps working. All styling
+// hangs off `body.pixel-hud`; if this setup ever fails, the page keeps the
+// base responsive layout and the theater mode as a fallback.
+const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null, signText: null, speciesWrap: null };
+const PIXEL_PANEL_OPEN_MIN_WIDTH = 1024; // panel starts open on screens >= 1024 px
+
+function _setupPixelHud() {
+  try {
+    if (typeof document === 'undefined' || !document.body || typeof document.querySelector !== 'function') return;
+    pixelHud.enabled = true;
+    document.body.classList.add('pixel-hud');
+
+    // 1. Tag the quick-bar groups so CSS can place them (top / hotbar / corner).
+    const refs = (uiManager && uiManager.refs) || {};
+    const play = refs.quickPlayBtn;
+    const playGrp = play && play.parentNode;
+    if (playGrp && playGrp.classList) {
+      playGrp.classList.add('qb-playback');
+      const [p, s, r] = playGrp.children;
+      if (p) p.classList.add('pxl-play');
+      if (s) s.classList.add('pxl-step');
+      if (r) r.classList.add('pxl-reset');
+    }
+    const firstTool = Object.values(refs.quickToolButtons || {})[0];
+    if (firstTool && firstTool.parentNode && firstTool.parentNode.classList) {
+      firstTool.parentNode.classList.add('qb-hotbar');
+    }
+    if (refs.quickHeatmapBtn) refs.quickHeatmapBtn.classList.add('qb-heatmap');
+
+    // 2. Experiments + fullscreen move into a card at the end of the side panel.
+    const hud = document.getElementById('hud-root');
+    const extras = [document.querySelector('.qb-experiments'), document.querySelector('.qb-view')].filter(Boolean);
+    if (hud && extras.length) {
+      const sec = document.createElement('div');
+      sec.className = 'hud-section pxl-extras';
+      const h = document.createElement('h3');
+      h.textContent = '🧪 Experimentos y vista';
+      sec.appendChild(h);
+      extras.forEach((el) => sec.appendChild(el));
+      hud.appendChild(sec);
+    }
+
+    // 3. Vertical side tab that opens/closes the panel (overlays the terrarium).
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'pxl-panel-tab';
+    tab.innerHTML = '<span>Control &amp; Gramática</span>';
+    tab.title = 'Mostrar u ocultar el panel de control';
+    tab.setAttribute('aria-controls', 'hud-root');
+    tab.addEventListener('click', () => _setPixelPanel(!pixelHud.panelOpen));
+    document.body.appendChild(tab);
+    pixelHud.tab = tab;
+    _setPixelPanel(window.innerWidth >= PIXEL_PANEL_OPEN_MIN_WIDTH);
+
+    // 4. Keep the play/pause icon and the page "sky" in sync with the state.
+    appState.subscribe((_s, key) => {
+      if (key === 'isPaused') _syncPixelPlay();
+      if (key === 'activeBiomeId') _schedulePixelSky();
+    });
+    if (document.addEventListener) document.addEventListener('fullscreenchange', _syncPixelFullscreenBtn);
+    _syncPixelPlay();
+    _syncPixelFullscreenBtn();
+    _schedulePixelSky();
+    // 5. Side panel skin: hanging biome sign, species slots, duplicates hidden.
+    _setupPixelPanel();
+
+    // 6. Portrait phones: ask to rotate to landscape.
+    _setupRotatePrompt();
+  } catch (e) {
+    console.warn('[sketch] HUD pixel no disponible:', e);
+  }
+}
+
+function _setPixelPanel(open) {
+  pixelHud.panelOpen = Boolean(open);
+  document.body.classList.toggle('pixel-panel-open', pixelHud.panelOpen);
+  if (pixelHud.tab) pixelHud.tab.setAttribute('aria-expanded', String(pixelHud.panelOpen));
+}
+
+function _syncPixelPlay() {
+  const btn = uiManager && uiManager.refs && uiManager.refs.quickPlayBtn;
+  if (btn && btn.dataset) btn.dataset.state = appState.isPaused ? 'paused' : 'playing';
+}
+
+/** In pixel mode [F] and the panel button only toggle native fullscreen. */
+function _toggleNativeFullscreen() {
+  const de = document.documentElement;
+  try {
+    if (!document.fullscreenElement && de && de.requestFullscreen) {
+      const p = de.requestFullscreen({ navigationUI: 'hide' });
+      if (p && p.catch) p.catch(() => {});
+    } else if (document.fullscreenElement && document.exitFullscreen) {
+      const p = document.exitFullscreen();
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch (_) { /* unsupported (e.g. iPhone Safari) */ }
+  return Boolean(document.fullscreenElement);
+}
+
+function _syncPixelFullscreenBtn() {
+  const btn = theater.els && theater.els.enterBtn;
+  if (!pixelHud.enabled || !btn) return;
+  const on = Boolean(document.fullscreenElement);
+  btn.innerHTML = on ? '✕ Salir de pantalla completa <kbd>F</kbd>' : '⛶ Pantalla completa <kbd>F</kbd>';
+  btn.classList.toggle('active', on);
+}
+
+/** Paints the page background with the terrarium's top-edge sky color. */
+function _schedulePixelSky() {
+  if (pixelHud.skyTimer) clearTimeout(pixelHud.skyTimer);
+  pixelHud.skyTimer = setTimeout(_samplePixelSky, 150); // wait for the next frames
+}
+
+function _samplePixelSky() {
+  try {
+    const ctx = canvasEl && canvasEl.getContext && canvasEl.getContext('2d');
+    if (!ctx) return;
+    const w = canvasEl.width;
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let x = Math.floor(w * 0.35); x < w * 0.65; x += Math.max(1, Math.floor(w / 30))) {
+      const d = ctx.getImageData(x, 1, 1, 1).data;
+      r += d[0]; g += d[1]; b += d[2]; n += 1;
+    }
+    if (!n) return;
+    const rgbStr = `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
+    document.body.style.setProperty('--pixel-sky', rgbStr); // inline beats the body.pixel-hud default
+  } catch (_) { /* tainted or unavailable canvas: keep the default sky */ }
+}
+
+// --- Pixel HUD side panel (Farid) ---------------------------------------------
+// Extra nodes only (UIManager's own nodes are never removed): a hanging wooden
+// sign with the biome name, an inventory row to pick the species (mirrors the
+// species <select>, so AI-generated species appear automatically), `pxl-dup`
+// marks on sections already covered by the floating controls, and a CSS
+// variable that paints the filled part of every slider.
+const PIXEL_SPECIES_ICONS = ['forest_canopy', 'forest_pioneer', 'coral_fan', 'coral_branch', 'arid_cactus', 'arid_lichen'];
+
+function _setupPixelPanel() {
+  const hud = document.getElementById('hud-root');
+  const refs = (uiManager && uiManager.refs) || {};
+  if (!hud) return;
+
+  // Hanging sign above the tabs.
+  const sign = document.createElement('div');
+  sign.className = 'pxl-sign';
+  sign.setAttribute('aria-hidden', 'true');
+  const signText = document.createElement('span');
+  sign.appendChild(signText);
+  hud.insertBefore(sign, hud.firstChild);
+  pixelHud.signText = signText;
+  _syncPixelSign();
+
+  // Sections duplicated by the top controls / hotbar / experiments card.
+  const dupAnchors = [
+    refs.playBtn,
+    Object.values(refs.toolButtons || {})[0],
+    hud.querySelector('.hud-experiments')
+  ];
+  dupAnchors.forEach((el) => {
+    const sec = el && el.closest ? el.closest('.hud-section') : null;
+    if (sec && !sec.classList.contains('pxl-extras')) sec.classList.add('pxl-dup');
+  });
+
+  // Species inventory row right after the species <select>.
+  const sel = refs.speciesSelect;
+  if (sel && sel.parentNode) {
+    const wrap = document.createElement('div');
+    wrap.className = 'pxl-species';
+    wrap.setAttribute('role', 'radiogroup');
+    wrap.setAttribute('aria-label', 'Especie');
+    sel.parentNode.insertBefore(wrap, sel.nextSibling);
+    pixelHud.speciesWrap = wrap;
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(_buildSpeciesSlots).observe(sel, { childList: true });
+    }
+    _buildSpeciesSlots();
+  }
+
+  // Slider fill (--fill) for the custom wooden range inputs.
+  hud.addEventListener('input', (e) => {
+    if (e.target && e.target.type === 'range') _syncRangeFill(e.target);
+  });
+  _syncRangeFills();
+
+  appState.subscribe((_s, key) => {
+    if (key === 'activeBiomeId') _syncPixelSign();
+    if (key === 'activeSpeciesId') _syncSpeciesSlots();
+    _syncRangeFills();
+  });
+}
+
+function _syncPixelSign() {
+  const sel = uiManager && uiManager.refs && uiManager.refs.biomeSelect;
+  const opt = sel && sel.options ? sel.options[sel.selectedIndex] : null;
+  if (pixelHud.signText) pixelHud.signText.textContent = opt ? opt.textContent : 'Terrario Vivo';
+}
+
+function _buildSpeciesSlots() {
+  const sel = uiManager && uiManager.refs && uiManager.refs.speciesSelect;
+  const wrap = pixelHud.speciesWrap;
+  if (!sel || !wrap) return;
+  wrap.innerHTML = '';
+  [...sel.options].forEach((opt) => {
+    const id = opt.value;
+    const file = PIXEL_SPECIES_ICONS.includes(id) ? `sp_${id}.png` : 'sp_custom.png';
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pxl-species-slot';
+    b.dataset.species = id;
+    b.title = opt.textContent;
+    b.setAttribute('role', 'radio');
+    const icon = document.createElement('span');
+    icon.className = 'pxl-species-icon';
+    icon.style.setProperty('--icon', `url("./assets/icons/${file}")`);
+    const name = document.createElement('span');
+    name.className = 'pxl-species-name';
+    name.textContent = opt.textContent;
+    b.append(icon, name);
+    b.addEventListener('click', () => { appState.activeSpeciesId = id; });
+    wrap.appendChild(b);
+  });
+  _syncSpeciesSlots();
+}
+
+function _syncSpeciesSlots() {
+  const wrap = pixelHud.speciesWrap;
+  if (!wrap) return;
+  [...wrap.children].forEach((b) => {
+    const on = b.dataset.species === appState.activeSpeciesId;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+}
+
+function _syncRangeFill(input) {
+  const min = Number(input.min) || 0;
+  const max = Number(input.max) || 1;
+  const pct = max > min ? ((Number(input.value) - min) / (max - min)) * 100 : 0;
+  input.style.setProperty('--fill', `${Math.max(0, Math.min(100, pct))}%`);
+}
+
+function _syncRangeFills() {
+  const hud = document.getElementById('hud-root');
+  if (hud && hud.querySelectorAll) hud.querySelectorAll('input[type="range"]').forEach(_syncRangeFill);
+}
+
+// --- Rotate-to-landscape prompt (Farid) ----------------------------------------
+// The 2.4:1 world is tiny on a portrait phone. Pages cannot rotate the screen,
+// so: (1) a full-screen prompt asks the user to turn the phone (CSS shows it only
+// in portrait on small screens, so it disappears by itself after rotating);
+// (2) where the browser allows it (Android Chrome), a button enters fullscreen
+// and locks the orientation to landscape; (3) "Seguir en vertical" dismisses it
+// for the rest of the session.
+const PIXEL_ROTATE_DISMISS_KEY = 'terrario.rotatePromptDismissed';
+
+function _setupRotatePrompt() {
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem(PIXEL_ROTATE_DISMISS_KEY) === '1'; } catch (_) { /* storage blocked */ }
+  if (dismissed) document.body.classList.add('pxl-rotate-dismissed');
+
+  const box = document.createElement('div');
+  box.className = 'pxl-rotate';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-labelledby', 'pxl-rotate-title');
+
+  const phone = document.createElement('div');
+  phone.className = 'pxl-rotate-phone';
+  phone.setAttribute('aria-hidden', 'true');
+
+  const title = document.createElement('h2');
+  title.id = 'pxl-rotate-title';
+  title.textContent = 'Gira tu celular';
+
+  const text = document.createElement('p');
+  text.textContent = 'El terrario se ve y se juega mejor en horizontal.';
+
+  const actions = document.createElement('div');
+  actions.className = 'pxl-rotate-actions';
+
+  const canLock = Boolean(
+    typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.lock === 'function' &&
+    document.documentElement && typeof document.documentElement.requestFullscreen === 'function'
+  );
+  if (canLock) {
+    const lockBtn = document.createElement('button');
+    lockBtn.type = 'button';
+    lockBtn.className = 'pxl-rotate-btn primary';
+    lockBtn.textContent = '⛶ Girar a pantalla completa';
+    lockBtn.addEventListener('click', _rotateToLandscape);
+    actions.appendChild(lockBtn);
+  }
+
+  const stayBtn = document.createElement('button');
+  stayBtn.type = 'button';
+  stayBtn.className = 'pxl-rotate-btn';
+  stayBtn.textContent = 'Seguir en vertical';
+  stayBtn.addEventListener('click', () => {
+    document.body.classList.add('pxl-rotate-dismissed');
+    try { sessionStorage.setItem(PIXEL_ROTATE_DISMISS_KEY, '1'); } catch (_) { /* storage blocked */ }
+  });
+  actions.appendChild(stayBtn);
+
+  box.append(phone, title, text, actions);
+  document.body.appendChild(box);
+}
+
+/** Fullscreen first (required by browsers), then lock to landscape. */
+async function _rotateToLandscape() {
+  try {
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await screen.orientation.lock('landscape');
+  } catch (_) {
+    /* unsupported or denied (e.g. iPhone Safari): the prompt stays until the user rotates */
+  }
+}
+
+// --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
 
 /**
  * Maps a pointer/mouse/touch event to logical canvas coordinates using the

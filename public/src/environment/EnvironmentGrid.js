@@ -94,6 +94,7 @@
         flowY: 0.0,
         isObstacle: false,
         isAnchorable: false,
+        _fertilized: false,
         substrateType: substrateType
       };
     }
@@ -256,6 +257,7 @@
       if (!this.inBounds(cx, cy)) return;
       const c = this.cells[this._idx(cx, cy)];
       c.nutrients = Math.min(1.0, c.nutrients + amount);
+      if (amount > 0) c._fertilized = true;
     }
 
     /** Sets absolute nutrient value in [0..1] (used by experiments/import). */
@@ -263,6 +265,7 @@
       if (!this.inBounds(cx, cy)) return;
       const c = this.cells[this._idx(cx, cy)];
       c.nutrients = Math.max(0, Math.min(1.0, value));
+      c._fertilized = c.nutrients >= 0.9;
     }
 
     /**
@@ -335,6 +338,52 @@
       const c = this.cells[this._idx(cx, cy)];
       c.flowX = fx;
       c.flowY = fy;
+    }
+
+    /** Paints or erases a circular rock brush and recomputes shadows when changed. */
+    paintObstacleCircle(cx, cy, paint = true, radius = 2) {
+      let changed = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          if (dx * dx + dy * dy <= radius * radius + 1) {
+            if (this.paintObstacle(cx + dx, cy + dy, paint)) changed++;
+          }
+        }
+      }
+      if (paint || changed > 0) this.recomputeLight();
+      return changed;
+    }
+
+    /** Applies radial soft-falloff fertilizer onto valid substrates. */
+    applyFertilizerCircle(cx, cy, radius = 2) {
+      const S = CONFIG.SUBSTRATES;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const d = Math.hypot(dx, dy);
+          if (d > radius + 0.5) continue;
+          const ix = cx + dx;
+          const iy = cy + dy;
+          if (!this.inBounds(ix, iy)) continue;
+          const c = this.cells[this._idx(ix, iy)];
+          if (!c || c.isObstacle) continue;
+          if (c.substrateType === S.SOIL || c.substrateType === S.SAND || c.substrateType === S.WATER) {
+            const falloff = Math.max(0, 1 - d / (radius + 1));
+            this.addNutrients(ix, iy, 0.3 * falloff);
+          }
+        }
+      }
+    }
+
+    /** Applies uniform marine current (vx, vy) to all WATER cells. */
+    setAllWaterFlow(vx, vy) {
+      const WATER = CONFIG.SUBSTRATES.WATER;
+      for (let i = 0; i < this.cells.length; i++) {
+        const c = this.cells[i];
+        if (c && c.substrateType === WATER) {
+          c.flowX = vx;
+          c.flowY = vy;
+        }
+      }
     }
 
     /**
@@ -930,8 +979,18 @@
     }
 
     /** Pale blue-green distant rolling hills & pixel-art treeline silhouette. */
+    /**
+     * Horizontal scale for decorative backdrop layouts authored on the original
+     * 960 px-wide world, so hills/reefs/dunes span any CONFIG.CANVAS_WIDTH.
+     * Purely visual: physics obstacles are never derived from these shapes.
+     */
+    _decorScaleX() {
+      return CONFIG.CANVAS_WIDTH / 960;
+    }
+
     _drawForestHorizon(surfaceY) {
       const W = CONFIG.CANVAS_WIDTH;
+      const k = this._decorScaleX();
       noStroke();
       // Far misty ridge (#b5dfd6).
       fill(176, 221, 212);
@@ -939,7 +998,7 @@
         [0, 74, 240], [180, 92, 280], [410, 68, 250], [610, 88, 260], [810, 72, 220]
       ];
       for (const [hx, hh, hw] of farHills) {
-        ellipse(hx + hw * 0.5, surfaceY, hw * 1.25, hh * 2);
+        ellipse((hx + hw * 0.5) * k, surfaceY, hw * 1.25 * k, hh * 2);
       }
 
       // Closer blue-green forested ridge (#8cc9b5) + pixel conifer silhouettes.
@@ -948,7 +1007,7 @@
         [-30, 48, 230], [160, 56, 240], [360, 42, 220], [540, 58, 250], [750, 46, 250]
       ];
       for (const [hx, hh, hw] of nearHills) {
-        ellipse(hx + hw * 0.5, surfaceY, hw * 1.2, hh * 1.9);
+        ellipse((hx + hw * 0.5) * k, surfaceY, hw * 1.2 * k, hh * 1.9);
       }
 
       // Stepped distant treeline silhouettes along horizon.
@@ -1018,8 +1077,9 @@
         { x: 690, y: 54, s: 14 },
         { x: 860, y: 136, s: 12 }
       ];
+      const k = this._decorScaleX();
       for (const cl of clouds) {
-        const cx = (cl.x + t) % (CONFIG.CANVAS_WIDTH + 120) - 60;
+        const cx = (cl.x * k + t) % (CONFIG.CANVAS_WIDTH + 120) - 60;
         this._pixelCloud(cx, cl.y, cl.s);
       }
     }
@@ -1064,20 +1124,22 @@
 
     /** Soft distant reef seamounts and coral head silhouettes in deep teal. */
     _drawReefHorizon(surfaceY) {
+      const k = this._decorScaleX();
       noStroke();
       fill(12, 92, 118, 135);
       const mounts = [
         [20, 96, 210], [210, 74, 180], [420, 108, 240], [650, 82, 200], [820, 94, 180]
       ];
       for (const [mx, mh, mw] of mounts) {
-        rect(mx, surfaceY - mh, mw, mh, 28, 28, 0, 0);
+        rect(mx * k, surfaceY - mh, mw * k, mh, 28, 28, 0, 0);
       }
       // Distant branching/table coral silhouettes along reef crest.
       fill(8, 74, 98, 150);
       const tables = [
         [70, 112, 54], [280, 92, 46], [510, 124, 62], [735, 98, 50]
       ];
-      for (const [tx, tyOff, tw] of tables) {
+      for (const [tx0, tyOff, tw] of tables) {
+        const tx = tx0 * k;
         rect(tx + tw * 0.38, surfaceY - tyOff, tw * 0.24, tyOff);
         ellipse(tx + tw * 0.5, surfaceY - tyOff, tw, 14);
       }
@@ -1115,11 +1177,12 @@
         { x: 565, w: 76, h: 32, c: [148, 163, 184] },
         { x: 775, w: 104, h: 44, c: [100, 116, 139] }
       ];
+      const k = this._decorScaleX();
       stroke(26, 26, 26);
       strokeWeight(2);
       for (const r of rocks) {
         fill(r.c[0], r.c[1], r.c[2]);
-        rect(r.x, surfaceY - r.h, r.w, r.h, 8, 8, 0, 0);
+        rect(r.x * k, surfaceY - r.h, r.w, r.h, 8, 8, 0, 0);
       }
       noStroke();
     }
@@ -1168,9 +1231,10 @@
 
       // Soft warm sand dunes rolling across the cave floor horizon.
       fill(224, 168, 46, 175);
-      ellipse(180, surfaceY, 380, 64);
-      ellipse(520, surfaceY, 440, 52);
-      ellipse(830, surfaceY, 340, 68);
+      const k = this._decorScaleX();
+      ellipse(180 * k, surfaceY, 380 * k, 64);
+      ellipse(520 * k, surfaceY, 440 * k, 52);
+      ellipse(830 * k, surfaceY, 340 * k, 68);
 
       // Decorative limestone boulders resting on the surface.
       const rocks = [
@@ -1181,7 +1245,7 @@
       stroke(26, 26, 26);
       strokeWeight(2);
       fill(214, 211, 209);
-      for (const r of rocks) rect(r.x, surfaceY - r.h, r.w, r.h, 6, 6, 0, 0);
+      for (const r of rocks) rect(r.x * k, surfaceY - r.h, r.w, r.h, 6, 6, 0, 0);
       noStroke();
     }
 
@@ -1341,23 +1405,88 @@
     }
 
 
-    // --- Override serialization (diffs relative to biome default reset) ---
-    exportOverrides() {
-      const obstacles = [];
-      const nutrients = [];
-      const flows = [];
+    /**
+     * Merges matching grid cells into horizontal runs and axis-aligned rectangles.
+     * Single cells stay `[x, y, ...vals]` (v1-compatible); wider runs/rects append
+     * `x1` or `x1, y1` so contiguous regions stay compact in URL hashes.
+     */
+    _compactGridEntries(readCell) {
+      const rects = [];
+      let prevRow = new Map();
       for (let y = 0; y < this.rows; y++) {
-        for (let x = 0; x < this.cols; x++) {
-          const c = this.cells[this._idx(x, y)];
-          if (c.isObstacle) obstacles.push([x, y]);
-          if (c.flowX !== 0 || c.flowY !== 0) flows.push([x, y, c.flowX, c.flowY]);
-          // Saturated fertilizer pockets (deliberate user or experiment overrides).
-          // Rounded to 2 decimals to keep URL hash payloads compact.
-          if (c.nutrients >= 0.9 && !c.isObstacle) {
-            nutrients.push([x, y, Math.round(c.nutrients * 100) / 100]);
+        const curRow = new Map();
+        let x = 0;
+        while (x < this.cols) {
+          const item = readCell(x, y);
+          if (!item) { x++; continue; }
+          const x0 = x;
+          while (x + 1 < this.cols) {
+            const next = readCell(x + 1, y);
+            if (!next || next.key !== item.key) break;
+            x++;
+          }
+          const spanKey = `${x0}:${x}:${item.key}`;
+          const above = prevRow.get(spanKey);
+          if (above) {
+            above.y1 = y;
+            curRow.set(spanKey, above);
+            prevRow.delete(spanKey);
+          } else {
+            curRow.set(spanKey, { x0, y0: y, x1: x, y1: y, vals: item.vals });
+          }
+          x++;
+        }
+        for (const done of prevRow.values()) rects.push(done);
+        prevRow = curRow;
+      }
+      for (const done of prevRow.values()) rects.push(done);
+
+      return rects.map(({ x0, y0, x1, y1, vals }) => {
+        if (x0 === x1 && y0 === y1) return [x0, y0, ...vals];
+        if (y0 === y1) return [x0, y0, ...vals, x1];
+        return [x0, y0, ...vals, x1, y1];
+      });
+    }
+
+    /** Expands `[x, y, ...vals]`, `[x0, y, ...vals, x1]`, or `[x0, y0, ...vals, x1, y1]`. */
+    _expandGridEntries(entries, baseLen, applyCell) {
+      if (!Array.isArray(entries)) return;
+      for (const entry of entries) {
+        if (!Array.isArray(entry) || entry.length < baseLen) continue;
+        const x0 = entry[0];
+        const y0 = entry[1];
+        const vals = entry.slice(2, baseLen);
+        const x1 = entry.length >= baseLen + 1 ? entry[baseLen] : x0;
+        const y1 = entry.length >= baseLen + 2 ? entry[baseLen + 1] : y0;
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            applyCell(x, y, vals);
           }
         }
       }
+    }
+
+    // --- Override serialization (diffs relative to biome default reset) ---
+    exportOverrides() {
+      const WATER = CONFIG.SUBSTRATES.WATER;
+      const obstacles = this._compactGridEntries((x, y) => {
+        const c = this.cells[this._idx(x, y)];
+        return c.isObstacle ? { key: '1', vals: [] } : null;
+      });
+      const nutrients = this._compactGridEntries((x, y) => {
+        const c = this.cells[this._idx(x, y)];
+        if (!c._fertilized || c.nutrients < 0.9 || c.isObstacle) return null;
+        const n = Math.round(c.nutrients * 100) / 100;
+        return { key: String(n), vals: [n] };
+      });
+      const flows = this._compactGridEntries((x, y) => {
+        const c = this.cells[this._idx(x, y)];
+        const baseFx = (!c.isObstacle && c.substrateType === WATER) ? 0.4 : 0;
+        if (Math.abs(c.flowX - baseFx) <= 1e-4 && Math.abs(c.flowY) <= 1e-4) return null;
+        const fx = Math.round(c.flowX * 1000) / 1000;
+        const fy = Math.round(c.flowY * 1000) / 1000;
+        return { key: `${fx},${fy}`, vals: [fx, fy] };
+      });
       const out = {
         biomeId: this.biomeId,
         obstacles,
@@ -1378,9 +1507,9 @@
     importOverrides(data) {
       if (!data) return;
       if (data.biomeId && data.biomeId !== this.biomeId) this.reset(data.biomeId);
-      (data.obstacles || []).forEach(([x, y]) => this.paintObstacle(x, y, true));
-      (data.flows || []).forEach(([x, y, fx, fy]) => this.setFlowVector(x, y, fx, fy));
-      (data.nutrients || []).forEach(([x, y, n]) => this.setNutrients(x, y, n));
+      this._expandGridEntries(data.obstacles, 2, (x, y) => this.paintObstacle(x, y, true));
+      this._expandGridEntries(data.flows, 4, (x, y, [fx, fy]) => this.setFlowVector(x, y, fx, fy));
+      this._expandGridEntries(data.nutrients, 3, (x, y, [n]) => this.setNutrients(x, y, n));
       // Scenes without a `wind` field (all legacy payloads) load as calm air.
       if (Array.isArray(data.wind) && data.wind.length === 2) {
         this.setWindVector(data.wind[0], data.wind[1]);

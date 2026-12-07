@@ -17,6 +17,7 @@
 let _sql = null;             // Neon tagged-template client
 let _initialized = false;    // whether Neon client initialization was attempted
 let _schemaPromise = null;   // cached ensureSchema promise (once per cold start)
+let _scenesSchemaPromise = null; // cached ensureScenesSchema promise (once per cold start)
 let _testExecutor = null;    // injected SQL mock executor for tests
 
 /**
@@ -28,6 +29,7 @@ export function setSqlExecutorForTest(fn) {
   _testExecutor = typeof fn === 'function' ? fn : null;
   // Reset schema cache so ensureSchema runs cleanly against the injected mock.
   _schemaPromise = null;
+  _scenesSchemaPromise = null;
   _initialized = false;
   _sql = null;
 }
@@ -36,6 +38,7 @@ export function setSqlExecutorForTest(fn) {
 export function resetDbForTest() {
   _testExecutor = null;
   _schemaPromise = null;
+  _scenesSchemaPromise = null;
   _initialized = false;
   _sql = null;
 }
@@ -101,6 +104,29 @@ export function ensureSchema() {
   // Do not cache rejections so subsequent requests can retry.
   _schemaPromise.catch(() => { _schemaPromise = null; });
   return _schemaPromise;
+}
+
+/**
+ * Idempotently creates the `shared_scenes` table for unlisted short scene links (?s=).
+ * Kept separate from `ensureSchema()` so gallery table assumptions and tests stay untouched.
+ * @returns {Promise<void>}
+ */
+export function ensureScenesSchema() {
+  if (_scenesSchemaPromise) return _scenesSchemaPromise;
+  _scenesSchemaPromise = (async () => {
+    const sql = await getSql();
+    await sql`
+      CREATE TABLE IF NOT EXISTS shared_scenes (
+        id VARCHAR(16) PRIMARY KEY,
+        scene_hash VARCHAR(64) NOT NULL,
+        scene_data JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `;
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_scenes_hash ON shared_scenes (scene_hash)`;
+  })();
+  _scenesSchemaPromise.catch(() => { _scenesSchemaPromise = null; });
+  return _scenesSchemaPromise;
 }
 
 /** @returns {boolean} True if a database URL or test mock executor is configured. */

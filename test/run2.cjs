@@ -78,6 +78,128 @@ section('R2', 'Experimentos Prearmados y URL Scene');
   mark('R2', assert(fresh.envGrid.cells.some((c) => Math.abs(c.flowX - 0.85) < 0.01), 'restaura el vector de corriente'));
 
   mark('R2', assert(w.UIManager.decodeScene('@@no-base64@@') === null, 'decodeScene devuelve null ante hash corrupto'));
+
+  // --- Compact URL encoding & baseline diffing ---
+  mark('R2', assert(encoded.length < 700, `reef_current URL hash compacto (<700 chars, got ${encoded.length})`));
+
+  // Legacy plain base64url (sin prefijo z1.) sigue siendo decodificable.
+  const legacyB64 = Buffer.from(JSON.stringify(before), 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const legacyDecoded = w.UIManager.decodeScene(legacyB64);
+  mark('R2', assert(legacyDecoded && legacyDecoded.biomeId === 'CORAL_REEF', 'decodeScene mantiene retrocompatibilidad con hashes sin comprimir'));
+
+  // FOREST tras regeneración natural de nutrientes no debe exportar todo el subsuelo.
+  const forestEng = makeEngine('FOREST');
+  forestEng.sim.loadExperiment('canopy_competition');
+  for (let i = 0; i < 60; i++) forestEng.envGrid.update(1.0, { nutrientAvailability: 1.0 });
+  const forestExport = forestEng.sim.exportScene();
+  const forestHash = w.UIManager.encodeScene(forestExport);
+  mark('R2', assert(forestExport.environment.nutrients.length === 0,
+    `FOREST sin fertilizante manual no exporta nutrientes base (got ${forestExport.environment.nutrients.length})`));
+  mark('R2', assert(forestHash.length < 500,
+    `FOREST URL hash compacto (<500 chars, got ${forestHash.length})`));
+
+  // CORAL_REEF recién iniciado no debe exportar las 6912 celdas de corriente base.
+  const reefEng = makeEngine('CORAL_REEF');
+  const reefExport = reefEng.sim.exportScene();
+  mark('R2', assert(reefExport.environment.flows.length === 0,
+    `CORAL_REEF sin cambios no exporta flows base (got ${reefExport.environment.flows.length})`));
+
+  // --- Binary v2 codec (b2./z2.) + seed deduplication + customSpecies round-trip ---
+  const richScene = {
+    version: 1,
+    biomeId: 'ARID_CAVE',
+    environment: {
+      biomeId: 'ARID_CAVE',
+      obstacles: [[20, 48], [21, 48, 25], [30, 50, 32, 52]],
+      nutrients: [[45, 52, 1.0, 48, 59]],
+      flows: [[10, 10, 0.5, -0.25, 14, 12]],
+      lightDir: [0.35, 0.936],
+      wind: [0.4, -0.1]
+    },
+    seeds: [
+      { x: 205, y: 480, speciesId: 'arid_lichen' },
+      { x: 205, y: 480, speciesId: 'arid_lichen' }, // duplicate
+      { x: 425, y: 560, speciesId: 'custom_test1' }
+    ],
+    customSpecies: [{
+      id: 'custom_test1',
+      label: 'Cactus Espiral',
+      biomeId: 'ARID_CAVE',
+      isCustom: true,
+      axiom: 'X',
+      rules: { X: 'F[+X][-X]', F: 'FF' }
+    }]
+  };
+  const richHash = w.UIManager.encodeScene(richScene);
+  mark('R2', assert(richHash.startsWith('b2.') || richHash.startsWith('z2.'),
+    `encodeScene usa formato binario compacto para escenas (got ${richHash.slice(0, 6)})`));
+  const richBack = w.UIManager.decodeScene(richHash);
+  mark('R2', assert(
+    richBack &&
+    richBack.biomeId === 'ARID_CAVE' &&
+    richBack.environment.obstacles.length === 3 &&
+    richBack.environment.nutrients.length === 1 &&
+    richBack.environment.flows.length === 1 &&
+    Math.abs(richBack.environment.wind[0] - 0.4) < 0.002 &&
+    richBack.seeds.length === 3 &&
+    richBack.customSpecies.length === 1 &&
+    richBack.customSpecies[0].id === 'custom_test1',
+    'decodeScene reconstruye fielmente obstáculos, nutrientes, flujos, viento y customSpecies desde b2/z2'
+  ));
+
+  // Deduplicación de clics repetidos en BrushTool (evita acumular semillas sobre la misma celda)
+  const dupEng = makeEngine('FOREST');
+  const dupBrush = new dupEng.w.BrushTool({ envGrid: dupEng.envGrid, appState: dupEng.appState, simEngine: dupEng.sim });
+  dupEng.appState.activeTool = dupEng.w.CONFIG.TOOLS.SEED;
+  dupEng.appState.activeSpeciesId = 'forest_pioneer';
+  dupBrush.onPointerDown(255, 480);
+  dupBrush.onPointerDown(255, 480);
+  dupBrush.onPointerDown(255, 480);
+  dupEng.appState.activeSpeciesId = 'forest_canopy';
+  dupBrush.onPointerDown(645, 480);
+  const dupScene = dupEng.sim.exportScene();
+  const dupHash = dupEng.w.UIManager.encodeScene(dupScene);
+  mark('R2', assert(dupScene.seeds.length === 2,
+    `BrushTool evita duplicar semillas en misma celda/especie (got ${dupScene.seeds.length})`));
+  mark('R2', assert(dupHash.length < 100,
+    `escena simple en formato b2. es ultra-compacta (<100 chars, got ${dupHash.length})`));
+
+  // Reproducción fiel y determinista: orden cronológico (bornTick), poda, appParams y PRNG reset
+  const orig = makeEngine('FOREST');
+  // Simular actividad previa para desfasar el antiguo _plantSeq antes de resetear
+  orig.sim.spawnPlant(100, 480, 'forest_pioneer');
+  orig.sim.spawnPlant(120, 480, 'forest_canopy');
+  orig.sim.loadExperiment('canopy_competition');
+  runTicks(orig.sim, 50); // los árboles iniciales crecen y proyectan sombra
+  const lateShaded = orig.sim.spawnPlant(285, 480, 'forest_canopy'); // bajo sombra de la copa izquierda
+  const lateSunlit = orig.sim.spawnPlant(950, 480, 'forest_pioneer');
+  runTicks(orig.sim, 15);
+  orig.appState.tropismStrength = 0.85;
+  orig.sim.pruneAt(645, 360, 28);
+  runTicks(orig.sim, 25); // tickCount total = 90
+
+  const fidExport = orig.sim.exportScene();
+  const fidEncoded = orig.w.UIManager.encodeScene(fidExport);
+  const fidDecoded = orig.w.UIManager.decodeScene(fidEncoded);
+
+  const replay = makeEngine('CORAL_REEF');
+  replay.sim.importScene(fidDecoded);
+  const segsOrig = JSON.stringify(orig.sim.plants.map((p) => p.segments));
+  const segsReplay = JSON.stringify(replay.sim.plants.map((p) => p.segments));
+  mark('R2', assert(
+    replay.sim.metrics.plantCount === orig.sim.metrics.plantCount &&
+    replay.sim.metrics.tickCount === 90 &&
+    replay.appState.tropismStrength === 0.85 &&
+    replay.sim.metrics.totalSegments === orig.sim.metrics.totalSegments &&
+    segsOrig === segsReplay,
+    `replay cronológico reproduce exactamente la escena (${orig.sim.metrics.totalSegments} segmentos, ${replay.sim.metrics.totalSegments} en replay)`
+  ));
+  mark('R2', assert(
+    lateShaded.segments.length === replay.sim.plants[5].segments.length &&
+    lateSunlit.segments.length === replay.sim.plants[6].segments.length &&
+    lateShaded.segments.length < 15,
+    `semilla tardía bajo sombra mantiene dormancia en el replay (${lateShaded.segments.length} segs vs libre ${lateSunlit.segments.length})`
+  ));
 }
 
 // ---------------------------------------------------------------------------
@@ -194,8 +316,38 @@ section('R5', 'Render de Dormancia');
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n============================');
-console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
-console.log('Rúbrica (sesión 2):');
-for (const id of ['R2', 'R3', 'R4', 'R5']) console.log(`  ${id}: ${results[id] ? 'PASS' : 'FAIL'}`);
-process.exit(failed === 0 ? 0 : 1);
+// Async hybrid share flow verification + summary
+// ---------------------------------------------------------------------------
+(async () => {
+  const { w, appState, sim } = makeEngine('FOREST');
+  sim.spawnPlant(255, 480, 'forest_pioneer');
+  sim.spawnPlant(645, 480, 'forest_canopy');
+
+  const shareOnlineApi = new w.ApiClient('');
+  shareOnlineApi.isAvailable = true;
+  shareOnlineApi.dbConfigured = true;
+  shareOnlineApi.createSharedScene = async () => ({ ok: true, id: 'Short8Id' });
+  const uiOnline = new w.UIManager({ appState, simEngine: sim, apiClient: shareOnlineApi });
+  uiOnline.build();
+  uiOnline._copyToClipboard = () => {};
+  const urlOnline = await uiOnline._handleShareScene(uiOnline.refs.shareBtn);
+  mark('R2', assert(urlOnline.endsWith('?s=Short8Id'),
+    `flujo híbrido online genera ?s=<id> (${urlOnline})`));
+
+  const shareOfflineApi = new w.ApiClient('');
+  shareOfflineApi.isAvailable = true;
+  shareOfflineApi.dbConfigured = true;
+  shareOfflineApi.createSharedScene = async () => ({ ok: false, status: 503 });
+  const uiOffline = new w.UIManager({ appState, simEngine: sim, apiClient: shareOfflineApi });
+  uiOffline.build();
+  uiOffline._copyToClipboard = () => {};
+  const urlFallback = await uiOffline._handleShareScene(uiOffline.refs.shareBtn);
+  mark('R2', assert(urlFallback.includes('#scene=b2.') || urlFallback.includes('#scene=z2.'),
+    `flujo híbrido ante 503 hace fallback a binario compacto (${urlFallback})`));
+
+  console.log('\n============================');
+  console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
+  console.log('Rúbrica (sesión 2):');
+  for (const id of ['R2', 'R3', 'R4', 'R5']) console.log(`  ${id}: ${results[id] ? 'PASS' : 'FAIL'}`);
+  process.exit(failed === 0 ? 0 : 1);
+})().catch((e) => { console.error(e); process.exit(1); });

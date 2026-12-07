@@ -28,45 +28,50 @@ terrario-vivo/
 ├── api/                                  # @owner Ángel   | IMPLEMENTED            | Vercel Serverless Functions (Node.js 20 ESM; also run via dev-server.mjs)
 │   ├── health.js                         # @owner Ángel   | IMPLEMENTED            | GET /api/health — zero-DB health & feature capability probe
 │   ├── generate-species.js               # @owner Ángel   | IMPLEMENTED            | POST /api/generate-species — Gemini model chain / OpenAI + Zod guard
+│   ├── scenes.js                         # @owner Ángel   | IMPLEMENTED            | GET/POST /api/scenes — unlisted short ?s= links (SHA-256 deduplicated)
 │   ├── terrariums/
-│   │   ├── index.js                      # @owner Ángel   | IMPLEMENTED            | GET list (biome/limit) & POST create (rate-limited + Zod)
+│   │   ├── index.js                      # @owner Ángel   | IMPLEMENTED            | GET list (biome/limit/offset) & POST create (rate-limited + Zod)
 │   │   └── [id].js                       # @owner Ángel   | IMPLEMENTED            | GET /api/terrariums/:id — full scene payload fetch
 │   └── _lib/
-│       ├── db.js                         # @owner Ángel   | IMPLEMENTED            | Neon SQL client, cold-start ensureSchema() DDL & test mock hook
+│       ├── db.js                         # @owner Ángel   | IMPLEMENTED            | Neon SQL client, ensureSchema() & ensureScenesSchema() DDL + test mock
 │       ├── rateLimit.js                  # @owner Ángel   | IMPLEMENTED            | Fixed-window in-memory per-IP rate limiter (createRateLimiter/checkRateLimit)
-│       └── validators.js                 # @owner Ángel   | IMPLEMENTED            | Zod v1 contract schemas, LIMITS, sanitizeSpeciesPreset()
+│       └── validators.js                 # @owner Ángel   | IMPLEMENTED            | Zod v1 contract schemas, LIMITS, CreateSharedSceneSchema, sanitizeSpeciesPreset()
 ├── public/                               # Zero-build static frontend (served via scripts/dev-server.mjs & Vercel)
 │   ├── index.html                        # @owner Ángel   | IMPLEMENTED            | #canvas-root + #hud-root + strict 13-script <script defer> order
-│   ├── style.css                         # @owner Ariadna | RESPONSIVE REDESIGN    | Neo-Brutalist 600px aligned split HUD + quick bar (Farid leading responsive overhaul)
-│   ├── sketch.js                         # @owner Ángel   | IMPLEMENTED            | Centralized DI composition root, living first-run scene & p5 loop
+│   ├── style.css                         # @owner Ariadna | PIXEL HUD + RESPONSIVE | Neo-Brutalist core + official Pixel-Art Game HUD & 3-tier responsive layout (Farid)
+│   ├── sketch.js                         # @owner Ángel   | IMPLEMENTED            | DI composition root, Pixel HUD overlay, [F] fullscreen, ?s=/#scene= load & p5 loop
+│   ├── assets/                           # Pixel-Art HUD assets (Farid)
+│   │   ├── fonts/                        # Silkscreen-Regular.ttf, pixelify-sans-latin-*.woff2 + OFL licenses
+│   │   ├── icons/                        # 14 pixel icons (ctl_*, sp_*, tool_*)
+│   │   └── ui/                           # 13 9-slice wood/paper/slot/button textures + LICENSE.txt
 │   ├── lib/
 │   │   └── p5.min.js                     # @owner Ángel   | IMPLEMENTED            | Vendored p5.js v1.11.3 (offline-safe)
 │   └── src/
-│       ├── config.js                     # @owner Ángel   | IMPLEMENTED            | Recursively deep-frozen window.CONFIG safety limits (MAX_PLANT_AGE=180)
+│       ├── config.js                     # @owner Ángel   | IMPLEMENTED            | Recursively deep-frozen window.CONFIG (1440x600 / 144x60, MAX_PLANT_AGE=180)
 │       ├── core/
-│       │   ├── ApiClient.js              # @owner Ángel   | IMPLEMENTED            | AbortController fetch client with offline graceful degradation
-│       │   └── SimulationEngine.js       # @owner Ángel   | v3.2 IMPLEMENTED       | 6-step tick loop + _pumpRootNutrients + canopy shade + experiments
+│       │   ├── ApiClient.js              # @owner Ángel   | IMPLEMENTED            | AbortController fetch client (health, gallery, shared ?s= scenes, AI)
+│       │   └── SimulationEngine.js       # @owner Ángel   | v3.2+REPLAY            | 6-step tick loop + _pumpRootNutrients + canopy shade + chronological replay
 │       ├── environment/
-│       │   ├── EnvironmentGrid.js        # @owner Deivid  | v3.2 IMPLEMENTED       | 96x60 diffusion, ray-marching light, stepped gradients & deterministic terrain
-│       │   └── BrushTool.js              # @owner Deivid  | v3.2 IMPLEMENTED       | SEED, OBSTACLE (+ eraser), FERTILIZER, VECTOR, PRUNE & cursors
+│       │   ├── EnvironmentGrid.js        # @owner Deivid  | v3.2+COMPACT           | 144x60 diffusion, ray-marching light, _decorScaleX(), baseline-diff rect export
+│       │   └── BrushTool.js              # @owner Deivid  | v3.2 IMPLEMENTED       | SEED (click-deduped), OBSTACLE (+ eraser), FERTILIZER, VECTOR, PRUNE & cursors
 │       ├── lsystem/
 │       │   ├── Ecosystems.js             # @owner Nicolas | v3.2 IMPLEMENTED       | Pure-JSON catalog (3 biomes x 2 species) + customRegistry
-│       │   ├── LSystemEngine.js          # @owner Nicolas | v3.2 IMPLEMENTED       | Symbol-stream Open L-System ({F,X,+,-,[,],&}), differential tropisms & dormancy
-│       │   └── TurtleRenderer.js         # @owner Nicolas | v3.2 IMPLEMENTED       | Trait-aware botanical incremental 960x600 p5.Graphics + dormancy overlay
+│       │   ├── LSystemEngine.js          # @owner Nicolas | v3.2 IMPLEMENTED       | Symbol-stream Open L-System ({F,X,+,-,[,],&}), per-engine PRNG & dormancy
+│       │   └── TurtleRenderer.js         # @owner Nicolas | v3.2 IMPLEMENTED       | Trait-aware botanical incremental 1440x600 p5.Graphics + dormancy overlay
 │       └── ui/
 │           ├── AppState.js               # @owner Ariadna | IMPLEMENTED            | Reactive pub/sub state store with clamped setters
-│           ├── UIManager.js              # @owner Ariadna | v3.2 IMPLEMENTED       | 2-tab HUD, Quick Bar, shortcuts, tooltips, toasts, Probe, Gallery & AI modals
+│           ├── UIManager.js              # @owner Ariadna | v3.2+HYBRID            | 2-tab HUD, hybrid ?s=/#scene= (b2./z2./z1.), shortcuts, Probe, Gallery & AI modals
 │           └── ParticleSystem.js         # @owner Ariadna | IMPLEMENTED            | Strictly capped (300) FIFO pixel/bubble particle pool
-└── test/                                 # Headless Node.js verification suites (828 total checks)
+└── test/                                 # Headless Node.js verification suites (851 total checks)
     ├── harness.cjs                       # @owner Ángel   | IMPLEMENTED            | VM sandbox loader + mock p5.Graphics & minimal DOM
     ├── run.cjs                           # @owner Ángel   | IMPLEMENTED            | 20 checks: dual branching, shade awakening, tropisms, metrics
-    ├── run2.cjs                          # @owner Ángel   | IMPLEMENTED            | 535 checks: experiments, #scene= codec, inspector, particles, dormancy
-    ├── run_api.cjs                       # @owner Ángel   | IMPLEMENTED            | 35 checks: gallery CRUD, Zod, 503/429, thumbnails, ApiClient, modal
+    ├── run2.cjs                          # @owner Ángel   | IMPLEMENTED            | 548 checks: experiments, b2./z1. codecs, hybrid share, chronological replay, particles, dormancy
+    ├── run_api.cjs                       # @owner Ángel   | IMPLEMENTED            | 43 checks: gallery CRUD, /api/scenes dedup, Zod, 503/429, thumbnails, ApiClient, modal
     ├── run_ai.cjs                        # @owner Ángel   | IMPLEMENTED            | 56 checks: AI sanitizer, 400/405/429/503, custom round-trip, Cell Probe
     ├── verify_fixes.cjs                  # @owner Ángel   | IMPLEMENTED            | 7 checks: Gemini X-goog-api-key + fallback chain, ROCK-anchored lichen
     ├── verify_redesign.cjs               # @owner Ángel   | IMPLEMENTED            | 65 checks: v3.2 audit, grammar symbols, root pumping, botanical scale, UI & R6 integrity
-    ├── run_local_dev.cjs                 # @owner Ángel   | IMPLEMENTED            | 21 checks: .env.local precedence, traversal guard, local HTTP AI & gallery routing
-    └── benchmark_angel.cjs               # @owner Ángel   | IMPLEMENTED            | 89 checks: sun angle, diurnal, wind/canopy, pruning, eraser + obstacle counter, pointer mapping, CPU bench, paging
+    ├── run_local_dev.cjs                 # @owner Ángel   | IMPLEMENTED            | 23 checks: .env.local precedence, traversal guard, local HTTP AI, gallery & /api/scenes routing
+    └── benchmark_angel.cjs               # @owner Ángel   | IMPLEMENTED            | 89 checks: sun angle, diurnal, wind/canopy, pruning, eraser + obstacle counter, pointer mapping (1440x600), CPU bench, paging
 ```
 
 ---
@@ -134,7 +139,7 @@ flowchart TD
 ### Global Safety Caps (`CONFIG`) & Reactive State (`AppState`)
 
 - **Deep-Frozen `CONFIG` (`public/src/config.js`):**
-  - Canvas & Grid: `CANVAS_WIDTH = 960`, `CANVAS_HEIGHT = 600`, `CELL_SIZE = 10`, `GRID_COLS = 96`, `GRID_ROWS = 60`.
+  - Canvas & Grid: `CANVAS_WIDTH = 1440`, `CANVAS_HEIGHT = 600`, `CELL_SIZE = 10`, `GRID_COLS = 144`, `GRID_ROWS = 60` (`8,640` cells).
   - Fixed-step timing: `TICK_INTERVAL_SECONDS = 0.25`, `MAX_CATCH_UP_TICKS_PER_FRAME = 2`, `GRAVITY_X = 0.0`, `GRAVITY_Y = 1.0`.
   - Diurnal & interaction tuning: `DIURNAL = { DAY_SECONDS: 60, ANGLE_QUANTUM_DEG: 2, NIGHT_LIGHT_FLOOR: 0.35 }`, `CANOPY_RADIUS_CELLS = 2`, `PRUNE_RADIUS_PX = 18`.
   - Hard safety limits: `MAX_PLANTS = 50`, `MAX_MODULES_PER_PLANT = 1500`, `MAX_BRANCH_DEPTH = 8`, `MAX_ROOT_DEPTH = 4`, `MAX_SEGMENTS_PER_TICK = 100`, `MAX_PLANT_AGE = 180`, `MAX_PARTICLES = 300`.
@@ -204,7 +209,7 @@ sequenceDiagram
         SE->>PL: commitProposals({ accepted, rejected })
         opt accepted.length > 0
             SE->>TR: buildGeometry(plant, accepted)
-            Note right of TR: Incrementally draws trait-calibrated shapes<br/>onto cached 960x600 plantLayer
+            Note right of TR: Incrementally draws trait-calibrated shapes<br/>onto cached 1440x600 plantLayer
             loop For each non-root accepted segment
                 SE->>EG: addOpacity(x1, y1, x2, y2, min(1, segmentOpacity + width * 0.02))
                 opt castsFoliageCrown && p.depth >= 3
@@ -279,7 +284,7 @@ where $\operatorname{normAngle}(\phi) \in (-\pi, \pi]$.
 
 ### 4.3 2D Environmental Grid Physics (`EnvironmentGrid`)
 
-- **Grid Geometry:** `96 × 60 = 5,760` cells (`CELL_SIZE = 10px`), stored row-major at `index = cy * 96 + cx`. The substrate horizon begins at `soilStartRow = rows - 12 = 48` ($y = 480\text{px}$).
+- **Grid Geometry:** `144 × 60 = 8,640` cells (`CELL_SIZE = 10px`), stored row-major at `index = cy * 144 + cx`. The substrate horizon begins at `soilStartRow = rows - 12 = 48` ($y = 480\text{px}$).
 - **Initial State (`reset(biomeId)`):**
   - Substrate rows ($y \ge 48$): `isAnchorable = true`, initial light $0.1$, depth-graded nutrients $N_0(y) = 0.3 + 0.6 \cdot \frac{y - 48}{12}$.
   - `WATER` cells (`CORAL_REEF`, $y < 48$): initial horizontal current $(f_x, f_y) = (0.4, 0.0)$ and dissolved nutrients $N_0 = 0.2$.
@@ -313,7 +318,11 @@ where $\operatorname{normAngle}(\phi) \in (-\pi, \pi]$.
 - **Snapshot additions:** `snapshot.{lightAngleDeg, incidentLight, windX, windY}`; `readCell`/`readAtPixel` add `{ windX, windY, lightAngleDeg }`; `readCanopyDensity(px, py)` returns the mean `opacity` of the non-rock cells in the fixed $5 \times 5$ window (`CANOPY_RADIUS_CELLS = 2`), i.e. at most `25` cell reads and never a loop over plants.
 - **Pruning (`simEngine.pruneAt(px, py, r = 18)`):** hits every aerial segment whose distance to $(p_x, p_y)$ is $\le r + w/2$ (the seed collar segment is protected), then removes the descendant subtree by exact tip→origin connectivity (or delegates to `plant.pruneBranch(hits, { x, y, radius })`). Afterwards it rebuilds the opacity field from the remaining segments (`rebuildCanopyOpacity()`), runs one `recomputeLight()`, returns litter $\min(0.6, \sum 0.004 \max(1, w))$ split over the first substrate cell of 3 columns, and redraws once via `turtleRenderer.rebuildAll(plants)` (fallback: `clearLayer()` + `buildGeometry(plant, plant.segments)`).
 - **Rock eraser:** `paintObstacle(cx, cy, false)` restores the biome's original substrate for that row (AIR/WATER above row `48`, SOIL/SAND/REEF below, with `isAnchorable` and the neighboring water current); erasing a non-rock cell is a no-op.
-- **Hot-loop rewrite (bit-identical):** `update()` precomputes per-cell medium codes and drops per-cell array allocations; `recomputeLight()` precomputes the upstream columns once per sweep; `addOpacity()` walks Bresenham cells without allocating. `EnvironmentGrid` tracks a live `_obstacleCount` (`hasObstacles()`) so `_validateSegment` skips the per-segment obstacle raycast on rock-free scenes (identical verdict). On the `50`-tree benchmark the growth-phase average went from `8.4–9.1 ms` (main) to `~2.4–3.5 ms` and the steady-state average from `4.8–5.0 ms` to `~0.2–0.3 ms`, with the same `5,339` segments.
+- **Hot-loop rewrite (bit-identical):** `update()` precomputes per-cell medium codes and drops per-cell array allocations; `recomputeLight()` precomputes the upstream columns once per sweep; `addOpacity()` walks Bresenham cells without allocating. `EnvironmentGrid` tracks a live `_obstacleCount` (`hasObstacles()`) so `_validateSegment` skips the per-segment obstacle raycast on rock-free scenes (identical verdict). On the `50`-tree benchmark at `1440×600` (`6,555` segments) the growth-phase average averages `~2.4–3.9 ms` (`< 4 ms` cap is tight under CPU load due to `+50%` wider grid) and the steady-state average is `~0.2–0.5 ms`.
+- **Hybrid Short Links & Chronological Replay (`SimulationEngine`, `LSystemEngine`, `UIManager`, `EnvironmentGrid`):**
+  - `EnvironmentGrid.exportOverrides()` diffs `flows` against the biome baseline (`0.4, 0.0` on `WATER`), tracks manual fertilization (`_fertilized`) so natural soil regeneration does not bloat payloads, and merges contiguous cells into horizontal runs `[x0, y, ..., x1]` and rectangles `[x0, y0, ..., x1, y1]`.
+  - `UIManager.encodeScene()` selects the shortest URL-safe codec among `b2.` (binary v2), `z2.` (LZ77-compressed binary v2), `z1.` (LZ77-compressed JSON), and legacy plain Base64URL (`eyJ...`); `decodeScene()` decodes all four.
+  - `LSystemEngine` owns a per-engine `_plantSeq` (`resetSequence()` invoked by `SimulationEngine.reset()`), while `SimulationEngine` exports `bornTick`, `tickCount`, `appParams`, and mid-run `events` (prunes, brush strokes, vector/slider changes) so `importScene()` fast-forwards deterministically (up to `2,400` ticks) and calls `_rebuildPlantLayer()` once at the end.
 
 ---
 
@@ -321,17 +330,17 @@ where $\operatorname{normAngle}(\phi) \in (-\pi, \pi]$.
 
 ### 5.1 Request Flow, Local Node Runtime & Graceful Degradation
 
-Both local development (`scripts/dev-server.mjs` via `npm run dev`) and cloud production (Vercel Serverless Functions in `api/`) execute the **exact same ESM handlers**. Locally, `loadEnvFiles()` reads `.env` and `.env.local` (`process.env` > `.env.local` > `.env`), attaches `req.query` (`id` for `/api/terrariums/:id`), applies localhost CORS for `/api/*`, blocks static path traversal outside `public/`, and optionally supports `LOCAL_AI_MOCK=1` (`npm run dev:ai-mock`) for offline modal testing when API keys are omitted.
+Both local development (`scripts/dev-server.mjs` via `npm run dev`) and cloud production (Vercel Serverless Functions in `api/`) execute the **exact same ESM handlers**. Locally, `loadEnvFiles()` reads `.env` and `.env.local` (`process.env` > `.env.local` > `.env`), attaches `req.query` (`id` for `/api/terrariums/:id` and `/api/scenes?id=...`), applies localhost CORS for `/api/*`, blocks static path traversal outside `public/`, and optionally supports `LOCAL_AI_MOCK=1` (`npm run dev:ai-mock`) for offline modal testing when API keys are omitted.
 
 ```mermaid
 flowchart TD
     UI["Frontend Startup (sketch.js)"] --> PROBE["ApiClient.checkHealth()<br/>GET /api/health (2.5s timeout)"]
 
-    PROBE -- "Network Error / 404<br/>(Static Server Only)" --> OFFLINE["Offline Mode<br/>isAvailable = false<br/>Gallery & AI buttons disabled<br/>100% Simulation + JSON + #scene= Active"]
+    PROBE -- "Network Error / 404<br/>(Static Server Only)" --> OFFLINE["Offline Mode<br/>isAvailable = false<br/>Gallery & AI buttons disabled<br/>100% Simulation + JSON + #scene=b2. Active"]
 
     PROBE -- "200 OK<br/>(scripts/dev-server.mjs OR Vercel api/)" --> CHECK{"Inspect Flags"}
-    CHECK -- "dbConfigured: false" --> NODB["Gallery Buttons Disabled<br/>(Endpoints return HTTP 503)"]
-    CHECK -- "dbConfigured: true" --> DBOK["Community Gallery Enabled<br/>GET/POST /api/terrariums<br/>GET /api/terrariums/[id]"]
+    CHECK -- "dbConfigured: false" --> NODB["Gallery Buttons Disabled · Share Falls Back to #scene=b2.<br/>(DB endpoints return HTTP 503)"]
+    CHECK -- "dbConfigured: true" --> DBOK["Gallery & Short Links Enabled<br/>GET/POST /api/terrariums · GET /api/terrariums/[id]<br/>GET/POST /api/scenes (?s=)"]
 
     CHECK -- "features.aiSpecies: false" --> NOAI["AI Species Button Disabled<br/>(Endpoint returns HTTP 503)"]
     CHECK -- "features.aiSpecies: true" --> AIOK["AI Species Lab Enabled<br/>POST /api/generate-species"]
@@ -353,13 +362,15 @@ flowchart TD
 | `GET /api/terrariums` | [`api/terrariums/index.js`](../api/terrariums/index.js) | None | `?biome=ALL\|FOREST\|CORAL_REEF\|ARID_CAVE` (default `ALL`), `?limit=1..50` (default `24`), optional `?offset=0..10000` (default `0`) | `200`: `{ items: [{ id, title, author, biomeId, thumbnail, createdAt }], nextOffset }` *(omits `scene_data`; `nextOffset` is `null` on the last page; `Server-Timing: db;dur=<ms>` header)* | `405`, `500`, `503` (no `DATABASE_URL`) |
 | `POST /api/terrariums` | [`api/terrariums/index.js`](../api/terrariums/index.js) | `10 req / 60s` per IP | JSON body: `{ title, author?, biomeId, sceneData, thumbnail? }` validated by `CreateTerrariumSchema` | `201`: `{ id, title, author, biomeId, createdAt }` (`id = nanoid(10)`) | `400` (Zod details), `405`, `429` (`Retry-After`), `500`, `503` |
 | `GET /api/terrariums/[id]` | [`api/terrariums/[id].js`](../api/terrariums/%5Bid%5D.js) | None | Path param `id` matching `/^[A-Za-z0-9_-]{6,16}$/` | `200`: `{ id, title, author, biomeId, sceneData, thumbnail, createdAt }` | `400` (invalid ID), `404` (not found), `405`, `500`, `503` |
+| `POST /api/scenes` | [`api/scenes.js`](../api/scenes.js) | `20 req / 60s` per IP | JSON body: `{ sceneData }` validated by `CreateSharedSceneSchema` | `201`: `{ id, createdAt }` (`id = nanoid(8)`), or `200`: `{ id, createdAt, deduplicated: true }` on matching SHA-256 `scene_hash` | `400` (Zod details), `405`, `429` (`Retry-After`), `500`, `503` |
+| `GET /api/scenes` | [`api/scenes.js`](../api/scenes.js) | None | Query `?id=<id>` matching `/^[A-Za-z0-9_-]{6,16}$/` | `200` (`Cache-Control: public, max-age=3600`): `{ id, sceneData, createdAt }` | `400` (invalid ID), `404` (not found), `405`, `500`, `503` |
 | `POST /api/generate-species` | [`api/generate-species.js`](../api/generate-species.js) | `6 req / 60s` per IP | JSON body: `{ prompt, biomeId }` validated by `GenerateSpeciesSchema` | `200`: `{ species: { id: "custom_<6>", biomeId, ...SpeciesPreset } }` | `400`, `405`, `429` (`Retry-After`), `502` (LLM failure), `503` (no API keys) |
 
-> **Per-IP Rate Limiting (`api/_lib/rateLimit.js`):** Extracts client IP from `x-forwarded-for` (first hop), `x-real-ip`, or `req.socket.remoteAddress`, stores fixed-window counters in a module-scoped `Map` with opportunistic eviction above `5,000` entries, and exposes `resetRateLimitForTest()` for deterministic testing.
+> **Per-IP Rate Limiting (`api/_lib/rateLimit.js`):** Extracts client IP from `x-forwarded-for` (first hop), `x-real-ip`, or `req.socket.remoteAddress`, stores fixed-window counters in a module-scoped `Map` (`checkRateLimit` uses `rl:<ip>`, `createRateLimiter` creates isolated buckets) with opportunistic eviction above `5,000` entries, and exposes `resetRateLimitForTest()` for deterministic testing.
 
 ### 5.3 Neon PostgreSQL Schema (`api/_lib/db.js`)
 
-`ensureSchema()` caches its DDL promise per serverless cold start (clearing the cache on failure to allow retries) and executes idempotently:
+`ensureSchema()` and `ensureScenesSchema()` cache their DDL promises per serverless cold start (clearing on failure to allow retries) and execute idempotently:
 
 ```sql
 CREATE TABLE IF NOT EXISTS terrariums (
@@ -374,15 +385,24 @@ CREATE TABLE IF NOT EXISTS terrariums (
 
 CREATE INDEX IF NOT EXISTS idx_terrariums_created_at ON terrariums (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_terrariums_biome_id   ON terrariums (biome_id);
+
+CREATE TABLE IF NOT EXISTS shared_scenes (
+  id         VARCHAR(16)  PRIMARY KEY,
+  scene_hash VARCHAR(64)  NOT NULL,
+  scene_data JSONB        NOT NULL,
+  created_at TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_scenes_hash ON shared_scenes (scene_hash);
 ```
 
 ### 5.4 Zod v1 Contract Limits & AI Clamping Bounds (`api/_lib/validators.js`)
 
-**Terrarium Payload Limits (`LIMITS` & `CreateTerrariumSchema`):**
+**Terrarium & Shared Scene Payload Limits (`LIMITS`, `CreateTerrariumSchema`, `CreateSharedSceneSchema`):**
 - `title`: trimmed string, `1..60` chars.
 - `author`: optional trimmed string, max `40` chars, defaults to `'Anónimo'`.
 - `biomeId`: `'FOREST' | 'CORAL_REEF' | 'ARID_CAVE'`.
-- `sceneData`: `version: 1`, `seeds` array max `50`, `customSpecies` optional array max `16`, total UTF-8 JSON size `<= 35,840` bytes (`35 KB`).
+- `sceneData`: `version: 1`, `seeds` array max `50`, `customSpecies` optional array max `16`, `.passthrough()` allowing optional chronological replay fields (`tickCount`, `appParams`, `events`, `seeds[].bornTick`), total UTF-8 JSON size `<= 35,840` bytes (`35 KB`). `CreateSharedSceneSchema` validates `{ sceneData }` strictly.
 - `thumbnail`: optional `data:image/(webp|jpeg|png);base64,...`, UTF-8 byte length `<= 61,440` bytes (`60 KB`).
 - `prompt` (`GenerateSpeciesSchema`): trimmed string, `3..240` chars.
 

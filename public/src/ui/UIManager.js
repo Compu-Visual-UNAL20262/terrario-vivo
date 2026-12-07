@@ -30,6 +30,7 @@
       this._activeHudTab = 'control';
       this._tabSections = { control: [], grammar: [] };
       this._toastTimer = null;
+      this._shareCache = { sig: null, url: null };
       this._onKeyDown = (e) => this.handleKeyDown(e);
     }
 
@@ -106,6 +107,9 @@
         if (key === 'activeTool') this._syncToolButtons();
         if (key === 'showHeatmap') this._syncHeatmapControls();
         if (key === 'isPaused') this._syncPlayButtons();
+        if (this.refs.sliders && this.refs.sliders[key] && typeof this.refs.sliders[key]._syncVal === 'function') {
+          this.refs.sliders[key]._syncVal();
+        }
       });
 
       this._built = true;
@@ -924,6 +928,10 @@
         this.appState[prop] = parseFloat(input.value);
         val.textContent = Number(this.appState[prop]).toFixed(2);
       });
+      input._syncVal = () => {
+        input.value = String(this.appState[prop]);
+        val.textContent = Number(this.appState[prop]).toFixed(2);
+      };
       if (!this.refs.sliders) this.refs.sliders = {};
       this.refs.sliders[prop] = input;
       const hint = document.createElement('span');
@@ -971,17 +979,12 @@
         }
       });
 
-      // URL sharing: copies the current scene encoded into #scene=... to clipboard.
+      // URL sharing: prefers short backend link (?s=<id>) with offline binary fallback (#scene=...).
       const shareBtn = document.createElement('button');
       shareBtn.className = 'hud-btn positive';
       shareBtn.textContent = '🔗 Copiar enlace de escena';
-      shareBtn.addEventListener('click', () => {
-        const scene = this.simEngine.exportScene();
-        const encoded = UIManager.encodeScene(scene);
-        const base = (window.location.origin || '') + (window.location.pathname || '');
-        const url = `${base}#scene=${encoded}`;
-        this._copyToClipboard(url, shareBtn);
-      });
+      shareBtn.addEventListener('click', () => this._handleShareScene(shareBtn));
+      this.refs.shareBtn = shareBtn;
 
       // --- Community Gallery (Option A) ---
       const exploreBtn = document.createElement('button');
@@ -1034,8 +1037,8 @@
     }
 
     /** Copies text to clipboard and flashes brief button + toast feedback. */
-    _copyToClipboard(text, btn) {
-      const original = btn.textContent;
+    _copyToClipboard(text, btn, originalText = null, onFail = null) {
+      const original = originalText || btn.textContent;
       const done = () => {
         btn.textContent = '✅ ¡Copiado!';
         btn.classList.add('active');
@@ -1044,16 +1047,16 @@
       };
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(text).then(done).catch(() => this._fallbackCopy(text, done));
+          navigator.clipboard.writeText(text).then(done).catch(() => this._fallbackCopy(text, done, onFail));
         } else {
-          this._fallbackCopy(text, done);
+          this._fallbackCopy(text, done, onFail);
         }
       } catch {
-        this._fallbackCopy(text, done);
+        this._fallbackCopy(text, done, onFail);
       }
     }
 
-    _fallbackCopy(text, done) {
+    _fallbackCopy(text, done, onFail = null) {
       try {
         const ta = document.createElement('textarea');
         ta.value = text;
@@ -1061,12 +1064,96 @@
         ta.style.opacity = '0';
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand('copy');
+        const ok = document.execCommand('copy');
         document.body.removeChild(ta);
+        if (ok === false) throw new Error('execCommand copy returned false');
         done();
       } catch (e) {
         console.warn('No se pudo copiar el enlace:', e, text);
+        if (typeof onFail === 'function') onFail();
       }
+    }
+
+    /**
+     * Hybrid scene sharing:
+     *   1) Online + DB configured -> POST /api/scenes -> short `?s=<id>` (~41 chars).
+     *   2) Offline / 503 / network error -> compact `#scene=b2.<...>` fallback.
+     * Caches the last resolved URL by scene signature so repeated clicks stay instant.
+     */
+    async _handleShareScene(btn) {
+      const defaultLabel = '🔗 Copiar enlace de escena';
+      const scene = this.simEngine.exportScene();
+      const sig = UIManager.encodeScene(scene);
+      const base = (window.location.origin || '') + (window.location.pathname || '');
+      const fallbackUrl = `${base}#scene=${sig}`;
+
+      // Fast synchronous hit if the scene has not changed since the last share.
+      if (this._shareCache && this._shareCache.sig === sig && this._shareCache.url) {
+        this._copyToClipboard(this._shareCache.url, btn, defaultLabel);
+        return this._shareCache.url;
+      }
+
+      const canShorten = Boolean(
+        this.apiClient &&
+        this.apiClient.isAvailable &&
+        this.apiClient.dbConfigured &&
+        typeof this.apiClient.createSharedScene === 'function'
+      );
+
+      if (!canShorten) {
+        this._shareCache = { sig, url: fallbackUrl };
+        this._copyToClipboard(fallbackUrl, btn, defaultLabel);
+        return fallbackUrl;
+      }
+
+      btn.disabled = true;
+      btn.textContent = '⏳ Generando…';
+
+      const resolveUrl = async () => {
+        const res = await this.apiClient.createSharedScene(scene);
+        const finalUrl = (res && res.ok && res.id) ? `${base}?s=${res.id}` : fallbackUrl;
+        this._shareCache = { sig, url: finalUrl };
+        if (res && res.ok && res.id) {
+          try {
+            window.history.replaceState(null, '', `${window.location.pathname || '/'}?s=${res.id}`);
+          } catch { /* ignore in headless environments */ }
+        }
+        return finalUrl;
+      };
+
+      const urlPromise = resolveUrl();
+
+      // Try Safari-compatible deferred ClipboardItem first while still in click gesture.
+      let copiedViaItem = false;
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
+        try {
+          const item = new ClipboardItem({
+            'text/plain': urlPromise.then((u) => new Blob([u], { type: 'text/plain' }))
+          });
+          await navigator.clipboard.write([item]);
+          copiedViaItem = true;
+        } catch {
+          copiedViaItem = false;
+        }
+      }
+
+      const finalUrl = await urlPromise;
+      btn.disabled = false;
+
+      if (copiedViaItem) {
+        btn.textContent = '✅ ¡Copiado!';
+        btn.classList.add('active');
+        this.showToast('🔗 ¡Enlace corto copiado!', 'positive');
+        setTimeout(() => { btn.textContent = defaultLabel; btn.classList.remove('active'); }, 1400);
+        return finalUrl;
+      }
+
+      this._copyToClipboard(finalUrl, btn, defaultLabel, () => {
+        // Browser blocked async clipboard write: keep cached URL armed for a direct click.
+        btn.textContent = '📋 Pulsa para copiar';
+        this.showToast('Enlace listo — pulsa de nuevo para copiar', 'neutral');
+      });
+      return finalUrl;
     }
 
     // ================================================================
@@ -1367,35 +1454,422 @@
     }
 
     // --- URL hash scene codec (#scene=...) ---
-    /** Serializes a v1 scene object to URL-safe base64. */
-    static encodeScene(scene) {
-      const json = JSON.stringify(scene);
+    static _toBase64Url(bytes) {
       let b64;
       if (typeof btoa === 'function') {
-        // UTF-8 safe encoding before calling btoa.
-        b64 = btoa(unescape(encodeURIComponent(json)));
+        let bin = '';
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+        b64 = btoa(bin);
       } else if (typeof Buffer !== 'undefined') {
-        b64 = Buffer.from(json, 'utf8').toString('base64');
+        b64 = Buffer.from(bytes).toString('base64');
       } else {
         return '';
       }
       return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
-    /** Decodes a v1 scene from URL-safe base64 (returns null if malformed). */
+    static _fromBase64Url(str) {
+      let b64 = String(str).replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4) b64 += '=';
+      if (typeof atob === 'function') {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+      }
+      if (typeof Buffer !== 'undefined') {
+        return new Uint8Array(Buffer.from(b64, 'base64'));
+      }
+      return null;
+    }
+
+    static _utf8Encode(str) {
+      if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str);
+      const bin = unescape(encodeURIComponent(str));
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    static _utf8Decode(bytes) {
+      if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return decodeURIComponent(escape(bin));
+    }
+
+    /** Fast O(n) byte-level LZ77 compressor: literals (0x00..0x7f), matches (0x80..0xff + u16 dist). */
+    static _lzCompress(src) {
+      const n = src.length;
+      const out = [];
+      const head = new Map();
+      let litStart = 0;
+      const flushLit = (end) => {
+        let p = litStart;
+        while (p < end) {
+          const chunk = Math.min(128, end - p);
+          out.push(chunk - 1);
+          for (let k = 0; k < chunk; k++) out.push(src[p + k]);
+          p += chunk;
+        }
+      };
+      let i = 0;
+      while (i < n) {
+        let bestLen = 0;
+        let bestDist = 0;
+        if (i + 4 <= n) {
+          const key = (src[i] << 24) | (src[i + 1] << 16) | (src[i + 2] << 8) | src[i + 3];
+          const prev = head.get(key);
+          head.set(key, i);
+          if (prev !== undefined && i - prev <= 65535) {
+            const dist = i - prev;
+            const maxLen = Math.min(131, n - i);
+            let len = 4;
+            while (len < maxLen && src[prev + len] === src[i + len]) len++;
+            bestLen = len;
+            bestDist = dist;
+          }
+        }
+        if (bestLen >= 4) {
+          flushLit(i);
+          out.push(0x80 | (bestLen - 4));
+          out.push((bestDist >> 8) & 0xff, bestDist & 0xff);
+          for (let k = 1; k < bestLen && i + k + 4 <= n; k++) {
+            const j = i + k;
+            const key = (src[j] << 24) | (src[j + 1] << 16) | (src[j + 2] << 8) | src[j + 3];
+            head.set(key, j);
+          }
+          i += bestLen;
+          litStart = i;
+        } else {
+          i++;
+        }
+      }
+      flushLit(n);
+      return new Uint8Array(out);
+    }
+
+    static _lzDecompress(src) {
+      const out = [];
+      let i = 0;
+      while (i < src.length) {
+        const ctrl = src[i++];
+        if (ctrl < 0x80) {
+          const len = ctrl + 1;
+          if (i + len > src.length) throw new Error('truncated literal');
+          for (let k = 0; k < len; k++) out.push(src[i++]);
+        } else {
+          if (i + 2 > src.length) throw new Error('truncated match');
+          const len = (ctrl & 0x7f) + 4;
+          const dist = (src[i] << 8) | src[i + 1];
+          i += 2;
+          if (dist <= 0 || dist > out.length) throw new Error('invalid distance');
+          for (let k = 0; k < len; k++) out.push(out[out.length - dist]);
+        }
+      }
+      return new Uint8Array(out);
+    }
+
+    /** Packs a v1 scene into compact binary bytes (returns null if outside schema). */
+    static _encodeBinaryV2(scene) {
+      if (!scene || scene.version !== 1) return null;
+      const BIOMES = ['FOREST', 'CORAL_REEF', 'ARID_CAVE'];
+      const SPECIES = [
+        'forest_pioneer', 'forest_canopy',
+        'coral_fan', 'coral_branch',
+        'arid_cactus', 'arid_lichen'
+      ];
+      const biomeIdx = BIOMES.indexOf(scene.biomeId);
+      if (biomeIdx < 0) return null;
+
+      const env = scene.environment || {};
+      if (env.biomeId && env.biomeId !== scene.biomeId) return null;
+
+      const obstacles = Array.isArray(env.obstacles) ? env.obstacles : [];
+      const nutrients = Array.isArray(env.nutrients) ? env.nutrients : [];
+      const flows = Array.isArray(env.flows) ? env.flows : [];
+      const ld = Array.isArray(env.lightDir) && env.lightDir.length === 2 ? env.lightDir : [0, 1];
+      const hasLight = Math.abs(ld[0]) > 1e-4 || Math.abs(ld[1] - 1) > 1e-4;
+      const wd = Array.isArray(env.wind) && env.wind.length === 2 ? env.wind : [0, 0];
+      const hasWind = Math.abs(wd[0]) > 1e-4 || Math.abs(wd[1]) > 1e-4;
+      const custom = Array.isArray(scene.customSpecies) ? scene.customSpecies : [];
+      const seeds = Array.isArray(scene.seeds) ? scene.seeds : [];
+      const tickCount = scene.tickCount > 0 ? Math.trunc(scene.tickCount) : 0;
+      const appParams = scene.appParams && typeof scene.appParams === 'object' ? scene.appParams : null;
+      const events = Array.isArray(scene.events) && scene.events.length ? scene.events : null;
+      const hasBornTicks = seeds.some((s) => s && s.bornTick > 0);
+
+      const out = [];
+      const writeVarUint = (v) => {
+        let n = v >>> 0;
+        while (n >= 0x80) { out.push((n & 0x7f) | 0x80); n >>>= 7; }
+        out.push(n);
+      };
+      const writeInt16 = (v) => {
+        const s = Math.max(-32768, Math.min(32767, Math.round(v)));
+        out.push((s >> 8) & 0xff, s & 0xff);
+      };
+      const isNonNegInt = (v) => Number.isInteger(v) && v >= 0;
+
+      const flags =
+        biomeIdx |
+        (hasLight ? 4 : 0) |
+        (hasWind ? 8 : 0) |
+        (obstacles.length ? 16 : 0) |
+        (nutrients.length ? 32 : 0) |
+        (flows.length ? 64 : 0) |
+        (custom.length ? 128 : 0);
+      const metaFlags =
+        (tickCount > 0 ? 1 : 0) |
+        (appParams ? 2 : 0) |
+        (hasBornTicks ? 4 : 0) |
+        (events ? 8 : 0);
+      out.push(flags, metaFlags);
+
+      if (tickCount > 0) writeVarUint(tickCount);
+      if (appParams) {
+        out.push((appParams.diurnalEnabled ? 1 : 0) | (appParams.isPaused ? 2 : 0));
+        writeVarUint(Math.max(0, Math.round((appParams.tropismStrength ?? 0.5) * 1000)));
+        writeVarUint(Math.max(0, Math.round((appParams.nutrientAvailability ?? 0.7) * 1000)));
+        writeVarUint(Math.max(0, Math.round((appParams.growthSpeed ?? 1.0) * 1000)));
+        writeVarUint(Math.max(0, Math.round((appParams.diurnalSpeed ?? 1.0) * 1000)));
+        writeVarUint(Math.max(0, Math.round((appParams.solarTime ?? 0.25) * 10000)));
+      }
+
+      if (hasLight) { writeInt16(ld[0] * 1000); writeInt16(ld[1] * 1000); }
+      if (hasWind) { writeInt16(wd[0] * 1000); writeInt16(wd[1] * 1000); }
+
+      if (custom.length) {
+        const cBytes = UIManager._utf8Encode(JSON.stringify(custom));
+        writeVarUint(cBytes.length);
+        for (let i = 0; i < cBytes.length; i++) out.push(cBytes[i]);
+      }
+
+      const writeGridList = (list, baseLen, writePayload) => {
+        writeVarUint(list.length);
+        for (const e of list) {
+          if (!Array.isArray(e) || e.length < baseLen || e.length > baseLen + 2) return false;
+          const kind = e.length - baseLen;
+          if (!isNonNegInt(e[0]) || !isNonNegInt(e[1])) return false;
+          if (kind >= 1 && !isNonNegInt(e[baseLen])) return false;
+          if (kind >= 2 && !isNonNegInt(e[baseLen + 1])) return false;
+          out.push(kind);
+          writeVarUint(e[0]);
+          writeVarUint(e[1]);
+          writePayload(e);
+          if (kind >= 1) writeVarUint(e[baseLen]);
+          if (kind >= 2) writeVarUint(e[baseLen + 1]);
+        }
+        return true;
+      };
+
+      if (obstacles.length && !writeGridList(obstacles, 2, () => {})) return null;
+      if (nutrients.length && !writeGridList(nutrients, 3, (e) => {
+        out.push(Math.max(0, Math.min(100, Math.round(e[2] * 100))));
+      })) return null;
+      if (flows.length && !writeGridList(flows, 4, (e) => {
+        writeInt16(e[2] * 1000);
+        writeInt16(e[3] * 1000);
+      })) return null;
+
+      const customIdx = new Map();
+      custom.forEach((sp, idx) => { if (sp && sp.id) customIdx.set(sp.id, idx); });
+
+      writeVarUint(seeds.length);
+      for (const s of seeds) {
+        if (!s || typeof s !== 'object') return null;
+        const sx = Math.round(s.x);
+        const sy = Math.round(s.y);
+        if (!isNonNegInt(sx) || !isNonNegInt(sy)) return null;
+        const nativeIdx = SPECIES.indexOf(s.speciesId);
+        if (nativeIdx >= 0) {
+          out.push(nativeIdx);
+        } else if (customIdx.has(s.speciesId) && customIdx.get(s.speciesId) <= 248) {
+          out.push(6 + customIdx.get(s.speciesId));
+        } else {
+          out.push(255);
+          const idBytes = UIManager._utf8Encode(String(s.speciesId || ''));
+          writeVarUint(idBytes.length);
+          for (let i = 0; i < idBytes.length; i++) out.push(idBytes[i]);
+        }
+        writeVarUint(sx);
+        writeVarUint(sy);
+        if (hasBornTicks) writeVarUint(s.bornTick > 0 ? Math.trunc(s.bornTick) : 0);
+      }
+      if (events) {
+        const eBytes = UIManager._utf8Encode(JSON.stringify(events));
+        writeVarUint(eBytes.length);
+        for (let i = 0; i < eBytes.length; i++) out.push(eBytes[i]);
+      }
+      return new Uint8Array(out);
+    }
+
+    /** Unpacks compact binary bytes into a v1 scene object. */
+    static _decodeBinaryV2(src) {
+      const BIOMES = ['FOREST', 'CORAL_REEF', 'ARID_CAVE'];
+      const SPECIES = [
+        'forest_pioneer', 'forest_canopy',
+        'coral_fan', 'coral_branch',
+        'arid_cactus', 'arid_lichen'
+      ];
+      let p = 0;
+      const need = (k) => { if (p + k > src.length) throw new Error('truncated binary scene'); };
+      const readByte = () => { need(1); return src[p++]; };
+      const readVarUint = () => {
+        let val = 0, shift = 0;
+        while (true) {
+          const b = readByte();
+          val |= (b & 0x7f) << shift;
+          if ((b & 0x80) === 0) return val >>> 0;
+          shift += 7;
+          if (shift > 28) throw new Error('varuint overflow');
+        }
+      };
+      const readInt16 = () => {
+        need(2);
+        const u = (src[p++] << 8) | src[p++];
+        return (u << 16) >> 16;
+      };
+
+      const flags = readByte();
+      const metaFlags = readByte();
+      const biomeId = BIOMES[flags & 3];
+      if (!biomeId) throw new Error('invalid biome');
+      const hasLight = Boolean(flags & 4);
+      const hasWind = Boolean(flags & 8);
+      const hasObs = Boolean(flags & 16);
+      const hasNutr = Boolean(flags & 32);
+      const hasFlows = Boolean(flags & 64);
+      const hasCustom = Boolean(flags & 128);
+
+      const hasTickCount = Boolean(metaFlags & 1);
+      const hasAppParams = Boolean(metaFlags & 2);
+      const hasBornTicks = Boolean(metaFlags & 4);
+      const hasEvents = Boolean(metaFlags & 8);
+
+      const tickCount = hasTickCount ? readVarUint() : 0;
+      let appParams = null;
+      if (hasAppParams) {
+        const pFlags = readByte();
+        appParams = {
+          diurnalEnabled: Boolean(pFlags & 1),
+          isPaused: Boolean(pFlags & 2),
+          tropismStrength: readVarUint() / 1000,
+          nutrientAvailability: readVarUint() / 1000,
+          growthSpeed: readVarUint() / 1000,
+          diurnalSpeed: readVarUint() / 1000,
+          solarTime: readVarUint() / 10000
+        };
+      }
+
+      const lightDir = hasLight ? [readInt16() / 1000, readInt16() / 1000] : [0, 1];
+      const wind = hasWind ? [readInt16() / 1000, readInt16() / 1000] : null;
+
+      let customSpecies = [];
+      if (hasCustom) {
+        const len = readVarUint();
+        need(len);
+        customSpecies = JSON.parse(UIManager._utf8Decode(src.subarray(p, p + len)));
+        p += len;
+      }
+
+      const readGridList = (readPayload) => {
+        const count = readVarUint();
+        const list = [];
+        for (let i = 0; i < count; i++) {
+          const kind = readByte();
+          const x0 = readVarUint();
+          const y0 = readVarUint();
+          const payload = readPayload();
+          const entry = [x0, y0, ...payload];
+          if (kind >= 1) entry.push(readVarUint());
+          if (kind >= 2) entry.push(readVarUint());
+          list.push(entry);
+        }
+        return list;
+      };
+
+      const obstacles = hasObs ? readGridList(() => []) : [];
+      const nutrients = hasNutr ? readGridList(() => [readByte() / 100]) : [];
+      const flows = hasFlows ? readGridList(() => [readInt16() / 1000, readInt16() / 1000]) : [];
+
+      const seedCount = readVarUint();
+      const seeds = [];
+      for (let i = 0; i < seedCount; i++) {
+        const code = readByte();
+        let speciesId;
+        if (code < SPECIES.length) {
+          speciesId = SPECIES[code];
+        } else if (code !== 255) {
+          const sp = customSpecies[code - 6];
+          speciesId = sp ? sp.id : '';
+        } else {
+          const len = readVarUint();
+          need(len);
+          speciesId = UIManager._utf8Decode(src.subarray(p, p + len));
+          p += len;
+        }
+        const x = readVarUint();
+        const y = readVarUint();
+        const seed = { x, y, speciesId };
+        if (hasBornTicks) {
+          const bt = readVarUint();
+          if (bt > 0) seed.bornTick = bt;
+        }
+        seeds.push(seed);
+      }
+
+      let events = null;
+      if (hasEvents) {
+        const len = readVarUint();
+        need(len);
+        events = JSON.parse(UIManager._utf8Decode(src.subarray(p, p + len)));
+        p += len;
+      }
+
+      const environment = { biomeId, obstacles, nutrients, flows, lightDir };
+      if (wind) environment.wind = wind;
+      const out = { version: 1, biomeId, environment, seeds, customSpecies };
+      if (tickCount > 0) out.tickCount = tickCount;
+      if (appParams) out.appParams = appParams;
+      if (events) out.events = events;
+      return out;
+    }
+
+    /** Serializes a v1 scene object using the shortest URL-safe format (`b2.`, `z2.`, `z1.`, or plain). */
+    static encodeScene(scene) {
+      const raw = UIManager._utf8Encode(JSON.stringify(scene));
+      const plain = UIManager._toBase64Url(raw);
+      if (!plain) return '';
+      const candidates = [plain, 'z1.' + UIManager._toBase64Url(UIManager._lzCompress(raw))];
+      const bin = UIManager._encodeBinaryV2(scene);
+      if (bin) {
+        candidates.push('b2.' + UIManager._toBase64Url(bin));
+        candidates.push('z2.' + UIManager._toBase64Url(UIManager._lzCompress(bin)));
+      }
+      let best = candidates[0];
+      for (let i = 1; i < candidates.length; i++) {
+        if (candidates[i].length < best.length) best = candidates[i];
+      }
+      return best;
+    }
+
+    /** Decodes a v1 scene from URL-safe base64 (`b2.`, `z2.`, `z1.`, or legacy plain). */
     static decodeScene(encoded) {
       try {
-        let b64 = String(encoded).replace(/-/g, '+').replace(/_/g, '/');
-        while (b64.length % 4) b64 += '=';
-        let json;
-        if (typeof atob === 'function') {
-          json = decodeURIComponent(escape(atob(b64)));
-        } else if (typeof Buffer !== 'undefined') {
-          json = Buffer.from(b64, 'base64').toString('utf8');
-        } else {
-          return null;
+        const s = String(encoded);
+        if (s.startsWith('b2.') || s.startsWith('z2.')) {
+          const raw = UIManager._fromBase64Url(s.slice(3));
+          if (!raw) return null;
+          const bin = s.startsWith('z2.') ? UIManager._lzDecompress(raw) : raw;
+          const scene = UIManager._decodeBinaryV2(bin);
+          return (scene && scene.version === 1) ? scene : null;
         }
-        const scene = JSON.parse(json);
+        const isCompressed = s.startsWith('z1.');
+        const bytes = UIManager._fromBase64Url(isCompressed ? s.slice(3) : s);
+        if (!bytes) return null;
+        const jsonBytes = isCompressed ? UIManager._lzDecompress(bytes) : bytes;
+        const scene = JSON.parse(UIManager._utf8Decode(jsonBytes));
         return (scene && scene.version === 1) ? scene : null;
       } catch (e) {
         console.warn('[UIManager] hash de escena inválido:', e);
