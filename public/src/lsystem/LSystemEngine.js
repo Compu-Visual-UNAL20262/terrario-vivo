@@ -120,6 +120,8 @@
 
       // Shared energy reserve; recharged by continuous root uptake + photosynthesis.
       this.energy = 0.65;
+      this.auxinSignal = 1;
+      this._auxinInhibitedBudCount = 0;
 
       // Effective depth caps (strictly bounded by CONFIG safety limits).
       this.maxBranchDepth = Math.min(
@@ -152,7 +154,10 @@
           droop: 0,
           side: this._rand() < 0.5 ? 1 : -1,
           depth: 0,
+          branchOrder: 0,
           kind: 'shoot',
+          isLeader: true,
+          auxinSignal: 1,
           state: 'ACTIVE',
           cooldown: 0,
           ops: this._compileInitialTape(this._grammar.axiom),
@@ -168,7 +173,9 @@
           droop: 0,
           side: 1,
           depth: 0,
+          branchOrder: 0,
           kind: 'root',
+          auxinSignal: 0,
           state: 'ACTIVE',
           cooldown: 0,
           ops: null,
@@ -201,6 +208,57 @@
     get activeApexCount() {
       if (!this.growing) return 0;
       return this.apices.filter((a) => a.state === 'ACTIVE').length;
+    }
+
+    /** Refreshes auxin levels and releases axillary buds when no leader is active. */
+    _refreshAuxinDominance() {
+      const leaderActive = this.apices.some((apex) =>
+        apex.kind === 'shoot' &&
+        apex.isLeader &&
+        apex.state === 'ACTIVE' &&
+        apex.depth < this.maxBranchDepth
+      );
+      this.auxinSignal = leaderActive ? 1 : 0;
+
+      if (leaderActive) return;
+      this._auxinInhibitedBudCount = 0;
+      for (const apex of this.apices) {
+        if (apex.auxinSuppressed && !leaderActive) {
+          apex.auxinSuppressed = false;
+          apex.state = 'ACTIVE';
+          apex.cooldown = Math.min(apex.cooldown || 0, 1);
+          this.tickEvents.push({ type: 'awake', apex: apex.id, reason: 'auxin' });
+        }
+      }
+    }
+
+    /** Creates an axillary shoot bud with branch-order auxin decay. */
+    _createAxillaryApex(parent, branch, x, y, depth, parentSegId, id, headingOffset) {
+      const branchOrder = Math.max(0, Number(parent.branchOrder) || 0) + 1;
+      const auxinSignal = this.auxinSignal * Math.exp(-0.68 * branchOrder);
+      const auxinEligible = branchOrder >= 2 && auxinSignal >= 0.18;
+      const auxinSuppressed = auxinEligible && this._auxinInhibitedBudCount === 0;
+      if (auxinSuppressed) this._auxinInhibitedBudCount += 1;
+
+      return {
+        id,
+        x,
+        y,
+        parentSegId,
+        heading: normAngle(branch.heading + headingOffset),
+        droop: branch.droop,
+        side: branch.side,
+        depth,
+        branchOrder,
+        kind: 'shoot',
+        isLeader: false,
+        auxinSignal,
+        auxinSuppressed,
+        state: auxinSuppressed ? 'INHIBITED' : 'ACTIVE',
+        cooldown: Math.max(0, (this.preset.growthIntervalTicks || 1) - 1),
+        ops: this._compileInitialTape(branch.sub),
+        pc: 0
+      };
     }
 
     // ------------------------------------------------------------------
@@ -515,6 +573,7 @@
       const minLight = preset.minLight ?? 0.15;
       const branchProb = preset.branchProb ?? 0.5;
 
+      this._refreshAuxinDominance();
       // Wake lateral/root buds on mature plants if strong environmental shift occurs.
       this._maybeReawaken(envSnapshot);
 
@@ -524,6 +583,8 @@
       for (const apex of this.apices) {
         const isRoot = apex.kind === 'root';
         const maxDepth = isRoot ? this.maxRootDepth : this.maxBranchDepth;
+
+        if (apex.auxinSuppressed) continue;
 
         // Exhausted apex: mark for cleanup on commit.
         if (apex.depth >= maxDepth) {
@@ -711,6 +772,7 @@
 
       // Prune apices that discovered they had no remaining grammar steps.
       this.apices = this.apices.filter((a) => Number.isFinite(a.depth));
+      this._refreshAuxinDominance();
 
       this._lastProposals = proposals.slice(0, CONFIG.MAX_SEGMENTS_PER_TICK);
       if (this._lastProposals.length === 0 && this.apices.length === 0) {
@@ -962,7 +1024,9 @@
                 droop: 0,
                 side: sign,
                 depth: apex.depth,
+                branchOrder: apex.branchOrder || 0,
                 kind: 'root',
+                auxinSignal: 0,
                 state: 'ACTIVE',
                 cooldown: interval - 1,
                 ops: null,
@@ -986,42 +1050,20 @@
             for (let i = 0; i < gp.preBranches.length; i++) {
               if (this.moduleCount + newApices.length >= CONFIG.MAX_MODULES_PER_PLANT) break;
               const b = gp.preBranches[i];
-              newApices.push({
-                id: `${apex.id}[${i}`,
-                x: originX,
-                y: originY,
-                parentSegId: apex._lastSegmentId || null,
-                heading: normAngle(b.heading + gp.tropismDelta * 0.35),
-                droop: b.droop,
-                side: b.side,
-                depth: Math.max(0, apex.depth - 1),
-                kind: 'shoot',
-                state: 'ACTIVE',
-                cooldown: interval - 1,
-                ops: this._compileInitialTape(b.sub),
-                pc: 0
-              });
+              newApices.push(this._createAxillaryApex(
+                apex, b, originX, originY, Math.max(0, apex.depth - 1),
+                apex._lastSegmentId || null, `${apex.id}[${i}`, gp.tropismDelta * 0.35
+              ));
               spawnedAny = true;
             }
             // Spawn post-segment `[ ... ]` branches anchored at `(x2, y2)`.
             for (let i = 0; i < gp.postBranches.length; i++) {
               if (this.moduleCount + newApices.length >= CONFIG.MAX_MODULES_PER_PLANT) break;
               const b = gp.postBranches[i];
-              newApices.push({
-                id: `${apex.id}[${i}`,
-                x: p.x2,
-                y: p.y2,
-                parentSegId: p._segmentId || null,
-                heading: normAngle(b.heading + gp.tropismDelta * 0.5),
-                droop: b.droop,
-                side: b.side,
-                depth: apex.depth,
-                kind: 'shoot',
-                state: 'ACTIVE',
-                cooldown: interval - 1,
-                ops: this._compileInitialTape(b.sub),
-                pc: 0
-              });
+              newApices.push(this._createAxillaryApex(
+                apex, b, p.x2, p.y2, apex.depth,
+                p._segmentId || null, `${apex.id}[${i}`, gp.tropismDelta * 0.5
+              ));
               spawnedAny = true;
             }
 
@@ -1069,6 +1111,7 @@
 
       // Prune blocked or completed apices.
       this.apices = this.apices.filter((a) => Number.isFinite(a.depth));
+      this._refreshAuxinDominance();
       if (this.apices.length === 0) {
         this.growing = false;
         this.tickEvents.push({ type: 'matured', plant: this.id });
@@ -1155,6 +1198,7 @@
         const dy = apex.y - cy;
         return apex.x === this.x && apex.y === this.y || dx * dx + dy * dy > r2;
       });
+      this._refreshAuxinDominance();
 
       const cutBoundary = [];
       for (const s of kept) {

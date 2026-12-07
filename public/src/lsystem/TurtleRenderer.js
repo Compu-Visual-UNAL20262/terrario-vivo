@@ -460,7 +460,7 @@
     /**
      * Blits the cached plant buffer onto the main canvas and overlays DYNAMIC
      * indicators (never burned into `plantLayer`) for aerial/marine apices in
-     * `DORMANT` state.
+     * `DORMANT` or auxin-inhibited `INHIBITED` state.
      * @param {object[]} [plants] List of living PlantInstance objects.
      */
     drawAll(plants) {
@@ -473,11 +473,11 @@
         if (!plant || !plant.alive || !plant.apices) continue;
         for (const apex of plant.apices) {
           if (apex.kind === 'root') continue;
-          if (apex.state !== 'DORMANT') continue;
+          if (apex.state !== 'DORMANT' && apex.state !== 'INHIBITED') continue;
           stroke(EDGE);
           strokeWeight(1.5);
-          fill('#facc15');
-          circle(apex.x, apex.y, 5.0);
+          fill(apex.state === 'INHIBITED' ? '#a78bfa' : '#facc15');
+          circle(apex.x, apex.y, apex.state === 'INHIBITED' ? 7.0 : 5.0);
         }
       }
       pop();

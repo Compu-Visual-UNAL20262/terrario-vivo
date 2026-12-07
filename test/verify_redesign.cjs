@@ -209,6 +209,24 @@ console.log('\n[R2] L-System Grammatical Authenticity');
 // ---------------------------------------------------------------------------
 console.log('\n[R3] Energy Economy, Root Pumping & Real Botanical Scale');
 {
+  // Auxin inhibits lateral axillary buds while the leader
+  // remains active, then releases them when that leader stalls.
+  const auxinSim = makeSim('FOREST');
+  const auxinTree = auxinSim.sim.spawnPlant(480, 300, 'forest_canopy');
+  runTicks(auxinSim.sim, 5);
+  const leader = auxinTree.apices.find((a) => a.isLeader && a.kind === 'shoot');
+  const inhibitedBuds = auxinTree.apices.filter((a) => a.auxinSuppressed);
+  assert(Boolean(leader && leader.state === 'ACTIVE') && inhibitedBuds.length > 0,
+    `active leader suppresses lateral buds with auxin (${inhibitedBuds.length} inhibited)`, 'R3');
+  assert(inhibitedBuds.every((a) => a.state === 'INHIBITED' && a.auxinSignal < auxinTree.auxinSignal),
+    'auxin signal decays across branch orders and marks suppressed buds separately', 'R3');
+  if (leader && inhibitedBuds.length) {
+    leader.state = 'DORMANT';
+    auxinTree._refreshAuxinDominance();
+    assert(inhibitedBuds.every((a) => !a.auxinSuppressed && a.state === 'ACTIVE'),
+      'auxin-inhibited buds reactivate when the leader stalls', 'R3');
+  }
+
   // 1. forest_canopy scale & sustainable energy in healthy soil
   const { sim, envGrid } = makeSim('FOREST');
   const tree = sim.spawnPlant(480, 300, 'forest_canopy');
