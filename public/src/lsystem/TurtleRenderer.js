@@ -720,27 +720,36 @@
         this._plot(g, ctx, bx + 2, by - 1, darkBark);
       }
 
-      if (s.depth >= 6 && !s.leafDetached) {
-        return;
-      }
-
+      // Outer twigs (depth >= 5) are always drawn as a 1-px line, even under
+      // foliage: the leaf tufts do not cover the whole segment, and skipping
+      // the wood left the top of the crown as floating tufts with no branches.
       if (s.depth >= 5) {
         const twigCol = this._lerpHex(stemHex, darkBark, 0.45);
         this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, twigCol);
         return;
       }
 
-      // Smooth 2px-step trunk & bough taper (14px -> 12px -> 10px -> 8px -> 6px -> 2-4px)
-      const r = w >= 10.5 ? 2.5 : (w >= 8.0 ? 2.0 : (w >= 6.0 ? 1.5 : (w >= 4.6 ? 1.0 : (w >= 3.6 ? 0.5 : 0))));
+      // Slimmer 2-px-step taper, outline included: 12 -> 10 -> 8 -> 6 -> 4 -> 2 px.
+      const r = w >= 11 ? 2.0 : (w >= 8.5 ? 1.5 : (w >= 6.2 ? 1.0 : (w >= 4.6 ? 0.5 : 0)));
       if (r === 0) {
-        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, w >= 3.0 ? darkBark : stemHex);
+        if (w >= 3.4) {
+          // 2-virtual-pixel bough: bark line plus a shaded line beside it
+          // (offset across the segment so near-horizontal boughs keep 2 px).
+          const steep = Math.abs(s.y2 - s.y1) >= Math.abs(s.x2 - s.x1);
+          const ox = steep ? PX : 0;
+          const oy = steep ? 0 : PX;
+          this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, stemHex);
+          this._pixelLine1(g, ctx, s.x1 + ox, s.y1 + oy, s.x2 + ox, s.y2 + oy, darkBark);
+        } else {
+          this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, w >= 3.0 ? darkBark : stemHex);
+        }
         return;
       }
-      const hi = r >= 1.5 ? lightBark : null;
-      const sh = r >= 1.5 ? darkBark : null;
+      const hi = r >= 1.0 ? lightBark : null;
+      const sh = r >= 1.0 ? darkBark : null;
       this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, stemHex, deepOutline, hi, sh);
 
-      if (r >= 2 && (this._segHash(s) & 1) === 0) {
+      if (r >= 1.5 && (this._segHash(s) & 1) === 0) {
         const mx = this._gx((s.x1 + s.x2) * 0.5);
         const my = this._gy((s.y1 + s.y2) * 0.5);
         this._plot(g, ctx, mx, my, darkBark);
