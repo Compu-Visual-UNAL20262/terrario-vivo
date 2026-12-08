@@ -78,113 +78,91 @@
     return { w, h, ox, oy, normal: buildSpans(false), flipped: buildSpans(true) };
   }
 
-  // Dappled leaf-tuft stamps for canopy crowns (rounder 10x9..12x11 clusters of
-  // individual pixel sub-leaves, avoiding wide horizontal oval pancakes).
+  // Unified pixel-art leaf-clump stamps (NO dark 'O' polka-dots, NO symmetric
+  // two-eye highlights; asymmetric upper-left sunlight + lower-right leaf shadow
+  // so overlapping clusters merge into one organic canopy).
   const FOLIAGE_STAMPS_LARGE = [
     compileStamp([
-      '..O..O.O...',
-      '.OHHOOHHO..',
-      'OHSSMHSSHMO',
-      'OMMMDDMMMMD',
-      'OMMMHHMMMMD',
-      'OMMMMMMMMMM',
-      '.DMMMMDDDD.',
-      '.DMMMMMMMD.',
-      '..MMMMMMM..',
-      '...MM.MM...'
+      '....HHH..M....',
+      '..HHSSHHMMM...',
+      '.HHSSMMMMMDD..',
+      'HHMMMMMMDDMDD.',
+      'MMMMMMDDDDMMM.',
+      'DMMMMDDMMMMDD.',
+      '.DDDDMMMMDDD..',
+      '..DDDDDDDDD...'
     ]),
     compileStamp([
-      '....O.O..O..',
-      '..OOHHOOHHO.',
-      '.OHSSMMHSSHO',
-      'OMHHMMMMHHMD',
-      'OMMMHHMMMMMD',
-      'ODMMMMDDMMMD',
-      '.DMMMMMMMMD.',
-      '.DMMMDDDDM..',
-      '..MMMMMMMM..',
-      '...MM..MM...'
+      '...MM..HHH....',
+      '..MMHHHSSHH...',
+      '.MMHHSSMMMMD..',
+      'MMMMMMMMDDDDD.',
+      'DMMMMDDDDMMMD.',
+      '.DDDDMMMMDDD..',
+      '..DDDDDDDDD...'
     ]),
     compileStamp([
-      '..O.O..O..',
-      '.OHHHOOHHO',
-      'OHSSHMMHSO',
-      'OMMMMMMMMD',
-      'OMMMHHMMMD',
-      'ODMMDDDDMD',
-      '.DMMMMMMMD',
-      '.DMMDDMD..',
-      '..MMMMMM..',
-      '...M..M...'
+      '....HH.HH.....',
+      '..HHSSHHMMM...',
+      '.HHSSMMMMMMD..',
+      'HMMMMDDDDMMMD.',
+      'MMMMDDMMMMDDD.',
+      '.DDDDMMMMDDD..',
+      '..DDDDDDDD....'
     ]),
     compileStamp([
-      '...O.O.....',
-      '..OHHHHO.O.',
-      '.OHSSMMHOHO',
-      'OMHHMMMMHMD',
-      'OMMMHHMMMMD',
-      'ODMMMDDMMMD',
-      '.DMMMMMMMD.',
-      '.DMMDDMMD..',
-      '..MMMMMMM..',
-      '....MM.M...'
+      '...HH..MM.....',
+      '.HHSSHHMMMD...',
+      'HHSSMMMMMMDD..',
+      'MMMMMMDDDDMMD.',
+      'DMMMMDDMMMMDD.',
+      '.DDDDMMMMDDD..',
+      '..DDDDDDDD....'
     ]),
     compileStamp([
-      '....O.O.....',
-      '..OOHHHO.O..',
-      '.OHSSMMHOHO.',
-      'OMHHMMMMHHMO',
-      'OMMMHHMMMMMD',
-      'OMMMMMDDMMMD',
-      'ODMMMMMMMMMD',
-      '.DMMMMDDMMD.',
-      '.DMMMDDDMD..',
-      '..MMMMMMM...',
-      '...MM.MM....'
+      '....HHH..MM...',
+      '..HHSSHHMMMM..',
+      '.HHSSMMMMMMDD.',
+      'HHMMMMDDDDMMD.',
+      'MMMMDDDMMMMDD.',
+      '.DDDDMMMMDDD..',
+      '..DDDDDDDDD...'
     ]),
     compileStamp([
-      '..O..O.O..',
-      '.OHHOOHHO.',
-      'OHSSMHSSMO',
-      'OMMMMMMMMD',
-      'OMMMHHMMMD',
-      'ODMMMDDMD.',
-      '.DMMMMMMD.',
-      '..MMMMMM..',
-      '...M..M...'
+      '...HHH..HH....',
+      '.HHSSHHHMMMD..',
+      'HHSSMMMMMDDD..',
+      'MMMMDDDDMMMMD.',
+      '.DDDDMMMMDDD..',
+      '..DDDDDDDDD...'
     ])
   ];
 
-  // Shadowed inner-crown leaf tufts for depth 3..4 (fills core volume behind outer leaves)
+  // Transition / underside canopy clusters for depth 4..5 (mid + shadow greens,
+  // bridging brown branches into the sunlit upper crown smoothly).
   const FOLIAGE_STAMPS_SMALL = [
     compileStamp([
-      '..D.D..D..',
-      '.DDMMDDDM.',
-      'DDMMDDDMDD',
-      'ODDDDDDMDO',
-      'ODDDMMDDDO',
-      '.DDDDDDDD.',
-      '..DDDDDD..',
-      '...D..D...'
+      '...MM..MM...',
+      '..MMMMMMMD..',
+      '.MMDDDDMMMD.',
+      'MMDDMMMMDDD.',
+      '.DDDDDDDDD..',
+      '..DDDDDDD...'
     ]),
     compileStamp([
-      '...D..D.D.',
-      '.DDMMDDMD.',
-      'DDMMDDDMDD',
-      'ODDDMDDDDO',
-      'ODDDDDMDDO',
-      '.DDDDDDDD.',
-      '..DDDDDD..',
-      '..D...D...'
+      '..MM..MM....',
+      '.MMMMMMMD...',
+      'MMDDDDMMMD..',
+      '.DDDMMMMDDD.',
+      '.DDDDDDDDD..',
+      '..DDDDDDD...'
     ]),
     compileStamp([
-      '..D.D.D...',
-      '.DDMMMDDD.',
-      'DDMMDDDDMD',
-      'ODDDDDDDDO',
-      '.DDDDDDDD.',
-      '..DDDDDD..',
-      '...D..D...'
+      '...MM.MM....',
+      '.MMMMMMMDD..',
+      'MMMDDDDMMDD.',
+      '.DDDDDDDDD..',
+      '..DDDDDDD...'
     ])
   ];
 
@@ -670,7 +648,7 @@
               this._drawFlower(g, ctx, s.x2, s.y2, term, bigFlower);
             }
           } else {
-            const minFoliageDepth = Math.min(3, Math.max(2, maxBranch - 2));
+            const minFoliageDepth = Math.min(4, Math.max(2, maxBranch - 2));
             if (!s.leafDetached && (s.depth >= minFoliageDepth || s.isTerminal)) {
               const scale = s.isTerminal ? 1.05 : (0.72 + 0.08 * Math.min(4, s.depth - 2));
               this._drawFoliageCluster(g, ctx, s, foliage, terminalFoliage, scale);
@@ -737,13 +715,19 @@
         this._plot(g, ctx, bx + 2, by - 1, darkBark);
       }
 
-      if (s.depth >= 5 && !s.leafDetached) {
+      if (s.depth >= 6 && !s.leafDetached) {
         return;
       }
 
-      if (s.depth >= 4) {
-        const twigCol = s.depth >= 6 ? darkBark : this._lerpHex(stemHex, darkBark, 0.35);
+      if (s.depth >= 5) {
+        const twigCol = this._lerpHex(stemHex, darkBark, 0.45);
         this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, twigCol);
+        return;
+      }
+
+      if (s.depth === 4) {
+        this._pixelLine1(g, ctx, s.x1, s.y1 + PX, s.x2, s.y2 + PX, darkBark);
+        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, stemHex);
         return;
       }
 
@@ -771,24 +755,26 @@
     /** Precompiled pixel-art foliage leaf-tuft cluster with organic scatter. */
     _drawFoliageCluster(g, ctx, s, leafHex, termHex, scale = 1.0) {
       const h = this._segHash(s);
-      const jx = ((h % 5) - 2);
-      const jy = (((h >> 3) % 5) - 2);
-      const cx = this._gx(s.x1 * 0.25 + s.x2 * 0.75) + jx;
-      const cy = this._gy(s.y1 * 0.25 + s.y2 * 0.75) + jy;
+      const jx = ((h % 3) - 1);
+      const jy = (((h >> 3) % 3) - 1);
+      // Anchor depth 4..5 closer to branch start/mid so canopy connects tightly to woody boughs
+      const u = (!s.isTerminal && s.depth <= 5) ? 0.52 : 0.72;
+      const cx = this._gx(s.x1 * (1 - u) + s.x2 * u) + jx;
+      const cy = this._gy(s.y1 * (1 - u) + s.y2 * u) + jy;
 
       const palette = this._getFoliagePalette(leafHex, termHex);
-      const isInnerCore = scale < 0.85 || (!s.isTerminal && s.depth <= 4);
+      const isInnerCore = scale < 0.85 || (!s.isTerminal && s.depth <= 5);
       const pool = isInnerCore ? FOLIAGE_STAMPS_SMALL : FOLIAGE_STAMPS_LARGE;
       const compiled = pool[h % pool.length];
       const flipX = ((h >> 4) & 1) === 1;
 
       this._stampCompiled(g, ctx, cx, cy, compiled, palette, leafHex + '|' + termHex, flipX);
 
-      // Extra mid-segment leaf tuft on outer terminal twigs to break geometric L-System tiers
-      if (!isInnerCore && s.isTerminal && (h & 1) === 0) {
-        const mx = this._gx(s.x1 * 0.6 + s.x2 * 0.4) - jx;
-        const my = this._gy(s.y1 * 0.6 + s.y2 * 0.4) + (((h >> 5) % 3) - 1);
-        const compiled2 = FOLIAGE_STAMPS_LARGE[(h + 2) % FOLIAGE_STAMPS_LARGE.length];
+      // Bridge lower-to-outer segments on depth 6..8 so no air gap appears above depth 5 boughs
+      if (!isInnerCore && (s.isTerminal || (s.depth === 6 && (h & 1) === 0))) {
+        const mx = this._gx(s.x1 * 0.72 + s.x2 * 0.28) - jx;
+        const my = this._gy(s.y1 * 0.72 + s.y2 * 0.28) + (((h >> 5) % 3) - 1);
+        const compiled2 = FOLIAGE_STAMPS_SMALL[(h + 1) % FOLIAGE_STAMPS_SMALL.length];
         this._stampCompiled(g, ctx, mx, my, compiled2, palette, leafHex + '|' + termHex, !flipX);
       }
     }
