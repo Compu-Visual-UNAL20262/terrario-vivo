@@ -2592,3 +2592,243 @@ body.pixel-hud .qb-hotbar .tool-btn {
     visibility: hidden;
   }
 }
+
+/* =========================================================================
+   Pixel HUD — typography (option G: Jersey titles + VT323 text)
+   Replaces Silkscreen (caps only, blurry off its 8 px grid at 9-15 px) and
+   Pixelify Sans ("C" reads as "O", "fi" reads as "A"), reported as hard to
+   read. Both new families are pixel fonts with Spanish glyphs (SIL OFL,
+   licenses in assets/fonts/OFL_jersey.txt and OFL_vt323.txt):
+     - Jersey 15 / Jersey 10: sign, titles, tabs, numbers, short labels.
+     - VT323: body text, labels, buttons, notes, toasts, modals.
+   Both ship a single weight, so synthetic bold is disabled (it smears the
+   pixels). Sizes below are tuned for these fonts (VT323 needs ~20 px).
+   ========================================================================= */
+@font-face {
+  font-family: "Jersey 10";
+  src: url("./assets/fonts/jersey-10-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Jersey 15";
+  src: url("./assets/fonts/jersey-15-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "VT323";
+  src: url("./assets/fonts/vt323-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+body.pixel-hud {
+  --pixel-font: "Jersey 10", ui-monospace, monospace;
+  --pixel-sign-font: "Jersey 15", "Jersey 10", ui-monospace, monospace;
+  --pixel-body: "VT323", ui-monospace, monospace;
+}
+
+/* Single-weight pixel fonts: never fake bold. */
+body.pixel-hud #hud-root,
+body.pixel-hud #hud-root *,
+body.pixel-hud .qb-playback,
+body.pixel-hud .qb-hotbar,
+body.pixel-hud .qb-heatmap,
+body.pixel-hud .pxl-panel-tab,
+body.pixel-hud .terrario-toast,
+body.pixel-hud .ai-modal,
+body.pixel-hud .ai-modal *,
+body.pixel-hud .gallery-modal,
+body.pixel-hud .gallery-modal *,
+.pxl-rotate,
+.pxl-rotate * {
+  font-synthesis: none;
+}
+
+/* ---------- Titles, tabs, sign (Jersey) ---------- */
+body.pixel-hud .pxl-sign span {
+  font: 400 30px/1 var(--pixel-sign-font);
+  letter-spacing: 0.04em;
+}
+
+body.pixel-hud .hud-section h3 {
+  font: 400 24px/1.05 var(--pixel-font);
+  letter-spacing: 0.03em;
+  text-transform: none;
+}
+
+body.pixel-hud #hud-root .hud-tab-btn {
+  font: 400 22px/1 var(--pixel-font);
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+body.pixel-hud .pxl-panel-tab {
+  font: 400 18px/1 var(--pixel-font);
+  letter-spacing: 0.06em;
+}
+
+/* ---------- Numbers (Jersey) ---------- */
+body.pixel-hud .slider-val {
+  font: 400 20px/1 var(--pixel-font);
+  padding: 1px 6px;
+}
+
+body.pixel-hud .hud-metrics b,
+body.pixel-hud .probe-row b {
+  font: 400 22px/1 var(--pixel-font);
+}
+
+body.pixel-hud .qb-hotbar .tool-btn kbd {
+  font-family: var(--pixel-font);
+  font-weight: 400;
+}
+
+/* ---------- Floating controls (Jersey) ---------- */
+body.pixel-hud .qb-playback .qb-btn::after {
+  font: 400 20px/1 var(--pixel-font);
+  letter-spacing: 0.03em;
+}
+
+body.pixel-hud .qb-heatmap::before,
+body.pixel-hud .qb-heatmap kbd {
+  font: 400 16px/1 var(--pixel-font);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- Body text (VT323) ---------- */
+body.pixel-hud #hud-root,
+body.pixel-hud .ai-modal,
+body.pixel-hud .gallery-modal {
+  font-family: var(--pixel-body);
+  font-size: 21px;
+  line-height: 1.15;
+}
+
+body.pixel-hud .terrario-toast {
+  font: 400 20px/1.15 var(--pixel-body);
+}
+
+body.pixel-hud #hud-root .hud-btn,
+body.pixel-hud #hud-root .ai-species-btn {
+  font: 400 22px/1 var(--pixel-body);
+  letter-spacing: 0.02em;
+}
+
+body.pixel-hud #hud-root .hud-btn kbd {
+  font: 400 16px/1 var(--pixel-body);
+}
+
+body.pixel-hud #hud-root select,
+body.pixel-hud #hud-root .gallery-input,
+body.pixel-hud .hud-field label,
+body.pixel-hud .hud-note,
+body.pixel-hud .grammar-specs .g-row,
+body.pixel-hud .probe-body,
+body.pixel-hud .probe-title,
+body.pixel-hud .hud-check {
+  font-family: var(--pixel-body);
+  font-size: 21px;
+  font-weight: 400;
+  line-height: 1.15;
+}
+
+body.pixel-hud .pxl-species-name {
+  font: 400 18px/1.05 var(--pixel-body);
+  max-width: 84px;
+}
+
+body.pixel-hud .hud-metrics span,
+body.pixel-hud .g-badge,
+body.pixel-hud .grammar-legend,
+body.pixel-hud .grammar-subtitle {
+  font-family: var(--pixel-body);
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+body.pixel-hud #hud-root .climate-presets .hud-btn {
+  font-size: 18px;
+}
+
+body.pixel-hud .challenge-item {
+  font: 400 18px/1.2 var(--pixel-body);
+}
+
+body.pixel-hud .plant-inspector-card {
+  font: 400 19px/1.2 var(--pixel-body);
+}
+
+/* L-system rules are code: keep the monospace face, just larger. */
+body.pixel-hud .grammar-rules {
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+/* Tabs: a little smaller so "Gramática & Info" wraps less. */
+body.pixel-hud #hud-root .hud-tab-btn {
+  font-size: 20px;
+  padding: 0 2px;
+}
+
+/* Slot numbers: Jersey is narrow, so it needs a larger size than Silkscreen. */
+body.pixel-hud .qb-hotbar .tool-btn kbd {
+  font-size: clamp(12px, calc(var(--slot-size) * 0.22), 16px);
+  line-height: 1;
+}
+
+/* AI / gallery modals. */
+body.pixel-hud .ai-title,
+body.pixel-hud .gallery-title {
+  font: 400 26px/1 var(--pixel-font);
+  letter-spacing: 0.03em;
+}
+
+body.pixel-hud .ai-modal :is(button, input, textarea, select, label, p, span),
+body.pixel-hud .gallery-modal :is(button, input, textarea, select, label, p, span) {
+  font-family: var(--pixel-body);
+  font-weight: 400;
+}
+
+body.pixel-hud .ai-chip,
+body.pixel-hud .ai-textarea,
+body.pixel-hud .ai-label,
+body.pixel-hud .ai-subtitle,
+body.pixel-hud .ai-state,
+body.pixel-hud .gallery-tab,
+body.pixel-hud .gallery-filter,
+body.pixel-hud .gallery-card-title {
+  font-size: 19px;
+}
+
+body.pixel-hud .ai-biome-tag,
+body.pixel-hud .gallery-card-author,
+body.pixel-hud .gallery-card-biome,
+body.pixel-hud .gallery-state {
+  font-size: 17px;
+}
+
+body.pixel-hud .ai-generate,
+body.pixel-hud .gallery-modal .hud-btn,
+body.pixel-hud .gallery-input {
+  font-size: 21px;
+}
+
+/* "Gira tu celular" prompt. */
+.pxl-rotate h2 {
+  font: 400 30px/1.1 "Jersey 15", "Jersey 10", monospace;
+  letter-spacing: 0.05em;
+}
+
+.pxl-rotate p {
+  font: 400 21px/1.25 "VT323", monospace;
+}
+
+.pxl-rotate-btn {
+  font: 400 22px/1.1 "VT323", monospace;
+}
