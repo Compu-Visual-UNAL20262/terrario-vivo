@@ -2401,3 +2401,43 @@ body.pixel-hud .pxl-species-name {
     transform: rotate(-90deg);
   }
 }
+
+/* Ariadna — environmental laboratory, inspector and challenges */
+.sun-compass {
+  border-left: 4px solid #facc15;
+}
+
+.sun-compass input[type="range"] {
+  accent-color: #facc15;
+}
+
+.climate-presets,
+.challenge-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.plant-inspector-card {
+  min-height: 42px;
+  margin-top: 6px;
+  padding: 8px;
+  border: 2px solid #1a1a1a;
+  background: rgba(255, 255, 255, 0.82);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.challenge-item {
+  min-height: 48px;
+  border: 2px solid #1a1a1a;
+  background: #fff7d6;
+  font: 700 11px/1.25 var(--pixel-body, sans-serif);
+  cursor: pointer;
+  box-shadow: 2px 2px 0 #1a1a1a;
+}
+
+.challenge-item.completed {
+  background: #bbf7d0;
+  text-decoration: line-through;
+}

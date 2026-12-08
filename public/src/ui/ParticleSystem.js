@@ -99,6 +99,50 @@
       }
     }
 
+    /** Emits Ariadna's pruning feedback: short falling leaves or sparks. */
+    emitPruneEffect(x, y, result) {
+      const cutSegments = Math.max(1, Number(result?.cutSegments || 1));
+      const n = Math.min(18, 5 + cutSegments * 2);
+      for (let i = 0; i < n; i++) {
+        const ang = Math.PI * (0.15 + Math.random() * 0.7);
+        const spd = 12 + Math.random() * 28;
+        this._push({
+          x: x + (Math.random() - 0.5) * 14,
+          y: y + (Math.random() - 0.5) * 8,
+          vx: Math.cos(ang) * spd,
+          vy: Math.max(8, Math.sin(ang) * spd),
+          life: 1.0,
+          decay: 0.7 + Math.random() * 0.7,
+          size: 2 + Math.random() * 3,
+          col: Math.random() < 0.55 ? [74, 222, 128] : [250, 204, 21],
+          shape: 'leaf',
+          sway: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    /** Emits celebratory confetti for completed ecological challenges. */
+    emitConfetti(x = CONFIG.CANVAS_WIDTH / 2, y = CONFIG.CANVAS_HEIGHT * 0.25) {
+      const colors = [
+        [250, 204, 21], [74, 222, 128], [56, 189, 248],
+        [244, 114, 182], [248, 113, 113]
+      ];
+      for (let i = 0; i < 36; i++) {
+        this._push({
+          x: x + (Math.random() - 0.5) * 80,
+          y: y + (Math.random() - 0.5) * 30,
+          vx: (Math.random() - 0.5) * 120,
+          vy: -40 - Math.random() * 90,
+          life: 1.0,
+          decay: 0.35 + Math.random() * 0.35,
+          size: 3 + Math.random() * 3,
+          col: colors[i % colors.length],
+          shape: 'pixel',
+          sway: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
     /** Emits slow biome-specific ambient particles (pollen, bubbles, dust). */
     emitAmbient(biomeId) {
       if (this._budget() <= 0) return;

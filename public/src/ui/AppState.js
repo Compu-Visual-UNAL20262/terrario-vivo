@@ -43,6 +43,9 @@
       this._diurnalEnabled = false;
       this._solarTime = 0.25;
       this._diurnalSpeed = 1.0;
+      // Ariadna: dedicated biological inspection and environmental lab state.
+      this._selectedPlantId = null;
+      this._inspectorEnabled = false;
     }
 
     /** Returns the first valid species ID of a biome (via Ecosystems if loaded). */
@@ -164,6 +167,22 @@
       if (next === this._diurnalSpeed) return;
       this._diurnalSpeed = next;
       this._notify('diurnalSpeed');
+    }
+
+    get selectedPlantId() { return this._selectedPlantId; }
+    set selectedPlantId(id) {
+      const next = id == null ? null : String(id);
+      if (next === this._selectedPlantId) return;
+      this._selectedPlantId = next;
+      this._notify('selectedPlantId');
+    }
+
+    get inspectorEnabled() { return this._inspectorEnabled; }
+    set inspectorEnabled(v) {
+      const next = Boolean(v);
+      if (next === this._inspectorEnabled) return;
+      this._inspectorEnabled = next;
+      this._notify('inspectorEnabled');
     }
   }
 

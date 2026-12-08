@@ -719,6 +719,10 @@ function mousePressed(event) {
   if (!_eventOnCanvas(event)) return;
   const pt = _toLogicalCoords(event, mouseX, mouseY);
   if (!_insideCanvas(pt)) return;
+  if (appState.inspectorEnabled) {
+    uiManager._selectPlantAt(pt.x, pt.y);
+    return;
+  }
   brushTool.onPointerDown(pt.x, pt.y, _pointerOpts(event));
 }
 

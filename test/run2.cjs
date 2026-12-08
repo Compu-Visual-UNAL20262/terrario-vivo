@@ -223,6 +223,18 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(specHTML.includes(sp.axiom), 'muestra el axioma'));
   mark('R3', assert(/Tallo \/ Raíz/.test(specHTML), 'muestra profundidad Tallo / Raíz'));
 
+  // Vector button changes the environment directly; the compass follows on HUD sync.
+  const sunRangeFill = {};
+  uiManager.refs.sunRange.style.setProperty = (name, value) => { sunRangeFill[name] = value; };
+  sim.envGrid.setLightAngleDeg(42);
+  uiManager.sync();
+  mark('R3', assert(uiManager.refs.sunRange.value === '42',
+    `la brújula refleja el ángulo solar cambiado con Vector (got ${uiManager.refs.sunRange.value})`));
+  mark('R3', assert(uiManager.refs.sunReadout.textContent === '42° Este',
+    `la lectura de la brújula se actualiza junto al slider (got ${uiManager.refs.sunReadout.textContent})`));
+  mark('R3', assert(Math.abs(parseFloat(sunRangeFill['--fill']) - (42 / 180) * 100) < 0.001,
+    `la barra verde del slider refleja el ángulo solar (got ${sunRangeFill['--fill']})`));
+
   // Switching species updates displayed production rules.
   appState.activeSpeciesId = 'forest_pioneer';
   uiManager._refreshGrammar();
