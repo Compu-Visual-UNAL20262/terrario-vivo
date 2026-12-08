@@ -14,7 +14,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
+
+const require = createRequire(import.meta.url);
+const { exportSvg } = require('./export/SvgExporter.cjs');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PUB = join(__dirname, '..', 'public');
@@ -112,11 +116,19 @@ export function createWorld(biomeId = 'FOREST') {
     sim, envGrid, appState, lsystemEngine,
     ecosystems: w.Ecosystems,
     config: w.CONFIG,
+    segmentStyle: w.SegmentStyle,
     spawn: (x, y, speciesId) => sim.spawnPlant(x, y, speciesId),
     grow: (ticks) => { for (let i = 0; i < ticks; i++) sim.stepOnce(); },
     exportScene: () => sim.exportScene(),
     importScene: (payload) => sim.importScene(payload),
-    registerCustomSpecies: (bId, preset) => w.Ecosystems.registerCustomSpecies(bId, preset)
+    registerCustomSpecies: (bId, preset) => w.Ecosystems.registerCustomSpecies(bId, preset),
+    /** Layered SVG of the current plants. opts override width/height/background. */
+    exportSvg: (opts = {}) => exportSvg(sim.plants, {
+      width: w.CONFIG.CANVAS_WIDTH,
+      height: w.CONFIG.CANVAS_HEIGHT,
+      segmentStyle: w.SegmentStyle,
+      ...opts
+    })
   };
 }
 
