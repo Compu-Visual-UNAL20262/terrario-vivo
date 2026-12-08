@@ -1445,8 +1445,6 @@ body.pixel-hud {
   --pixel-card: #fffaf2;
   --pixel-wood: #5a3a1e;
   --pixel-font: "Silkscreen", "Press Start 2P", ui-monospace, monospace;
-  --slot-size: clamp(54px, calc((var(--stage-w) - 160px) / 5.6), 102px);
-  --slot-icon: calc(var(--slot-size) * 0.47);
   --ctl-icon: 32px;     /* 2x the 16px icon grid */
   overflow: hidden;
   background: var(--pixel-sky);
@@ -1797,7 +1795,6 @@ body.pixel-hud {
 @media (min-width: 768px) {
   body.pixel-hud.pixel-panel-open {
     --visible-w: calc(100vw - var(--pixel-panel-w));
-    --slot-size: clamp(54px, calc((var(--visible-w) - 160px) / 5.6), 102px);
   }
 }
 
@@ -1806,7 +1803,6 @@ body.pixel-hud.pixel-panel-open .pxl-panel-tab {
 }
 
 body.pixel-hud.pixel-panel-open .qb-playback,
-body.pixel-hud.pixel-panel-open .qb-hotbar,
 body.pixel-hud.pixel-panel-open .terrario-toast {
   left: calc(var(--visible-w) / 2);
   max-width: calc(var(--visible-w) - 32px);
@@ -1836,7 +1832,6 @@ body.pixel-hud.pixel-panel-open .qb-heatmap {
   /* With the panel open on a phone it covers almost everything: keep the
      controls centered instead of squeezing them into the last 40 px. */
   body.pixel-hud.pixel-panel-open .qb-playback,
-  body.pixel-hud.pixel-panel-open .qb-hotbar,
   body.pixel-hud.pixel-panel-open .terrario-toast {
     left: 50%;
     max-width: calc(100vw - 32px);
@@ -2537,4 +2532,63 @@ body.pixel-hud #canvas-root::before {
 
 body.pixel-hud {
   transition: background-color 0.6s ease;
+}
+
+/* =========================================================================
+   Pixel HUD — vertical inventory column on the left edge
+   The bottom hotbar covered the soil/water strip where seeds, fertilizer and
+   water are applied. Slots now stack on the left, sized from the viewport
+   HEIGHT (crisp 2x / 1.5x of the 34 px slot art) and unaffected by the
+   right-hand panel.
+   ========================================================================= */
+body.pixel-hud {
+  --slot-size: 68px;   /* 2x slot art */
+  --slot-icon: 32px;   /* 2x 16 px icon grid */
+  --hotbar-gap: 6px;
+}
+
+body.pixel-hud .qb-hotbar,
+body.pixel-hud.pixel-panel-open .qb-hotbar {
+  top: 50%;
+  bottom: auto;
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  max-width: none;
+  transform: translateY(-50%);
+  flex-direction: column;
+  gap: var(--hotbar-gap);
+  pointer-events: none;
+}
+
+body.pixel-hud .qb-hotbar .tool-btn {
+  pointer-events: auto;
+}
+
+@media (max-height: 620px) {
+  body.pixel-hud {
+    --slot-size: 51px;
+    --slot-icon: 24px;
+    --hotbar-gap: 4px;
+  }
+}
+
+@media (max-height: 440px) {
+  body.pixel-hud {
+    --slot-size: 40px;
+    --slot-icon: 20px;
+    --hotbar-gap: 3px;
+  }
+
+  body.pixel-hud .qb-hotbar .tool-btn kbd {
+    top: 6px;
+    left: 7px;
+    font-size: 8px;
+  }
+}
+
+/* Phones: the open panel covers almost the whole screen and its tab sits on
+   top of the column, so hide the column until the panel is closed. */
+@media (max-width: 767.98px) {
+  body.pixel-hud.pixel-panel-open .qb-hotbar {
+    visibility: hidden;
+  }
 }
