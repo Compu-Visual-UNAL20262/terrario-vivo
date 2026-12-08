@@ -1150,7 +1150,8 @@
 
     /**
      * Blits the cached pixel-art buffer onto the main canvas with nearest-neighbor
-     * inside save()/restore() and overlays pixel-snapped dormancy buds and sway.
+     * inside save()/restore(), applying subtle horizontal pixel-band wind sway
+     * above ground when wind is active, and overlays pixel-snapped buds/shimmer.
      */
     drawAll(plants, envGrid) {
       if (!this._ready || !this.plantLayer) return;
@@ -1161,20 +1162,53 @@
         ? drawingContext
         : null;
 
+      const windX = envGrid ? (envGrid.windX || 0) : 0;
+      const windY = envGrid ? (envGrid.windY || 0) : 0;
+      const windMag = Math.hypot(windX, windY);
+      const now = typeof global.millis === 'function' ? global.millis() * 0.001 : 0;
+      const srcCanvas = this._ctxOf(this.plantLayer)?.canvas || this.plantLayer.elt || null;
+      const canBandSway = Boolean(
+        mainCtx &&
+        typeof mainCtx.drawImage === 'function' &&
+        srcCanvas &&
+        windMag >= 0.01 &&
+        Math.abs(windX) >= 0.01
+      );
+      const surfaceY = (envGrid && typeof envGrid._surfaceRow === 'function')
+        ? envGrid._surfaceRow() * envGrid.cell
+        : 480;
+      const windUx = windMag >= 0.01 ? (windX / windMag) : 0;
+      const swayAmp = Math.min(4.0, windMag * 3.8);
+      const swaySpeed = 1.8 + windMag * 1.4;
+
       if (mainCtx) {
         mainCtx.save();
         mainCtx.imageSmoothingEnabled = false;
       }
-      image(this.plantLayer, 0, 0);
+
+      if (canBandSway) {
+        const W = this.plantLayer.width || CONFIG.CANVAS_WIDTH;
+        const H = this.plantLayer.height || CONFIG.CANVAS_HEIGHT;
+        const bandH = 12;
+        for (let y = 0; y < surfaceY; y += bandH) {
+          const bh = Math.min(bandH, surfaceY - y);
+          const hf = (surfaceY - (y + bh * 0.5)) / Math.max(1, surfaceY);
+          const wave = (0.35 + 0.65 * Math.sin(now * swaySpeed + y * 0.022)) * windUx * swayAmp * (hf * hf);
+          const dx = Math.round(wave / PX) * PX;
+          mainCtx.drawImage(srcCanvas, 0, y, W, bh, dx, y, W, bh);
+        }
+        if (surfaceY < H) {
+          mainCtx.drawImage(srcCanvas, 0, surfaceY, W, H - surfaceY, 0, surfaceY, W, H - surfaceY);
+        }
+      } else {
+        image(this.plantLayer, 0, 0);
+      }
+
       if (mainCtx) mainCtx.restore();
 
       if (!plants || !plants.length) return;
 
-      const dCtx = (typeof drawingContext !== 'undefined' &&
-        drawingContext &&
-        typeof drawingContext.fillRect === 'function')
-        ? drawingContext
-        : null;
+      const dCtx = (mainCtx && typeof mainCtx.fillRect === 'function') ? mainCtx : null;
 
       if (!dCtx) {
         push();
@@ -1189,7 +1223,13 @@
           const apex = apices[ai];
           if (apex.kind === 'root') continue;
           if (apex.state !== 'DORMANT' && apex.state !== 'INHIBITED') continue;
-          const gx = Math.round(apex.x / PX);
+          let shiftX = 0;
+          if (canBandSway && apex.y < surfaceY) {
+            const hf = (surfaceY - apex.y) / Math.max(1, surfaceY);
+            const wave = (0.35 + 0.65 * Math.sin(now * swaySpeed + apex.y * 0.022)) * windUx * swayAmp * (hf * hf);
+            shiftX = Math.round(wave / PX) * PX;
+          }
+          const gx = Math.round((apex.x + shiftX) / PX);
           const gy = Math.round(apex.y / PX);
           if (lastCol !== EDGE) {
             lastCol = EDGE;
@@ -1206,20 +1246,19 @@
           else rect(gx * PX, gy * PX, PX, PX);
         }
       }
-      this._drawFoliageSway(plants, envGrid, lastCol, dCtx);
+      this._drawFoliageSway(plants, envGrid, lastCol, dCtx, canBandSway, surfaceY, swaySpeed, swayAmp, windUx);
       if (!dCtx) pop();
     }
 
-    _drawFoliageSway(plants, envGrid, initialCol = null, dCtx = null) {
+    _drawFoliageSway(plants, envGrid, initialCol = null, dCtx = null, canBandSway = false, surfaceY = 480, swaySpeed = 2.0, swayAmp = 0, windUx = 0) {
       if (!envGrid) return;
       const now = typeof global.millis === 'function' ? global.millis() * 0.001 : 0;
       const windX = envGrid.windX || 0;
       const windY = envGrid.windY || 0;
       const windMag = Math.hypot(windX, windY);
-      const windUx = windMag >= 0.01 ? (windX / windMag) : 0;
-      const windUy = windMag >= 0.01 ? (windY / windMag) : 0;
-      const windTime = now * (2.1 + windMag * 2.4);
-      const windAmp = 1.2 + windMag * 4.5;
+      const uWindX = windMag >= 0.01 ? (windX / windMag) : 0;
+      const uWindY = windMag >= 0.01 ? (windY / windMag) : 0;
+      const windTime = now * (2.0 + windMag * 2.0);
       const SS = global.SegmentStyle;
 
       let lastCol = initialCol;
@@ -1241,6 +1280,8 @@
           ? (preset.colorTerminal || '#86efac')
           : (preset.colorLeaf || '#22c55e');
         const termColor = preset.colorTerminal || color;
+        const warmHi = (!coral && !isFern) ? this._getFoliagePalette(color, termColor).H : color;
+
         const segs = plant.segments;
         const lastSeg = segs.length ? segs[segs.length - 1] : null;
         let swaySegs = plant._swaySegs;
@@ -1248,7 +1289,7 @@
           swaySegs = [];
           for (let i = 0; i < segs.length; i++) {
             const s = segs[i];
-            if (!s.isRoot && (s.depth >= firstSwayDepth || s.isTerminal)) swaySegs.push(s);
+            if (!s.isRoot && (s.isTerminal || (coral && s.depth >= firstSwayDepth))) swaySegs.push(s);
           }
           plant._swaySegs = swaySegs;
           plant._swaySegCount = segs.length;
@@ -1260,7 +1301,7 @@
           const segment = swaySegs[si];
           if (segment.leafDetached) continue;
 
-          let ux = windUx, uy = windUy, time = windTime, amp = windAmp;
+          let ux = uWindX, uy = uWindY, time = windTime, amp = 1.4;
           if (coral) {
             const cell = envGrid.getCellAt(segment.x2, segment.y2);
             const vx = cell?.flowX || 0;
@@ -1270,25 +1311,31 @@
             ux = vx / mag;
             uy = vy / mag;
             time = now * (2.1 + mag * 2.4);
-            amp = 1.2 + mag * 4.5;
+            amp = 1.0 + mag * 2.0;
           }
 
           const phase = time + segment.x2 * 0.031 + segment.y2 * 0.019 + segment.depth * 0.7;
-          const sway = Math.sin(phase) * amp;
+          const rustle = Math.sin(phase) * amp;
           const baseX = (!coral && !isFern && segment.x1 !== undefined)
-            ? (segment.x1 * 0.25 + segment.x2 * 0.75)
+            ? (segment.x1 * 0.35 + segment.x2 * 0.65)
             : segment.x2;
           const baseY = (!coral && !isFern && segment.y1 !== undefined)
-            ? (segment.y1 * 0.25 + segment.y2 * 0.75)
+            ? (segment.y1 * 0.35 + segment.y2 * 0.65)
             : segment.y2;
-          const gx = Math.round((baseX + ux * sway) / PX);
-          const gy = Math.round((baseY + uy * sway) / PX);
+
+          let bandShift = 0;
+          if (!coral && canBandSway && baseY < surfaceY) {
+            const hf = (surfaceY - baseY) / Math.max(1, surfaceY);
+            bandShift = (0.35 + 0.65 * Math.sin(now * swaySpeed + baseY * 0.022)) * windUx * swayAmp * (hf * hf);
+          }
+
+          const gx = Math.round((baseX + bandShift + ux * rustle) / PX);
+          const gy = Math.round((baseY + uy * rustle) / PX);
           const segStage = !coral && segment.leafSenescenceStage > 0
             ? Math.max(0, Math.min(1, segment.leafSenescenceStage / 3))
             : 0;
-          const baseTint = (!coral && !isFern) ? termColor : color;
           const targetSen = (!coral && !isFern) ? '#fbbf24' : '#b45309';
-          const swayColor = segStage > 0 ? this._lerpHex(baseTint, targetSen, segStage) : baseTint;
+          const swayColor = segStage > 0 ? this._lerpHex(warmHi, targetSen, segStage) : warmHi;
 
           if (lastCol !== swayColor) {
             lastCol = swayColor;
