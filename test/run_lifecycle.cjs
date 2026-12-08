@@ -204,5 +204,62 @@ console.log('\n[L5] Deterministic export/import replay after uproot');
     `replayed treeB preserves exact PRNG morphology (${re.sim.plants[0].segments.length} vs ${treeB.segments.length})`);
 }
 
+console.log('\n[L6] Climate visual & mechanical presets + senescence sway tint');
+{
+  const { w, appState, envGrid, particleSystem, turtleRenderer, sim } = makeSim('FOREST');
+  const ui = new w.UIManager({ appState, simEngine: sim, apiClient: null });
+  ui.build();
+
+  // Rain preset: state, particles, toggle off
+  ui._applyClimatePreset('rain');
+  assert(appState.activeClimate === 'rain' && envGrid.getWeatherProfile() === 'rain',
+    'rain preset updates AppState.activeClimate and envGrid weather profile');
+  assert(particleSystem.particles.some((p) => p.shape === 'rain'),
+    'rain preset immediately emits visible rain streak particles');
+  ui._applyClimatePreset('rain');
+  assert(appState.activeClimate === 'normal' && envGrid.getWeatherProfile() === 'normal',
+    'clicking active climate preset toggles back to normal');
+
+  // Drought & Marine presets + zero Math.random in drawTerrain()
+  for (const mode of ['rain', 'drought', 'marine']) {
+    ui._applyClimatePreset(mode);
+    let randCalls = 0;
+    const origRand = w.Math.random;
+    w.Math.random = () => { randCalls++; return origRand(); };
+    let drawOk = true;
+    try { envGrid.drawTerrain(); } catch { drawOk = false; }
+    w.Math.random = origRand;
+    assert(drawOk && randCalls === 0, `${mode}: drawTerrain() renders climate overlay with 0 Math.random() calls`);
+  }
+  assert(particleSystem.particles.some((p) => p.shape === 'gust'),
+    'marine breeze emits directional breeze gust particles');
+
+  // Climate round-trip via binary URL codec + importScene
+  sim.spawnPlant(480, 480, 'forest_canopy');
+  for (let i = 0; i < 6; i++) sim.stepOnce();
+  const scene = sim.exportScene();
+  const decoded = w.UIManager.decodeScene(w.UIManager.encodeScene(scene));
+  const re = makeSim('FOREST');
+  re.sim.importScene(decoded);
+  assert(re.appState.activeClimate === 'marine' && re.envGrid.getWeatherProfile() === 'marine',
+    'activeClimate survives URL export/import round-trip');
+
+  // Sway overlay uses senescent amber tint rather than green on stage-3 foliage
+  envGrid.setWindVector(0.8, 0);
+  const swayColors = [];
+  const origFill = w.fill;
+  w.fill = (c) => { swayColors.push(String(c)); };
+  turtleRenderer.drawAll([{
+    alive: true,
+    speciesId: 'forest_canopy',
+    maxBranchDepth: 8,
+    preset: { terminal: 'leaf', colorLeaf: '#22c55e', colorTerminal: '#86efac' },
+    segments: [{ x1: 300, y1: 240, x2: 300, y2: 220, depth: 7, isTerminal: true, leafSenescenceStage: 3 }]
+  }], envGrid);
+  w.fill = origFill;
+  assert(swayColors.length > 0 && !swayColors.some((c) => c === '#86efac' || c === '#22c55e'),
+    `senescent canopy sway shifts away from fresh green (${swayColors.join(',')})`);
+}
+
 console.log(`\n============================\nPASS checks: ${passed}  FAIL checks: ${failed}`);
 if (failed > 0) process.exit(1);

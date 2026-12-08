@@ -158,12 +158,79 @@
       }
     }
 
-    /** Emits slow biome-specific ambient particles (pollen, bubbles, dust). */
-    emitAmbient(biomeId) {
+    /** Emits immediate visual feedback when switching climate presets. */
+    emitClimateBurst(climate, windX = 0, windY = 0) {
+      if (climate === 'normal') return;
+      const count = climate === 'rain' ? 24 : 18;
+      for (let i = 0; i < count && this._budget() > 0; i++) {
+        this._emitWeatherParticle(climate, windX, windY, true);
+      }
+    }
+
+    _emitWeatherParticle(climate, windX = 0, windY = 0, spreadY = false) {
+      if (this._budget() <= 0) return;
+      const W = CONFIG.CANVAS_WIDTH;
+      const H = CONFIG.CANVAS_HEIGHT;
+      const surfaceY = H - 120;
+      if (climate === 'rain') {
+        const vx = windX * 48 + (Math.random() - 0.5) * 8;
+        const vy = 155 + Math.random() * 55;
+        this._push({
+          x: Math.random() * (W + 80) - 40,
+          y: spreadY ? Math.random() * surfaceY : -8 - Math.random() * 24,
+          vx,
+          vy,
+          life: 1.0,
+          decay: 0.34 + Math.random() * 0.14,
+          size: 2,
+          col: Math.random() < 0.5 ? [125, 211, 252] : [186, 230, 253],
+          shape: 'rain'
+        });
+      } else if (climate === 'drought') {
+        const wx = Math.abs(windX) > 0.05 ? windX : -0.5;
+        this._push({
+          x: Math.random() * W,
+          y: surfaceY - 10 - Math.random() * (spreadY ? 260 : 180),
+          vx: wx * 42 + (Math.random() - 0.5) * 14,
+          vy: -4 + Math.random() * 8,
+          life: 1.0,
+          decay: 0.28 + Math.random() * 0.16,
+          size: 2 + Math.random() * 2,
+          col: Math.random() < 0.55 ? [245, 158, 11] : [253, 224, 71],
+          shape: 'pixel',
+          sway: Math.random() * Math.PI * 2
+        });
+      } else if (climate === 'marine') {
+        const wx = Math.abs(windX) > 0.05 ? windX : 0.75;
+        this._push({
+          x: wx >= 0 ? (spreadY ? Math.random() * W : -12) : (spreadY ? Math.random() * W : W + 12),
+          y: 30 + Math.random() * (surfaceY - 50),
+          vx: wx * 95 + (Math.random() - 0.5) * 18,
+          vy: windY * 60 + (Math.random() - 0.5) * 10,
+          life: 1.0,
+          decay: 0.32 + Math.random() * 0.18,
+          size: 2,
+          col: Math.random() < 0.5 ? [224, 247, 255] : [103, 232, 249],
+          shape: 'gust',
+          sway: Math.random() * Math.PI * 2
+        });
+      }
+    }
+
+    /** Emits slow biome-specific ambient particles (and climate particles when active). */
+    emitAmbient(biomeId, climate = 'normal', windX = 0, windY = 0) {
       if (this._budget() <= 0) return;
       const Bi = B();
       const W = CONFIG.CANVAS_WIDTH;
       const H = CONFIG.CANVAS_HEIGHT;
+
+      if (climate && climate !== 'normal') {
+        const count = climate === 'rain' ? 3 : 2;
+        for (let i = 0; i < count && this._budget() > 0; i++) {
+          this._emitWeatherParticle(climate, windX, windY, false);
+        }
+        return;
+      }
 
       if (biomeId === Bi.CORAL_REEF) {
         // Rising white pixel bubbles with blue outline.
@@ -220,16 +287,18 @@
           p.x += Math.sin(p.sway) * 10 * dt;
         }
         if (p.buoyant) p.vy += 8 * dt;          // seed bubbles decelerate gently
-        else if (!p.followFlow && !p.sway) p.vy += g * dt * 0.2; // gentle gravity
+        else if (!p.followFlow && !p.sway && p.shape !== 'rain') p.vy += g * dt * 0.2; // gentle gravity
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.life -= p.decay * dt;
       }
       // In-place compaction to avoid allocating a new array every frame.
       let w = 0;
+      const rainFloor = CONFIG.CANVAS_HEIGHT - 118;
       for (let r = 0; r < this.particles.length; r++) {
         const p = this.particles[r];
-        if (p.life > 0 && p.y > -20 && p.y < CONFIG.CANVAS_HEIGHT + 20) {
+        if (p.shape === 'rain' && p.y >= rainFloor) continue;
+        if (p.life > 0 && p.y > -30 && p.y < CONFIG.CANVAS_HEIGHT + 20) {
           this.particles[w++] = p;
         }
       }
@@ -248,6 +317,20 @@
           }
           fill(p.col[0], p.col[1], p.col[2], a * 0.65);
           circle(p.x, p.y, p.size);
+          noStroke();
+        } else if (p.shape === 'rain') {
+          stroke(p.col[0], p.col[1], p.col[2], Math.min(220, a));
+          strokeWeight(1.5);
+          const x1 = Math.round(p.x);
+          const y1 = Math.round(p.y);
+          line(x1, y1, Math.round(x1 + p.vx * 0.045), Math.round(y1 + p.vy * 0.045));
+          noStroke();
+        } else if (p.shape === 'gust') {
+          stroke(p.col[0], p.col[1], p.col[2], Math.min(180, a));
+          strokeWeight(1.5);
+          const x1 = Math.round(p.x);
+          const y1 = Math.round(p.y);
+          line(x1, y1, Math.round(x1 + p.vx * 0.14), Math.round(y1 + p.vy * 0.14));
           noStroke();
         } else {
           // Pixel-art: crisp little squares (pollen, dust, rock shards).

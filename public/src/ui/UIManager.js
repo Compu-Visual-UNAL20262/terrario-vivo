@@ -124,7 +124,9 @@
         if (key === 'activeSpeciesId') { this._syncSpeciesSelect(); this._refreshGrammar(); }
         if (key === 'activeTool') this._syncToolButtons();
         if (key === 'selectedPlantId' || key === 'inspectorEnabled') this._refreshPlantInspector();
-        if (key === 'diurnalEnabled' || key === 'solarTime' || key === 'diurnalSpeed') this._syncEnvironmentalControls();
+        if (key === 'diurnalEnabled' || key === 'solarTime' || key === 'diurnalSpeed' || key === 'activeClimate') {
+          this._syncEnvironmentalControls();
+        }
         if (key === 'showHeatmap') this._syncHeatmapControls();
         if (key === 'isPaused') this._syncPlayButtons();
         if (this.refs.sliders && this.refs.sliders[key] && typeof this.refs.sliders[key]._syncVal === 'function') {
@@ -924,17 +926,21 @@
     _climatePresets() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-tools climate-presets';
+      this.refs.climateButtons = {};
       const presets = [
-        ['rain', '🌧️ Lluvia fértil', 'Lluvia Fértil'],
-        ['drought', '🏜️ Sequía', 'Sequía'],
-        ['marine', '🌊 Brisa marina', 'Brisa Marina']
+        ['rain', '🌧️ Lluvia fértil', 'Activa lluvia fértil con nubes cargadas y recarga de suelo (clic de nuevo para volver a normal)'],
+        ['drought', '🏜️ Sequía', 'Activa sequía cálida con evaporación y polvo seco (clic de nuevo para volver a normal)'],
+        ['marine', '🌊 Brisa marina', 'Activa brisa marina intensa y corrientes activas (clic de nuevo para volver a normal)']
       ];
-      presets.forEach(([id, text]) => {
+      presets.forEach(([id, text, tip]) => {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'hud-btn';
         btn.textContent = text;
+        btn.title = tip;
+        btn.dataset.climate = id;
         btn.addEventListener('click', () => this._applyClimatePreset(id));
+        this.refs.climateButtons[id] = btn;
         wrap.appendChild(btn);
       });
       return wrap;
@@ -942,22 +948,42 @@
 
     _applyClimatePreset(id) {
       const env = this.simEngine.envGrid;
+      const particles = this.simEngine.particleSystem;
+      if (this.appState.activeClimate === id) {
+        this.appState.activeClimate = 'normal';
+        this.appState.nutrientAvailability = 0.7;
+        this._setEnvironmentalFlowVector(0, 0);
+        env?.setWeatherProfile?.('normal');
+        this.showToast('☀️ Clima normal restablecido', 'info');
+        this._syncEnvironmentalControls();
+        return;
+      }
+
       if (id === 'rain') {
+        this.appState.activeClimate = 'rain';
         this.appState.nutrientAvailability = 1;
         this._setEnvironmentalFlowVector(0.15, 0);
+        env?.setWeatherProfile?.('rain');
         if (env?.applyFertilizerCircle) {
           this.simEngine.prepareEnvAction?.();
           env.applyFertilizerCircle(72, 52, 18);
           this.simEngine.recordEnvAction?.('f', 72, 52, 18);
         }
+        particles?.emitClimateBurst?.('rain', 0.15, 0);
         this.showToast('🌧️ Lluvia fértil aplicada', 'positive');
       } else if (id === 'drought') {
+        this.appState.activeClimate = 'drought';
         this.appState.nutrientAvailability = 0.25;
         this._setEnvironmentalFlowVector(-0.65, 0);
+        env?.setWeatherProfile?.('drought');
+        particles?.emitClimateBurst?.('drought', -0.65, 0);
         this.showToast('🏜️ Sequía activa', 'warning');
       } else {
+        this.appState.activeClimate = 'marine';
         this.appState.nutrientAvailability = 0.7;
         this._setEnvironmentalFlowVector(0.85, -0.05);
+        env?.setWeatherProfile?.('marine');
+        particles?.emitClimateBurst?.('marine', 0.85, -0.05);
         this.showToast('🌊 Brisa marina aplicada', 'positive');
       }
       this._syncEnvironmentalControls();
@@ -1250,6 +1276,14 @@
         if (this.refs.windReadout) {
           this.refs.windReadout.textContent = this._flowAngleLabel(angle);
         }
+      }
+      if (this.refs.climateButtons) {
+        const active = this.appState.activeClimate || 'normal';
+        Object.entries(this.refs.climateButtons).forEach(([id, btn]) => {
+          const on = id === active;
+          btn.classList?.toggle?.('active', on);
+          btn.setAttribute?.('aria-pressed', String(on));
+        });
       }
     }
 
@@ -2290,7 +2324,9 @@
 
       if (tickCount > 0) writeVarUint(tickCount);
       if (appParams) {
-        out.push((appParams.diurnalEnabled ? 1 : 0) | (appParams.isPaused ? 2 : 0));
+        const CLIMATES = ['normal', 'rain', 'drought', 'marine'];
+        const cIdx = Math.max(0, CLIMATES.indexOf(appParams.activeClimate || 'normal'));
+        out.push((appParams.diurnalEnabled ? 1 : 0) | (appParams.isPaused ? 2 : 0) | ((cIdx & 3) << 2));
         writeVarUint(Math.max(0, Math.round((appParams.tropismStrength ?? 0.5) * 1000)));
         writeVarUint(Math.max(0, Math.round((appParams.nutrientAvailability ?? 0.7) * 1000)));
         writeVarUint(Math.max(0, Math.round((appParams.growthSpeed ?? 1.0) * 1000)));
@@ -2412,6 +2448,7 @@
       const tickCount = hasTickCount ? readVarUint() : 0;
       let appParams = null;
       if (hasAppParams) {
+        const CLIMATES = ['normal', 'rain', 'drought', 'marine'];
         const pFlags = readByte();
         appParams = {
           diurnalEnabled: Boolean(pFlags & 1),
@@ -2422,6 +2459,8 @@
           diurnalSpeed: readVarUint() / 1000,
           solarTime: readVarUint() / 10000
         };
+        const climate = CLIMATES[(pFlags >> 2) & 3] || 'normal';
+        if (climate !== 'normal') appParams.activeClimate = climate;
       }
 
       const lightDir = hasLight ? [readInt16() / 1000, readInt16() / 1000] : [0, 1];

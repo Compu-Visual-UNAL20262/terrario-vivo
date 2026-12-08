@@ -110,6 +110,8 @@
 
       // (0) Optional diurnal solar progression (no-op while diurnalEnabled is false).
       this._advanceDiurnal(tickDt);
+      const climate = appState.activeClimate || 'normal';
+      if (envGrid.weatherProfile !== climate) envGrid.setWeatherProfile?.(climate);
 
       // (1) Advance environmental physics.
       envGrid.update(tickDt, appState);
@@ -220,7 +222,8 @@
           this._pendingSenescenceOpacity = this._pendingSenescenceOpacity || senescenceCanopyChanged;
           this._pendingSenescenceLayer = this._pendingSenescenceLayer || senescenceRenderChanged;
           if (this._lastSenescenceRebuildTick < 0) this._lastSenescenceRebuildTick = this.metrics.tickCount;
-          if (this.metrics.tickCount - this._lastSenescenceRebuildTick >= 64) {
+          if (this.metrics.tickCount - this._lastSenescenceRebuildTick >= 64 &&
+              (this._pendingSenescenceOpacity || this.metrics.growingCount === 0)) {
             if (this._pendingSenescenceOpacity) {
               this.rebuildCanopyOpacity();
               opacityChanged = true;
@@ -251,9 +254,13 @@
         }
       }
 
-      // Lightweight ambient particle emission.
-      if (!this._replaying && particleSystem && this.metrics.tickCount % 4 === 0) {
-        particleSystem.emitAmbient(appState.activeBiomeId);
+      // Lightweight ambient / active-climate particle emission.
+      if (!this._replaying && particleSystem) {
+        const weatherTick = climate !== 'normal' && (this.metrics.tickCount % 2 === 0);
+        if (weatherTick || this.metrics.tickCount % 4 === 0) {
+          const w = envGrid.getWindVector ? envGrid.getWindVector() : { windX: 0, windY: 0 };
+          particleSystem.emitAmbient(appState.activeBiomeId, climate, w.windX, w.windY);
+        }
       }
 
       // (6) Update simulation metrics.
@@ -1133,6 +1140,9 @@
       this.lsystemEngine.resetSequence?.();
       this._timeline = [];
       this._initialEnv = null;
+      if (this.appState && 'activeClimate' in this.appState) {
+        this.appState.activeClimate = 'normal';
+      }
       this._initialParams = this._captureAppParams();
       this.envGrid.reset(biomeId);
       this.turtleRenderer.clearLayer();
@@ -1186,7 +1196,7 @@
     // ------------------------------------------------------------------
     _captureAppParams() {
       const s = this.appState || {};
-      return {
+      const out = {
         tropismStrength: Math.round((s.tropismStrength ?? 0.5) * 1000) / 1000,
         nutrientAvailability: Math.round((s.nutrientAvailability ?? 0.7) * 1000) / 1000,
         growthSpeed: Math.round((s.growthSpeed ?? 1.0) * 1000) / 1000,
@@ -1195,6 +1205,10 @@
         diurnalSpeed: Math.round((s.diurnalSpeed ?? 1.0) * 1000) / 1000,
         isPaused: Boolean(s.isPaused)
       };
+      if (s.activeClimate && s.activeClimate !== 'normal') {
+        out.activeClimate = s.activeClimate;
+      }
+      return out;
     }
 
     _hasNonDefaultParams(p) {
@@ -1205,7 +1219,8 @@
         Boolean(p.diurnalEnabled) ||
         Math.abs((p.diurnalSpeed ?? 1.0) - 1.0) > 1e-4 ||
         Math.abs((p.solarTime ?? 0.25) - 0.25) > 1e-4 ||
-        Boolean(p.isPaused)
+        Boolean(p.isPaused) ||
+        Boolean(p.activeClimate && p.activeClimate !== 'normal')
       );
     }
 
@@ -1218,12 +1233,19 @@
       if (p.diurnalEnabled !== undefined) s.diurnalEnabled = Boolean(p.diurnalEnabled);
       if (p.solarTime !== undefined) s.solarTime = p.solarTime;
       if (p.diurnalSpeed !== undefined) s.diurnalSpeed = p.diurnalSpeed;
+      if (p.activeClimate !== undefined) {
+        s.activeClimate = p.activeClimate;
+        this.envGrid?.setWeatherProfile?.(s.activeClimate);
+      }
       if (includePaused && p.isPaused !== undefined) s.isPaused = Boolean(p.isPaused);
     }
 
     _onAppParamChange(key) {
+      if (key === 'activeClimate') {
+        this.envGrid?.setWeatherProfile?.(this.appState.activeClimate || 'normal');
+      }
       if (this._replaying || this._advancingDiurnal) return;
-      const TRACKED = ['tropismStrength', 'nutrientAvailability', 'growthSpeed', 'diurnalEnabled', 'diurnalSpeed', 'solarTime'];
+      const TRACKED = ['tropismStrength', 'nutrientAvailability', 'growthSpeed', 'diurnalEnabled', 'diurnalSpeed', 'solarTime', 'activeClimate'];
       if (!TRACKED.includes(key)) return;
       if (this.metrics.tickCount === 0) {
         this._initialParams = this._captureAppParams();

@@ -49,6 +49,8 @@
       // Uniform atmospheric wind (felt by AIR cells in FOREST / ARID_CAVE).
       this.windX = 0.0;
       this.windY = 0.0;
+      // Active weather profile ('normal' | 'rain' | 'drought' | 'marine').
+      this.weatherProfile = 'normal';
       // Biome substrate types for the upper / lower bands (set by reset()).
       this._substrateTop = CONFIG.SUBSTRATES.AIR;
       this._substrateBottom = CONFIG.SUBSTRATES.SOIL;
@@ -106,6 +108,7 @@
     /** Resets the grid for a specific biome. */
     reset(biomeId) {
       this.biomeId = biomeId || this.biomeId;
+      this.weatherProfile = 'normal';
       const S = CONFIG.SUBSTRATES;
       const biome = global.Ecosystems?.getBiome?.(this.biomeId);
       const bottom = (biome && S[biome.substrateBottom]) || S.SOIL;
@@ -162,6 +165,17 @@
       const cy = Math.floor(py / this.cell);
       if (!this.inBounds(cx, cy)) return null;
       return this.cells[this._idx(cx, cy)];
+    }
+
+    /** Sets the active atmospheric weather profile ('normal' | 'rain' | 'drought' | 'marine'). */
+    setWeatherProfile(profile) {
+      this.weatherProfile = profile === 'rain' || profile === 'drought' || profile === 'marine'
+        ? profile
+        : 'normal';
+    }
+
+    getWeatherProfile() {
+      return this.weatherProfile || 'normal';
     }
 
     /**
@@ -684,10 +698,14 @@
       }
 
       // (2) Buffer swap + substrate regeneration toward target equilibrium.
+      const weather = this.weatherProfile || 'normal';
+      const soilFactor = weather === 'rain' ? 1.6 : (weather === 'drought' ? 0.45 : (weather === 'marine' ? 1.1 : 1));
+      const sandFactor = weather === 'rain' ? 1.5 : (weather === 'drought' ? 0.35 : 1);
+      const waterFactor = weather === 'marine' ? 1.35 : (weather === 'rain' ? 1.1 : 1);
       this._lastNutrientTarget = target;
-      const regenSoil = 0.03 * dt * target;
-      const regenSand = 0.006 * dt * target;
-      const regenWater = 0.05 * dt * target; // marine current nutrient replenishment
+      const regenSoil = 0.03 * dt * target * soilFactor;
+      const regenSand = 0.006 * dt * target * sandFactor;
+      const regenWater = 0.05 * dt * target * waterFactor; // marine current nutrient replenishment
       const hypot = Math.hypot; // local alias: avoids repeated global lookups in the hot loop
       for (let y = 0; y < rows; y++) {
         const rowBase = y * cols;
@@ -783,10 +801,84 @@
       }
 
       // Per-frame animated atmospheric overlays (never baked into static cache).
+      const surfaceY = this._surfaceRow() * this.cell;
       if (this.biomeId === B.FOREST) {
         this._drawClouds();
       } else if (this.biomeId === B.CORAL_REEF) {
-        this._drawCurrentStreaks(this._surfaceRow() * this.cell);
+        this._drawCurrentStreaks(surfaceY);
+      }
+      this._drawWeatherOverlay(surfaceY);
+    }
+
+    /**
+     * Renders deterministic (zero Math.random) per-frame visual weather cues
+     * for 'rain', 'drought', and 'marine' so climate presets are immediately
+     * legible across sky, horizon, and wind streaks.
+     */
+    _drawWeatherOverlay(surfaceY) {
+      const weather = this.weatherProfile || 'normal';
+      if (weather === 'normal') return;
+      const W = CONFIG.CANVAS_WIDTH;
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const isReef = this.biomeId === CONFIG.BIOMES.CORAL_REEF;
+
+      noStroke();
+      if (weather === 'rain') {
+        fill(71, 96, 132, isReef ? 28 : 48);
+        rect(0, 0, W, surfaceY);
+        if (isReef) {
+          fill(165, 243, 252, 28);
+          rect(0, 0, W, 18);
+          return;
+        }
+        fill(56, 189, 248, 24);
+        rect(0, surfaceY, W, 12);
+        stroke(186, 230, 253, 125);
+        strokeWeight(1.5);
+        const windDx = this.windX * 10;
+        for (let i = 0; i < 42; i++) {
+          const h = this._cellHash(i, 7, 13);
+          const rx = (((h * W + fc * (this.windX * 3.5 + 0.5)) % W) + W) % W;
+          const ry = (i * 53 + fc * 7.5) % Math.max(20, surfaceY - 10);
+          line(rx, ry, rx + windDx, Math.min(surfaceY, ry + 11));
+        }
+        noStroke();
+      } else if (weather === 'drought') {
+        fill(245, 158, 11, isReef ? 18 : 30);
+        rect(0, 0, W, surfaceY);
+        if (!isReef) {
+          fill(180, 83, 9, 34);
+          rect(0, surfaceY, W, 12);
+          stroke(253, 224, 71, 80);
+          strokeWeight(1.2);
+          const vx = Math.abs(this.windX) > 0.05 ? this.windX * 2.4 : -1.2;
+          for (let i = 0; i < 18; i++) {
+            const h = this._cellHash(i, 19, 37);
+            const sx = (((h * W + fc * vx) % W) + W) % W;
+            const sy = surfaceY - 12 - (i * 19) % 130;
+            line(sx, sy, sx + (vx >= 0 ? 18 : -18), sy);
+          }
+          noStroke();
+        }
+      } else if (weather === 'marine') {
+        fill(56, 189, 248, 22);
+        rect(0, 0, W, surfaceY);
+        if (isReef) {
+          fill(165, 243, 252, 24);
+          rect(0, 0, W, 22);
+          return;
+        }
+        stroke(224, 247, 255, 105);
+        strokeWeight(1.5);
+        const vx = Math.abs(this.windX) > 0.05 ? this.windX * 4.2 : 3.2;
+        const dir = vx >= 0 ? 1 : -1;
+        for (let i = 0; i < 20; i++) {
+          const h = this._cellHash(i, 23, 53);
+          const sx = (((h * W + fc * vx) % W) + W) % W;
+          const sy = 28 + ((i * 37) % Math.max(40, surfaceY - 60));
+          line(sx, sy, sx + dir * 26, sy + this.windY * 8);
+        }
+        noStroke();
       }
     }
 
@@ -1127,28 +1219,53 @@
       }
     }
 
-    /** Decorative slow-drifting white pixel-art clouds. */
+    /** Decorative slow-drifting pixel-art clouds modulated by wind & weather. */
     _drawClouds() {
-      const t = (typeof frameCount !== 'undefined' ? frameCount : 0) * 0.15;
-      const clouds = [
-        { x: 120, y: 64, s: 15 },
-        { x: 420, y: 108, s: 18 },
-        { x: 690, y: 54, s: 14 },
-        { x: 860, y: 136, s: 12 }
-      ];
+      const weather = this.weatherProfile || 'normal';
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const drift = Math.abs(this.windX) > 0.05 ? this.windX * 1.4 : 0.15;
+      const t = fc * drift;
+      const clouds = weather === 'rain'
+        ? [
+          { x: 90, y: 54, s: 18 },
+          { x: 260, y: 92, s: 20 },
+          { x: 440, y: 60, s: 19 },
+          { x: 630, y: 98, s: 17 },
+          { x: 790, y: 50, s: 18 },
+          { x: 910, y: 112, s: 15 }
+        ]
+        : (weather === 'drought'
+          ? [{ x: 320, y: 74, s: 12 }]
+          : [
+            { x: 120, y: 64, s: 15 },
+            { x: 420, y: 108, s: 18 },
+            { x: 690, y: 54, s: 14 },
+            { x: 860, y: 136, s: 12 }
+          ]);
       const k = this._decorScaleX();
+      const span = CONFIG.CANVAS_WIDTH + 140;
       for (const cl of clouds) {
-        const cx = (cl.x * k + t) % (CONFIG.CANVAS_WIDTH + 120) - 60;
-        this._pixelCloud(cx, cl.y, cl.s);
+        const cx = (((cl.x * k + t) % span) + span) % span - 70;
+        this._pixelCloud(cx, cl.y, cl.s, weather);
       }
     }
 
-    /** Stepped pixel-art cloud: #93c5fd base shadow + white stacked blocks. */
-    _pixelCloud(x, y, s) {
+    /** Stepped pixel-art cloud: shifts between crisp white, rain slate, and drought wisp. */
+    _pixelCloud(x, y, s, weather = 'normal') {
       noStroke();
-      fill(147, 197, 253, 180);
-      rect(x, y + s * 0.6, s * 3, s * 0.8);
-      fill(255, 255, 255, 235);
+      if (weather === 'rain') {
+        fill(100, 116, 139, 210);
+        rect(x, y + s * 0.6, s * 3.2, s * 0.85);
+        fill(148, 163, 184, 235);
+      } else if (weather === 'drought') {
+        fill(254, 240, 138, 95);
+        rect(x, y + s * 0.6, s * 3, s * 0.7);
+        fill(255, 251, 235, 115);
+      } else {
+        fill(147, 197, 253, 180);
+        rect(x, y + s * 0.6, s * 3, s * 0.8);
+        fill(255, 255, 255, 235);
+      }
       rect(x, y + s * 0.4, s * 3, s * 0.8);
       rect(x + s * 0.6, y, s * 1.8, s * 0.8);
       rect(x + s * 1.4, y + s * 0.2, s * 1.2, s * 0.8);

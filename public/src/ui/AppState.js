@@ -46,6 +46,7 @@
       // Ariadna: dedicated biological inspection and environmental lab state.
       this._selectedPlantId = null;
       this._inspectorEnabled = false;
+      this._activeClimate = 'normal';
     }
 
     /** Returns the first valid species ID of a biome (via Ecosystems if loaded). */
@@ -183,6 +184,14 @@
       if (next === this._inspectorEnabled) return;
       this._inspectorEnabled = next;
       this._notify('inspectorEnabled');
+    }
+
+    get activeClimate() { return this._activeClimate; }
+    set activeClimate(mode) {
+      const valid = mode === 'rain' || mode === 'drought' || mode === 'marine' ? mode : 'normal';
+      if (valid === this._activeClimate) return;
+      this._activeClimate = valid;
+      this._notify('activeClimate');
     }
   }
 
