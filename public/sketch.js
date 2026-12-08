@@ -420,6 +420,9 @@ function _setupPixelHud() {
 
     // 7. Grow the canvas with a visual sky band so it fills the screen.
     _applySkyExtension();
+
+    // 8. Species drawer that slides out of slot 1 (Semilla).
+    _setupSeedDrawer();
   } catch (e) {
     console.warn('[sketch] HUD pixel no disponible:', e);
   }
@@ -730,6 +733,164 @@ let _skyResizeTimer = null;
 function windowResized() {
   if (_skyResizeTimer) clearTimeout(_skyResizeTimer);
   _skyResizeTimer = setTimeout(_applySkyExtension, 120);
+}
+
+// --- Seed drawer (Farid) --------------------------------------------------------
+// Selecting slot 1 (Semilla) slides a wooden drawer out to the right of the slot
+// with every species of the active biome (mirrors the species <select>, so AI
+// species appear too) plus a "+" slot that opens "Crear especie con IA".
+// Behaviour agreed with the team:
+//   - opens when the seed tool becomes active, or when slot 1 is clicked again;
+//   - picking a species keeps it open;
+//   - closes when the user clicks anywhere outside it (which includes planting
+//     on the terrarium), switches tool or presses Esc.
+// Slot 1 also shows a small badge with the active species icon.
+const seedDrawer = { el: null, row: null, open: false, justOpened: false };
+
+function _speciesIconUrl(id) {
+  const file = PIXEL_SPECIES_ICONS.includes(id) ? `sp_${id}.png` : 'sp_custom.png';
+  return `url("./assets/icons/${file}")`;
+}
+
+function _seedSlot() {
+  const refs = (uiManager && uiManager.refs) || {};
+  return (refs.quickToolButtons || {})[CONFIG.TOOLS.SEED] || null;
+}
+
+function _setupSeedDrawer() {
+  const sel = uiManager && uiManager.refs && uiManager.refs.speciesSelect;
+  const slot = _seedSlot();
+  if (!sel || !slot) return;
+
+  const el = document.createElement('div');
+  el.className = 'pxl-seed-drawer';
+  el.setAttribute('role', 'listbox');
+  el.setAttribute('aria-label', 'Especies del bioma');
+  el.hidden = true;
+  const row = document.createElement('div');
+  row.className = 'pxl-seed-drawer-row';
+  el.appendChild(row);
+  document.body.appendChild(el);
+  seedDrawer.el = el;
+  seedDrawer.row = row;
+
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(_buildSeedDrawer).observe(sel, { childList: true });
+    const aiBtn = uiManager.refs.aiSpeciesBtn;
+    if (aiBtn) new MutationObserver(_syncSeedDrawerAi).observe(aiBtn, { attributes: true, attributeFilter: ['disabled'] });
+  }
+  _buildSeedDrawer();
+
+  // Re-click on slot 1 while the seed tool is already active toggles the drawer.
+  slot.addEventListener('click', () => {
+    if (seedDrawer.justOpened) return; // this same click just activated the tool
+    _setSeedDrawer(!seedDrawer.open);
+  });
+
+  // Click outside (including planting on the canvas) closes it.
+  document.addEventListener('pointerdown', (e) => {
+    if (!seedDrawer.open) return;
+    const t = e.target;
+    if (seedDrawer.el.contains(t) || slot.contains(t)) return;
+    _setSeedDrawer(false);
+  }, true);
+
+  window.addEventListener('keydown', (e) => {
+    if (seedDrawer.open && (e.key === 'Escape' || e.code === 'Escape')) _setSeedDrawer(false);
+  });
+  window.addEventListener('resize', () => { if (seedDrawer.open) _placeSeedDrawer(); });
+
+  appState.subscribe((_s, key) => {
+    if (key === 'activeTool') _setSeedDrawer(appState.activeTool === CONFIG.TOOLS.SEED);
+    if (key === 'activeSpeciesId') _syncSeedDrawer();
+  });
+  _syncSeedDrawer();
+}
+
+function _buildSeedDrawer() {
+  const sel = uiManager && uiManager.refs && uiManager.refs.speciesSelect;
+  const row = seedDrawer.row;
+  if (!sel || !row) return;
+  row.innerHTML = '';
+  [...sel.options].forEach((opt, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pxl-drawer-slot';
+    b.dataset.species = opt.value;
+    b.dataset.name = opt.textContent;
+    b.title = opt.textContent;
+    b.setAttribute('role', 'option');
+    b.style.setProperty('--icon', _speciesIconUrl(opt.value));
+    b.style.setProperty('--i', String(i)); // staggered slide-in
+    b.addEventListener('click', () => { appState.activeSpeciesId = opt.value; });
+    row.appendChild(b);
+  });
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'pxl-drawer-slot pxl-drawer-add';
+  add.dataset.name = 'Crear especie con IA';
+  add.style.setProperty('--icon', 'url("./assets/icons/sp_add.png")');
+  add.style.setProperty('--i', String(sel.options.length));
+  add.addEventListener('click', () => {
+    const aiBtn = uiManager.refs.aiSpeciesBtn;
+    if (aiBtn && !aiBtn.disabled) {
+      _setSeedDrawer(false);
+      aiBtn.click();
+    } else if (uiManager.showToast) {
+      uiManager.showToast('🤖 La IA no está disponible: configura GEMINI_API_KEY u OPENAI_API_KEY', 'info');
+    }
+  });
+  row.appendChild(add);
+  _syncSeedDrawerAi();
+  _syncSeedDrawer();
+  if (seedDrawer.open) _placeSeedDrawer();
+}
+
+function _syncSeedDrawerAi() {
+  const add = seedDrawer.row && seedDrawer.row.querySelector('.pxl-drawer-add');
+  const aiBtn = uiManager && uiManager.refs && uiManager.refs.aiSpeciesBtn;
+  if (!add) return;
+  const off = !aiBtn || aiBtn.disabled;
+  add.classList.toggle('is-disabled', off);
+  add.title = off ? 'Crear especie con IA (requiere configurar la IA)' : 'Crear especie con IA';
+}
+
+function _syncSeedDrawer() {
+  const id = appState.activeSpeciesId;
+  if (seedDrawer.row) {
+    [...seedDrawer.row.querySelectorAll('[data-species]')].forEach((b) => {
+      const on = b.dataset.species === id;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+  }
+  const slot = _seedSlot();
+  if (slot && id) slot.style.setProperty('--species-icon', _speciesIconUrl(id));
+}
+
+function _setSeedDrawer(open) {
+  const want = Boolean(open) && appState.activeTool === CONFIG.TOOLS.SEED;
+  if (!seedDrawer.el) return;
+  if (want && !seedDrawer.open) {
+    seedDrawer.justOpened = true;
+    setTimeout(() => { seedDrawer.justOpened = false; }, 0);
+  }
+  seedDrawer.open = want;
+  seedDrawer.el.hidden = !want;
+  document.body.classList.toggle('seed-drawer-open', want);
+  const slot = _seedSlot();
+  if (slot) slot.setAttribute('aria-expanded', String(want));
+  if (want) _placeSeedDrawer();
+}
+
+/** Anchors the drawer to the right edge of slot 1, vertically centred on it. */
+function _placeSeedDrawer() {
+  const slot = _seedSlot();
+  if (!slot || !seedDrawer.el) return;
+  const r = slot.getBoundingClientRect();
+  const el = seedDrawer.el;
+  el.style.left = `${Math.round(r.right + 6)}px`;
+  el.style.top = `${Math.round(r.top + r.height / 2)}px`;
 }
 
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---

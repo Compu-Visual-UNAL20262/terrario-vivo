@@ -2832,3 +2832,164 @@ body.pixel-hud .gallery-input {
 .pxl-rotate-btn {
   font: 400 22px/1.1 "VT323", monospace;
 }
+
+/* =========================================================================
+   Pixel HUD — seed drawer (sketch.js `_setupSeedDrawer`)
+   A wooden drawer that slides out to the right of slot 1 with the species
+   of the active biome and a "+" slot (Crear especie con IA). Positioned by
+   JS (left/top = right-middle of slot 1); hovering a species lifts it with
+   a stepped pixel bob and shows its name.
+   ========================================================================= */
+.pxl-seed-drawer {
+  display: none;
+}
+
+body.pixel-hud .pxl-seed-drawer:not([hidden]) {
+  --drawer-slot: calc(var(--slot-size) * 0.9);
+  position: fixed;
+  z-index: 42;
+  display: block;
+  transform: translateY(-50%);
+  max-width: calc(100vw - var(--slot-size) - 48px);
+  padding: 4px 6px;
+  border: 12px solid transparent;
+  border-image: url("./assets/ui/wood_panel.png") 6 fill / 12px stretch;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 4px 0 rgba(44, 24, 30, 0.4));
+  transform-origin: left center;
+  animation: pxl-drawer-open 0.18s steps(4, end);
+}
+
+/* Little wooden hinge joining the drawer to slot 1. */
+body.pixel-hud .pxl-seed-drawer:not([hidden])::before {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 50%;
+  width: 10px;
+  height: 18px;
+  margin-top: -9px;
+  background: var(--wood-dark, #693e28);
+  border: 2px solid var(--wood-ink, #2c181e);
+}
+
+@keyframes pxl-drawer-open {
+  from { transform: translateY(-50%) scaleX(0.2); opacity: 0.4; }
+  to { transform: translateY(-50%) scaleX(1); opacity: 1; }
+}
+
+body.pixel-hud .pxl-seed-drawer-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(8 * (var(--drawer-slot) + 6px));
+}
+
+body.pixel-hud .pxl-drawer-slot {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--drawer-slot);
+  height: var(--drawer-slot);
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  background-image: var(--icon), url("./assets/ui/slot_normal.png");
+  background-position: center, 0 0;
+  background-size: 50% 50%, 100% 100%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  animation: pxl-drawer-slot-in 0.2s steps(3, end) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+
+@keyframes pxl-drawer-slot-in {
+  from { opacity: 0; transform: translateX(-10px); }
+  to { opacity: 1; transform: none; }
+}
+
+body.pixel-hud .pxl-drawer-slot:hover,
+body.pixel-hud .pxl-drawer-slot:focus-visible {
+  background-image: var(--icon), url("./assets/ui/slot_hover.png");
+  animation: pxl-drawer-bob 0.5s steps(4, end) infinite;
+  z-index: 1;
+}
+
+body.pixel-hud .pxl-drawer-slot.active {
+  background-image: var(--icon), url("./assets/ui/slot_selected.png");
+}
+
+body.pixel-hud .pxl-drawer-slot:active {
+  background-image: var(--icon), url("./assets/ui/slot_pressed.png");
+  animation: none;
+  transform: translateY(2px);
+}
+
+/* Stepped lift-and-settle: reads as pixel-art motion, not a smooth tween. */
+@keyframes pxl-drawer-bob {
+  0%, 100% { transform: translateY(0); }
+  25% { transform: translateY(-4px); }
+  50% { transform: translateY(-6px) rotate(-3deg); }
+  75% { transform: translateY(-3px) rotate(2deg); }
+}
+
+/* Name label above the hovered slot. */
+body.pixel-hud .pxl-drawer-slot::after {
+  content: attr(data-name);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 220px;
+  padding: 3px 8px;
+  font: 400 19px/1.1 var(--pixel-body, monospace);
+  color: var(--paper-ink, #3b2414);
+  background: var(--paper-light, #f6e3bd);
+  border: 2px solid var(--wood-ink, #2c181e);
+  box-shadow: 2px 2px 0 var(--wood-ink, #2c181e);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+body.pixel-hud .pxl-drawer-slot:hover::after,
+body.pixel-hud .pxl-drawer-slot:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* "+" slot: dimmed when the AI is not configured (still clickable: explains why). */
+body.pixel-hud .pxl-drawer-add.is-disabled {
+  filter: grayscale(0.8) brightness(0.92);
+}
+
+/* Slot 1 shows the active species as a corner badge. */
+body.pixel-hud .qb-hotbar .tool-btn[data-tool="SEED"]::after {
+  content: "";
+  position: absolute;
+  right: 6%;
+  bottom: 6%;
+  width: 40%;
+  height: 40%;
+  background: var(--species-icon, none) center / 70% 70% no-repeat, var(--paper-light, #f6e3bd);
+  border: 2px solid var(--wood-ink, #2c181e);
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+/* Phones: the open side panel hides the hotbar, hide the drawer too. */
+@media (max-width: 767.98px) {
+  body.pixel-hud.pixel-panel-open .pxl-seed-drawer {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.pixel-hud .pxl-seed-drawer:not([hidden]),
+  body.pixel-hud .pxl-drawer-slot,
+  body.pixel-hud .pxl-drawer-slot:hover,
+  body.pixel-hud .pxl-drawer-slot:focus-visible {
+    animation: none;
+  }
+}
