@@ -374,29 +374,21 @@ function _setupPixelHud() {
     }
     if (refs.quickHeatmapBtn) refs.quickHeatmapBtn.classList.add('qb-heatmap');
 
-    // 2. Experiments + capture + fullscreen move into a card at the end of the side panel.
-    const hud = document.getElementById('hud-root');
-    const extras = [
-      document.querySelector('.qb-experiments'),
-      document.querySelector('.qb-capture'),
-      document.querySelector('.qb-view')
-    ].filter(Boolean);
-    if (hud && extras.length) {
-      const sec = document.createElement('div');
-      sec.className = 'hud-section pxl-extras';
-      const h = document.createElement('h3');
-      h.textContent = '🧪 Experimentos y vista';
-      sec.appendChild(h);
-      extras.forEach((el) => sec.appendChild(el));
-      hud.appendChild(sec);
+    // 2. Fullscreen joins Pausar / Paso / Resetear at the top. The quick-bar
+    //    experiments and PNG groups stay hidden in pixel mode (CSS): they live in
+    //    the panel's "Jugar" tab (Escenas de ejemplo, Guardar y compartir).
+    const fsBtn = theater.els && theater.els.enterBtn;
+    if (playGrp && fsBtn) {
+      fsBtn.classList.add('pxl-fullscreen');
+      playGrp.appendChild(fsBtn);
     }
 
     // 3. Vertical side tab that opens/closes the panel (overlays the terrarium).
     const tab = document.createElement('button');
     tab.type = 'button';
     tab.className = 'pxl-panel-tab';
-    tab.innerHTML = '<span>Control &amp; Gramática</span>';
-    tab.title = 'Mostrar u ocultar el panel de control';
+    tab.innerHTML = '<span>Panel</span>';
+    tab.title = 'Mostrar u ocultar el panel (Ambiente, Observar, Jugar)';
     tab.setAttribute('aria-controls', 'hud-root');
     tab.addEventListener('click', () => _setPixelPanel(!pixelHud.panelOpen));
     document.body.appendChild(tab);
@@ -459,6 +451,8 @@ function _syncPixelFullscreenBtn() {
   if (!pixelHud.enabled || !btn) return;
   const on = Boolean(document.fullscreenElement);
   btn.innerHTML = on ? '✕ Salir de pantalla completa <kbd>F</kbd>' : '⛶ Pantalla completa <kbd>F</kbd>';
+  btn.title = on ? 'Salir de pantalla completa [F]' : 'Pantalla completa [F]';
+  btn.dataset.state = on ? 'on' : 'off';
   btn.classList.toggle('active', on);
 }
 
@@ -526,21 +520,38 @@ function _setupPixelPanel() {
   const refs = (uiManager && uiManager.refs) || {};
   if (!hud) return;
 
-  // Hanging sign above the tabs.
+  // Hanging sign above the tabs, doubling as the biome selector (◀ name ▶).
   const sign = document.createElement('div');
   sign.className = 'pxl-sign';
-  sign.setAttribute('aria-hidden', 'true');
+  const mkArrow = (dir, label) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pxl-sign-arrow';
+    b.textContent = dir < 0 ? '◀' : '▶';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => _cycleBiome(dir));
+    return b;
+  };
+  const signBody = document.createElement('div');
+  signBody.className = 'pxl-sign-body';
   const signText = document.createElement('span');
-  sign.appendChild(signText);
+  signText.className = 'pxl-sign-name';
+  signText.setAttribute('aria-live', 'polite');
+  const signSub = document.createElement('small');
+  signSub.className = 'pxl-sign-sub';
+  signBody.append(signText, signSub);
+  sign.append(mkArrow(-1, 'Bioma anterior'), signBody, mkArrow(1, 'Bioma siguiente'));
   hud.insertBefore(sign, hud.firstChild);
   pixelHud.signText = signText;
+  pixelHud.signSub = signSub;
   _syncPixelSign();
 
-  // Sections duplicated by the top controls / hotbar / experiments card.
+  // Sections duplicated by the top controls / hotbar (only present if an older
+  // UIManager still renders the brush / playback cards).
   const dupAnchors = [
     refs.playBtn,
-    Object.values(refs.toolButtons || {})[0],
-    hud.querySelector('.hud-experiments')
+    Object.values(refs.toolButtons || {})[0]
   ];
   dupAnchors.forEach((el) => {
     const sec = el && el.closest ? el.closest('.hud-section') : null;
@@ -577,8 +588,24 @@ function _setupPixelPanel() {
 
 function _syncPixelSign() {
   const sel = uiManager && uiManager.refs && uiManager.refs.biomeSelect;
+  if (sel && appState.activeBiomeId) sel.value = appState.activeBiomeId; // select may be off-DOM
   const opt = sel && sel.options ? sel.options[sel.selectedIndex] : null;
   if (pixelHud.signText) pixelHud.signText.textContent = opt ? opt.textContent : 'Terrario Vivo';
+  if (pixelHud.signSub && sel && sel.options) {
+    pixelHud.signSub.textContent = `Bioma ${sel.selectedIndex + 1} de ${sel.options.length}`;
+  }
+}
+
+/** Switches to the previous (-1) or next (+1) biome from the sign arrows. */
+function _cycleBiome(dir) {
+  const sel = uiManager && uiManager.refs && uiManager.refs.biomeSelect;
+  if (!sel || !sel.options || !sel.options.length) return;
+  const n = sel.options.length;
+  const cur = Math.max(0, [...sel.options].findIndex((o) => o.value === appState.activeBiomeId));
+  const next = sel.options[(cur + dir + n) % n].value;
+  if (typeof uiManager.selectBiome === 'function') uiManager.selectBiome(next);
+  else { sel.value = next; sel.dispatchEvent(new Event('change')); }
+  _syncPixelSign();
 }
 
 function _buildSpeciesSlots() {

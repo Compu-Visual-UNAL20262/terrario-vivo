@@ -871,7 +871,7 @@ input[type="range"] {
   top: 0;
   z-index: 5;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   background: var(--bg);
   padding-bottom: 2px;
@@ -3032,4 +3032,306 @@ body.pixel-hud .qb-hotbar .tool-btn[data-tool="SEED"]::after {
   body.pixel-hud .pxl-drawer-slot:focus-visible::before {
     animation: none;
   }
+}
+
+/* =========================================================================
+   Pixel HUD — side panel layout: 3 intent tabs (Ambiente / Observar / Jugar)
+   Matches the approved mockup: biome sign with arrows, icon tiles for
+   climate / scenes / challenges / sharing, day-night switch + speed chips,
+   3x2 metric tiles. Built by UIManager.js; skinned here.
+   ========================================================================= */
+
+/* Quick-bar groups now living in the panel's "Jugar" tab. */
+body.pixel-hud .qb-experiments,
+body.pixel-hud .qb-capture,
+body.pixel-hud .qb-view {
+  display: none;
+}
+
+/* ---------- Biome sign with arrows ---------- */
+body.pixel-hud .pxl-sign {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 4px;
+}
+
+body.pixel-hud .pxl-sign-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+body.pixel-hud .pxl-sign .pxl-sign-name {
+  font: 400 22px/1 var(--pixel-sign-font);
+  letter-spacing: 0.03em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+body.pixel-hud .pxl-sign-sub {
+  font: 400 17px/1 var(--pixel-body);
+  color: #fff3d6;
+  text-shadow: 1px 1px 0 var(--wood-ink);
+}
+
+body.pixel-hud .pxl-sign-arrow {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font: 400 18px/1 var(--pixel-font);
+  color: var(--paper-ink);
+  background: none;
+  border: 9px solid transparent;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 9px stretch;
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+
+body.pixel-hud .pxl-sign-arrow:hover {
+  border-image-source: url("./assets/ui/button_wide_hover.png");
+}
+
+body.pixel-hud .pxl-sign-arrow:active {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+  color: #fff3d6;
+}
+
+/* ---------- Tabs ---------- */
+body.pixel-hud .hud-tabs {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+body.pixel-hud #hud-root .hud-tab-btn {
+  font-size: 18px;
+  padding: 0;
+  border-width: 12px 8px;
+  border-image-width: 12px 8px;
+}
+
+/* ---------- Icon tiles (climate, scenes, challenges, sharing) ---------- */
+body.pixel-hud #hud-root .climate-presets,
+body.pixel-hud #hud-root .hud-experiments,
+body.pixel-hud #hud-root .challenge-strip,
+body.pixel-hud #hud-root .hud-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+body.pixel-hud #hud-root .climate-presets {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+body.pixel-hud #hud-root .hud-tile,
+body.pixel-hud #hud-root .climate-presets .hud-tile,
+body.pixel-hud #hud-root .challenge-item {
+  display: block;
+  min-width: 0;
+  border-width: 2px;
+  border-image-width: 0;
+  min-height: 62px;
+  margin: 0;
+  padding: 6px 3px;
+  white-space: pre-line;          /* "emoji\nlabel" -> icon on its own line */
+  text-align: center;
+  font: 400 17px/1.05 var(--pixel-body);
+  color: var(--paper-ink);
+  text-shadow: none;
+  text-decoration: none;
+  background: var(--paper-light);
+  border: 2px solid var(--wood-dark);
+  border-image: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  filter: none;
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root .hud-tile::first-line,
+body.pixel-hud #hud-root .challenge-item::first-line {
+  font-size: 24px;
+  line-height: 1.15;
+}
+
+body.pixel-hud #hud-root .hud-tile:hover,
+body.pixel-hud #hud-root .challenge-item:hover {
+  background: #fff3d6;
+  border-color: var(--wood-ink);
+}
+
+body.pixel-hud #hud-root .hud-tile.active,
+body.pixel-hud #hud-root .challenge-item.active {
+  background: #ffd166;
+  border-color: var(--wood-ink);
+  box-shadow: 2px 2px 0 var(--wood-ink);
+  color: var(--paper-ink);
+  text-shadow: none;
+}
+
+body.pixel-hud #hud-root .challenge-item.completed {
+  background: #c9f0c0;
+}
+
+body.pixel-hud #hud-root .hud-tile:active,
+body.pixel-hud #hud-root .challenge-item:active {
+  transform: translateY(1px);
+}
+
+body.pixel-hud #hud-root .hud-tile:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ---------- Day/night switch + speed chips ---------- */
+body.pixel-hud .diurnal-controls {
+  gap: 8px;
+  margin-top: 6px;
+}
+
+body.pixel-hud #hud-root .hud-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--paper-muted);
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root .hud-switch input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 22px;
+  margin: 0;
+  background: var(--paper-light);
+  border: 2px solid var(--wood-ink);
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root .hud-switch input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background: var(--wood-mid);
+  border: 2px solid var(--wood-ink);
+}
+
+body.pixel-hud #hud-root .hud-switch input[type="checkbox"]:checked {
+  background: var(--leaf);
+}
+
+body.pixel-hud #hud-root .hud-switch input[type="checkbox"]:checked::after {
+  left: auto;
+  right: 2px;
+  background: #fff3d6;
+}
+
+body.pixel-hud .hud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+body.pixel-hud .hud-row-label {
+  color: var(--paper-muted);
+  font: 400 19px/1.1 var(--pixel-body);
+}
+
+body.pixel-hud .hud-chips {
+  display: flex;
+  gap: 3px;
+}
+
+body.pixel-hud #hud-root .hud-chip {
+  min-width: 30px;
+  padding: 3px 5px;
+  font: 400 16px/1 var(--pixel-font);
+  color: var(--paper-ink);
+  background: var(--paper-light);
+  border: 2px solid var(--wood-dark);
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root .hud-chip.active {
+  background: #ffd166;
+  border-color: var(--wood-ink);
+}
+
+/* ---------- Metrics: 3x2 stat tiles ---------- */
+body.pixel-hud .hud-metrics {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+body.pixel-hud .hud-metrics div {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px;
+}
+
+body.pixel-hud .hud-metrics span {
+  font-size: 16px;
+}
+
+/* ---------- Inspector + cell probe ---------- */
+body.pixel-hud .hud-probe {
+  margin-top: 8px;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+body.pixel-hud .probe-title {
+  margin-bottom: 2px;
+  font: 400 17px/1 var(--pixel-body);
+  color: var(--paper-muted);
+}
+
+/* ---------- Sharing ---------- */
+body.pixel-hud .gallery-status {
+  margin-top: 6px;
+  font-size: 17px;
+}
+
+/* ---------- Fullscreen in the top controls ---------- */
+body.pixel-hud .qb-playback .qb-btn kbd {
+  display: none;
+}
+
+body.pixel-hud .pxl-fullscreen::before { background-image: url("./assets/icons/ctl_fullscreen.png"); }
+body.pixel-hud .pxl-fullscreen::after { content: "Completa"; }
+body.pixel-hud .pxl-fullscreen[data-state="on"]::after { content: "Salir"; }
+
+/* Climate row: 4 compact tiles. */
+body.pixel-hud #hud-root .climate-presets .hud-tile {
+  min-height: 58px;
+  padding: 5px 1px;
+  font-size: 16px;
+}
+
+/* Inspector readout in the paper style of the other notes. */
+body.pixel-hud #hud-root .plant-inspector-card {
+  margin-top: 6px;
+  padding: 5px 8px;
+  color: var(--paper-ink);
+  background: var(--paper-light);
+  border: 2px solid var(--wood-dark);
+  border-radius: 0;
+  box-shadow: none;
 }
