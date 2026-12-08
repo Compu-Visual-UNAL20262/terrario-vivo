@@ -1039,7 +1039,12 @@
       for (const p of accepted) {
         const apex = p.apexRef;
         if (apex) {
-          const parentSegId = apex._lastSegmentId || p.parentSegId || null;
+          // Topology link priority: the segment this apex last drew, else the
+          // parent segment recorded when the apex was spawned (axillary/root
+          // branch), else any id carried on the proposal. This guarantees every
+          // branched segment keeps a real parentSegId instead of falling back to
+          // null and relying on coordinate matching.
+          const parentSegId = apex._lastSegmentId || apex.parentSegId || p.parentSegId || null;
           const segmentId = `S${this.id}_${++this._segmentSeq}`;
           p._segmentId = segmentId;
           p.parentSegId = parentSegId;
@@ -1259,7 +1264,12 @@
             typeof removed.id === 'string' &&
             typeof child.parentSegId === 'string' &&
             child.parentSegId === removed.id;
+          // Coordinate matching is a FALLBACK only for segments without a real
+          // parent id (synthetic/test segments or legacy scenes that predate
+          // parentSegId). When the child has a parentSegId, id-linking is the
+          // single source of truth, so a mere coordinate collision never cascades.
           const linkedByTip =
+            typeof child.parentSegId !== 'string' &&
             child.x1 === removed.x2 &&
             child.y1 === removed.y2;
           if (linkedById || linkedByTip) {
