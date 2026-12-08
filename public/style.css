@@ -1613,7 +1613,7 @@ body.pixel-hud .qb-hotbar .tool-btn:active {
 body.pixel-hud .qb-hotbar .tool-btn::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: calc(var(--slot-size) * 0.13) 0 0 calc(var(--slot-size) * 0.1);
   margin: auto;
   width: var(--slot-icon);
   height: var(--slot-icon);
@@ -2579,8 +2579,8 @@ body.pixel-hud .qb-hotbar .tool-btn {
   }
 
   body.pixel-hud .qb-hotbar .tool-btn kbd {
-    top: 6px;
-    left: 7px;
+    top: 8px;
+    left: 8px;
     font-size: 8px;
   }
 }
