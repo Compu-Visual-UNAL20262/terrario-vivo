@@ -3335,3 +3335,7 @@ body.pixel-hud #hud-root .plant-inspector-card {
   border-radius: 0;
   box-shadow: none;
 }
+
+body.pixel-hud #canvas-root canvas {
+  image-rendering: pixelated;
+}

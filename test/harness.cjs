@@ -11,14 +11,15 @@ const PUB = path.resolve(__dirname, '..', 'public');
 
 /** Minimal p5.Graphics mock: tracks draw call counts without rendering pixels. */
 function makeGraphics(w, h) {
-  const calls = { line: 0, ellipse: 0, circle: 0, triangle: 0 };
+  const calls = { line: 0, ellipse: 0, circle: 0, triangle: 0, rect: 0 };
   const noop = () => {};
   return {
     width: w, height: h,
-    push: noop, pop: noop, translate: noop, rotate: noop,
+    push: noop, pop: noop, translate: noop, rotate: noop, noSmooth: noop,
     stroke: noop, strokeWeight: noop, strokeCap: noop, fill: noop, noStroke: noop, noFill: noop,
-    clear: noop, background: noop, rect: noop, rectMode: noop, image: noop, text: noop,
+    clear: noop, background: noop, rectMode: noop, image: noop, text: noop,
     textSize: noop, textAlign: noop, quad: noop,
+    rect: () => { calls.rect++; },
     line: () => { calls.line++; },
     ellipse: () => { calls.ellipse++; },
     circle: () => { calls.circle++; },

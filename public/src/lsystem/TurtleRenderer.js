@@ -2,106 +2,219 @@
 // TurtleRenderer — rasterizes plant geometry onto a cached offscreen buffer.
 // Classic script: exposes `window.TurtleRenderer`.
 //
-// INCREMENTAL PIXEL-ART BOTANICAL RENDERER v4.0 (Retro 3px Virtual Grid):
+// INCREMENTAL PIXEL-ART BOTANICAL RENDERER v4.1 (PX = 2 Virtual Grid):
 //   - Maintains a 1440x600 `p5.Graphics` (`plantLayer`) snapped to a crisp
-//     PX = 3 virtual pixel grid (480x200 virtual pixels, zero anti-aliasing).
+//     PX = 2 virtual pixel grid (720x300 virtual pixels, zero anti-aliasing).
 //   - `buildGeometry(plant, newSegments)` draws ONLY newly accepted segments once
-//     onto `plantLayer` using Bresenham pixel lines and 4-tone pixel-art stamps.
-//   - Foliage clusters omit heavy internal black strokes and use scalloped shadow
-//     rims + clumped sunlit leaf highlights for cohesive RPG-style canopies.
-//   - `drawAll(plants, envGrid)` blits `plantLayer` with nearest-neighbor and
-//     overlays pixel-snapped dynamic dormancy buds and leaf sway.
+//     onto `plantLayer` using span-merged pixel lines, zero-overdraw capsules,
+//     and precompiled pixel stamps (cached to sprite canvases in browser).
+//   - Headless-safe via `_ctxOf(g)` (handles Proxy graphics in core/index.mjs).
+//   - `drawAll(plants, envGrid)` blits `plantLayer` with nearest-neighbor inside
+//     save()/restore() and overlays pixel-snapped dormancy buds and leaf sway.
 
 (function (global) {
   'use strict';
 
-  const PX = 3; // Virtual pixel size in canvas pixels (retro 3px grid)
+  const PX = 2; // Virtual pixel size in canvas pixels (720x300 virtual grid)
   const EDGE = '#1a1a1a';
 
-  // ------------------------------------------------------------------
-  // Hand-crafted pixel-art foliage cluster stamps
-  // Legend:
-  //   '.' = transparent
-  //   'O' = deep shadow / outer bottom rim
-  //   'D' = dark foliage shadow
-  //   'M' = mid foliage tone
-  //   'H' = sunlit highlight leaf cluster
-  //   'S' = bright crown specular fleck
-  // ------------------------------------------------------------------
+  /**
+   * Precompiles a character-grid stamp into color-grouped horizontal spans
+   * relative to the stamp center for normal and horizontally flipped renders.
+   * Grouping by color key minimizes fill-state changes in both canvas & mock paths.
+   */
+  function compileStamp(rows) {
+    const h = rows.length;
+    const w = rows[0].length;
+    const ox = -(w >> 1);
+    const oy = -(h >> 1);
+    // Paint base 'M' first (-1), then accents sorted by key so fill() only switches once per shade.
+    const ORDER = { M: 0, O: 1, D: 2, H: 3, S: 4, P: 5, C: 6 };
+
+    const buildSpans = (flipX) => {
+      const spans = [];
+      for (let ry = 0; ry < h; ry++) {
+        const row = rows[ry];
+        // Walk contiguous non-transparent runs on this row.
+        let rx = 0;
+        while (rx < w) {
+          const ch0 = row[flipX ? (w - 1 - rx) : rx];
+          if (ch0 === '.') { rx++; continue; }
+          const segStart = rx;
+          let mRuns = 0;
+          let inM = false;
+          while (rx < w && row[flipX ? (w - 1 - rx) : rx] !== '.') {
+            const c = row[flipX ? (w - 1 - rx) : rx];
+            if (c === 'M') {
+              if (!inM) { mRuns++; inM = true; }
+            } else {
+              inM = false;
+            }
+            rx++;
+          }
+          const segEnd = rx;
+          const useBaseM = mRuns >= 2;
+          if (useBaseM) {
+            spans.push([ox + segStart, oy + ry, segEnd - segStart, 'M']);
+          }
+          let runStart = -1;
+          let runCh = null;
+          for (let i = segStart; i < segEnd; i++) {
+            const c = row[flipX ? (w - 1 - i) : i];
+            const key = (useBaseM && c === 'M') ? null : c;
+            if (key !== runCh) {
+              if (runCh !== null) spans.push([ox + runStart, oy + ry, i - runStart, runCh]);
+              runCh = key;
+              runStart = i;
+            }
+          }
+          if (runCh !== null) spans.push([ox + runStart, oy + ry, segEnd - runStart, runCh]);
+        }
+      }
+      spans.sort((a, b) => (ORDER[a[3]] ?? 9) - (ORDER[b[3]] ?? 9));
+      return spans;
+    };
+
+    return { w, h, ox, oy, normal: buildSpans(false), flipped: buildSpans(true) };
+  }
+
+  // Native PX = 2 foliage stamps (clean cohesive clumps, ~16-20 spans via base-M)
   const FOLIAGE_STAMPS_LARGE = [
-    [
-      '....HM.MH....',
-      '..DHSSHMSHD..',
-      '.DMHSSHMMHMD.',
-      'DMHHMMMMHHMMD',
-      'OMMMMDDMMMMMO',
-      'OMMDDMMMDMMMO',
-      'ODMMDDDDMMMD.',
-      '.ODDDDDDDDO..',
-      '..OOOOOOOO...'
-    ],
-    [
-      '...MM..HMH...',
-      '.DHSHMMHHSMD.',
-      'DMHSSHMMHHMMD',
-      'DMMMHHMMMHHMD',
-      'OMDMMMMDMMMMO',
-      'ODDDMMDDDDMDO',
-      '.ODDDDDDDDDO.',
-      '..OODDDDOOO..',
-      '....OOOO.....'
-    ],
-    [
-      '....MH.MH....',
-      '..DMHSSHSHD..',
-      '.DMHHMMMHHMD.',
-      'OMMMHHHMMMMMD',
-      'OMDMMMMMMDMMO',
-      'ODDDMMMDDDDMO',
-      '.ODDDDDDDDDO.',
-      '..OOOOOOOOO..',
-      '.............'
-    ],
-    [
-      '...HM..MH....',
-      '.DMSSHMMHSHD.',
-      'DMHHMMHHMMMDD',
-      'DMMHMMMMDMMMD',
-      'OMMMMMDDDDMMO',
-      'ODDDDDMMMDDDO',
-      '.OODDDDDDDOO.',
-      '...OOOOOOO...',
-      '.............'
-    ]
+    compileStamp([
+      '....HHH..HHH....',
+      '..DDHSSHHSSHD...',
+      '..DMMHHHHHHMMD..',
+      '.DMMMMMHHMMMMMD.',
+      'OMMMMDDDDMMMMMO.',
+      'OMMMMMMMMMMMMMO.',
+      '.OMMMMMMMMMMMO..',
+      '..ODDDDDDDDDO...',
+      '...MMMMMMMMM....'
+    ]),
+    compileStamp([
+      '...MMM....HHH...',
+      '..DHSSHHHHSSHD..',
+      '..DMMHHHHHHMMD..',
+      'DMMMMMMHHMMMMMMD',
+      'OMMMMMMMMMMMMMMO',
+      '.OMMMDDDDDDMMMO.',
+      '..ODDDDDDDDDDO..',
+      '...MMMMMMMMMM...'
+    ]),
+    compileStamp([
+      '....HHH..MMM....',
+      '..DDHSSHHHSSH...',
+      '..DMMHHHHHHMMD..',
+      '.OMMMHHHHMMMMMD.',
+      'OMMMMMMMMMMMMMO.',
+      '.ODDDMMMMMMDDDO.',
+      '..OMMMMMMMMMOO..',
+      '...DDDDDDDDD....'
+    ]),
+    compileStamp([
+      '....HHH..HHH....',
+      '..DHSSHHHHSSMD..',
+      '..DMMHHHHHHMMD..',
+      'DMMMMMMHHMMMMMMD',
+      'OMMMMMMMMMMMMMMO',
+      '.ODDDMMMMMMDDDO.',
+      '..OODDDDDDDDOO..',
+      '...MMMMMMMMMM...'
+    ])
   ];
 
   const FOLIAGE_STAMPS_SMALL = [
-    [
-      '..HM.MH..',
-      '.DHSSMMD.',
-      'DMHHMMHMD',
-      'OMDMMMDDM',
-      'ODDDDDDDO',
-      '.OOOOOOO.'
-    ],
-    [
-      '..MH.HM..',
-      '.DMHHSMD.',
-      'OMMMHHMMD',
-      'OMDDMMMDO',
-      '.ODDDDDO.',
-      '..OOOOO..'
-    ]
+    compileStamp([
+      '...HH..HH...',
+      '..DHSSSHHD..',
+      '.DMMHHHHMMD.',
+      'OMMMMMMMMMMO',
+      '.ODDDDDDDDO.',
+      '..MMMMMMMM..'
+    ]),
+    compileStamp([
+      '...MM..HH...',
+      '..DHSSHSHD..',
+      '.OMMHHHHMMD.',
+      'OMMMMMMMMMO.',
+      '.ODDDDDDDO..',
+      '..MMMMMMM...'
+    ])
   ];
 
-  // 5x5 pixel blossom stamp ('P' = petal, 'C' = center, 'O' = dark rim)
-  const FLOWER_STAMP = [
-    '.O.O.',
-    'OPOPO',
-    'OPCPC',
-    'OPOPO',
-    '.O.O.'
-  ];
+  const FLOWER_STAMP = compileStamp([
+    '..O.O..',
+    '.OPOPO.',
+    'OPCCPO.',
+    'OPCCPO.',
+    '.OPOPO.',
+    '..O.O..'
+  ]);
+
+  /**
+   * Zero-allocation horizontal span [out[0], out[1]] on virtual row `y`
+   * for a capsule of radius `R` with precomputed body quad vertices.
+   */
+  function capsuleSpanAtRow(ax, ay, bx, by, R, y, p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y, hasQuad, out) {
+    let minX = 1e9;
+    let maxX = -1e9;
+
+    const dyA = y - ay;
+    if (dyA >= -R && dyA <= R) {
+      const h = Math.sqrt(Math.max(0, R * R - dyA * dyA));
+      if (ax - h < minX) minX = ax - h;
+      if (ax + h > maxX) maxX = ax + h;
+    }
+    const dyB = y - by;
+    if (dyB >= -R && dyB <= R) {
+      const h = Math.sqrt(Math.max(0, R * R - dyB * dyB));
+      if (bx - h < minX) minX = bx - h;
+      if (bx + h > maxX) maxX = bx + h;
+    }
+
+    if (hasQuad) {
+      if ((p0y <= y && p1y >= y) || (p1y <= y && p0y >= y)) {
+        const d = p1y - p0y;
+        if (d > 1e-6 || d < -1e-6) {
+          const x = p0x + ((y - p0y) * (p1x - p0x)) / d;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+      if ((p1y <= y && p2y >= y) || (p2y <= y && p1y >= y)) {
+        const d = p2y - p1y;
+        if (d > 1e-6 || d < -1e-6) {
+          const x = p1x + ((y - p1y) * (p2x - p1x)) / d;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+      if ((p2y <= y && p3y >= y) || (p3y <= y && p2y >= y)) {
+        const d = p3y - p2y;
+        if (d > 1e-6 || d < -1e-6) {
+          const x = p2x + ((y - p2y) * (p3x - p2x)) / d;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+      if ((p3y <= y && p0y >= y) || (p0y <= y && p3y >= y)) {
+        const d = p0y - p3y;
+        if (d > 1e-6 || d < -1e-6) {
+          const x = p3x + ((y - p3y) * (p0x - p3x)) / d;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+    }
+
+    if (minX > maxX) return false;
+    const x0 = Math.ceil(minX - 0.15);
+    const x1 = Math.floor(maxX + 0.15);
+    if (x0 > x1) return false;
+    out[0] = x0;
+    out[1] = x1;
+    return true;
+  }
 
   class TurtleRenderer {
     constructor() {
@@ -110,7 +223,22 @@
       this._ready = false;
       this._colorCache = new Map();
       this._hexCache = new Map();
+      this._paletteCache = new Map();
+      this._spriteCache = new Map();
+      this._stampIdMap = new WeakMap();
+      this._nextStampId = 1;
       this._lastFill = null;
+      this._inSpan = [0, 0];
+      this._outSpan = [0, 0];
+    }
+
+    /**
+     * Safely resolves a real 2D CanvasRenderingContext2D if available.
+     * Returns null for headless mock layers and core `makeNullGraphics` Proxies.
+     */
+    _ctxOf(g) {
+      const c = g && g.drawingContext;
+      return (c && typeof c.fillRect === 'function') ? c : null;
     }
 
     /** Allocates the offscreen buffer. Must be called inside/after p5 setup(). */
@@ -118,29 +246,23 @@
       if (this._ready) return;
       this.plantLayer = createGraphics(CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
       if (typeof this.plantLayer.noSmooth === 'function') this.plantLayer.noSmooth();
-      if (this.plantLayer.drawingContext) {
-        this.plantLayer.drawingContext.imageSmoothingEnabled = false;
-      }
+      const ctx = this._ctxOf(this.plantLayer);
+      if (ctx) ctx.imageSmoothingEnabled = false;
       this.plantLayer.clear();
       this._ready = true;
     }
 
     // ------------------------------------------------------------------
-    // Low-level virtual pixel primitives (PX = 3)
+    // Low-level virtual pixel primitives (PX = 2)
     // ------------------------------------------------------------------
     _gx(x) { return Math.round(x / PX); }
     _gy(y) { return Math.round(y / PX); }
 
     _setFill(g, ctx, col) {
-      if (ctx) {
-        if (this._lastFill !== col) {
-          ctx.fillStyle = col;
-          this._lastFill = col;
-        }
-      } else {
-        g.noStroke();
-        g.fill(col);
-      }
+      if (this._lastFill === col) return;
+      this._lastFill = col;
+      if (ctx) ctx.fillStyle = col;
+      else g.fill(col);
     }
 
     _plot(g, ctx, gx, gy, col) {
@@ -149,23 +271,18 @@
       else g.rect(gx * PX, gy * PX, PX, PX);
     }
 
-    _hSpan(g, ctx, gx0, gx1, gy, col) {
-      const len = gx1 - gx0 + 1;
+    _span(g, ctx, gx, gy, len, col) {
       if (len <= 0) return;
       this._setFill(g, ctx, col);
-      if (ctx) ctx.fillRect(gx0 * PX, gy * PX, len * PX, PX);
-      else g.rect(gx0 * PX, gy * PX, len * PX, PX);
+      if (ctx) ctx.fillRect(gx * PX, gy * PX, len * PX, PX);
+      else g.rect(gx * PX, gy * PX, len * PX, PX);
     }
 
-    _rectPx(g, ctx, gx, gy, gw, gh, col) {
-      if (gw <= 0 || gh <= 0) return;
-      this._setFill(g, ctx, col);
-      if (ctx) ctx.fillRect(gx * PX, gy * PX, gw * PX, gh * PX);
-      else g.rect(gx * PX, gy * PX, gw * PX, gh * PX);
-    }
-
-    /** Bresenham pixel line with optional integer virtual-pixel radius `r`. */
-    _pixelLine(g, ctx, x1, y1, x2, y2, r, col) {
+    /**
+     * Span-merged 1px Bresenham line: merges consecutive horizontal pixels
+     * on the same virtual row into a single `_span` call.
+     */
+    _pixelLine1(g, ctx, x1, y1, x2, y2, col) {
       let gx0 = this._gx(x1);
       let gy0 = this._gy(y1);
       const gx1 = this._gx(x2);
@@ -177,16 +294,101 @@
       const sy = gy0 < gy1 ? 1 : -1;
       let err = dx - dy;
 
+      let runY = gy0;
+      let runMinX = gx0;
+      let runMaxX = gx0;
+
       while (true) {
-        if (r <= 0) {
-          this._plot(g, ctx, gx0, gy0, col);
+        if (gy0 === runY) {
+          if (gx0 < runMinX) runMinX = gx0;
+          if (gx0 > runMaxX) runMaxX = gx0;
         } else {
-          this._pixelDisc(g, ctx, gx0, gy0, r, col);
+          this._span(g, ctx, runMinX, runY, runMaxX - runMinX + 1, col);
+          runY = gy0;
+          runMinX = gx0;
+          runMaxX = gx0;
         }
         if (gx0 === gx1 && gy0 === gy1) break;
         const e2 = err * 2;
         if (e2 > -dy) { err -= dy; gx0 += sx; }
         if (e2 < dx) { err += dx; gy0 += sy; }
+      }
+      this._span(g, ctx, runMinX, runY, runMaxX - runMinX + 1, col);
+    }
+
+    /**
+     * Zero-overdraw scanline capsule renderer: draws outline rim + shaded interior
+     * in a single pass per virtual row.
+     */
+    _drawCapsule(g, ctx, x1, y1, x2, y2, r, fillCol, outlineCol = null, lightCol = null, darkCol = null) {
+      if (r <= 0 && !outlineCol) {
+        this._pixelLine1(g, ctx, x1, y1, x2, y2, fillCol);
+        return;
+      }
+      const ax = this._gx(x1);
+      const ay = this._gy(y1);
+      const bx = this._gx(x2);
+      const by = this._gy(y2);
+      const rIn = r + 0.2;
+      const rOut = outlineCol ? (r + 1.1) : rIn;
+      const minY = Math.min(ay, by) - Math.ceil(rOut);
+      const maxY = Math.max(ay, by) + Math.ceil(rOut);
+
+      const dx = bx - ax;
+      const dy = by - ay;
+      const len = Math.hypot(dx, dy);
+      const hasQuad = len > 1e-4;
+      const ux = hasQuad ? (-dy / len) : 0;
+      const uy = hasQuad ? (dx / len) : 0;
+
+      const ip0x = ax + ux * rIn, ip0y = ay + uy * rIn;
+      const ip1x = bx + ux * rIn, ip1y = by + uy * rIn;
+      const ip2x = bx - ux * rIn, ip2y = by - uy * rIn;
+      const ip3x = ax - ux * rIn, ip3y = ay - uy * rIn;
+
+      const op0x = ax + ux * rOut, op0y = ay + uy * rOut;
+      const op1x = bx + ux * rOut, op1y = by + uy * rOut;
+      const op2x = bx - ux * rOut, op2y = by - uy * rOut;
+      const op3x = ax - ux * rOut, op3y = ay - uy * rOut;
+
+      const inSpan = this._inSpan;
+      const outSpan = this._outSpan;
+
+      for (let y = minY; y <= maxY; y++) {
+        const hasIn = capsuleSpanAtRow(ax, ay, bx, by, rIn, y, ip0x, ip0y, ip1x, ip1y, ip2x, ip2y, ip3x, ip3y, hasQuad, inSpan);
+        const hasOut = outlineCol
+          ? capsuleSpanAtRow(ax, ay, bx, by, rOut, y, op0x, op0y, op1x, op1y, op2x, op2y, op3x, op3y, hasQuad, outSpan)
+          : false;
+
+        if (hasOut) {
+          if (!hasIn) {
+            this._span(g, ctx, outSpan[0], y, outSpan[1] - outSpan[0] + 1, outlineCol);
+            continue;
+          }
+          if (outSpan[0] < inSpan[0] && outSpan[1] > inSpan[1] && !(lightCol && darkCol)) {
+            this._span(g, ctx, outSpan[0], y, outSpan[1] - outSpan[0] + 1, outlineCol);
+            this._span(g, ctx, inSpan[0], y, inSpan[1] - inSpan[0] + 1, fillCol);
+            continue;
+          }
+          if (outSpan[0] < inSpan[0]) {
+            this._span(g, ctx, outSpan[0], y, inSpan[0] - outSpan[0], outlineCol);
+          }
+          if (outSpan[1] > inSpan[1]) {
+            this._span(g, ctx, inSpan[1] + 1, y, outSpan[1] - inSpan[1], outlineCol);
+          }
+        }
+
+        if (!hasIn) continue;
+        const ix0 = inSpan[0];
+        const ix1 = inSpan[1];
+        const width = ix1 - ix0 + 1;
+        if (lightCol && darkCol && width >= 3) {
+          this._plot(g, ctx, ix0, y, lightCol);
+          if (width > 2) this._span(g, ctx, ix0 + 1, y, width - 2, fillCol);
+          this._plot(g, ctx, ix1, y, darkCol);
+        } else {
+          this._span(g, ctx, ix0, y, width, fillCol);
+        }
       }
     }
 
@@ -196,15 +398,15 @@
         return;
       }
       if (r === 1) {
-        this._hSpan(g, ctx, cx - 1, cx + 1, cy, col);
+        this._span(g, ctx, cx - 1, cy, 3, col);
         this._plot(g, ctx, cx, cy - 1, col);
         this._plot(g, ctx, cx, cy + 1, col);
         return;
       }
       const r2 = r * r + 0.4;
       for (let oy = -r; oy <= r; oy++) {
-        const span = Math.floor(Math.sqrt(Math.max(0, r2 - oy * oy)));
-        this._hSpan(g, ctx, cx - span, cx + span, cy + oy, col);
+        const half = Math.floor(Math.sqrt(Math.max(0, r2 - oy * oy)));
+        this._span(g, ctx, cx - half, cy + oy, half * 2 + 1, col);
       }
     }
 
@@ -215,31 +417,90 @@
       return Math.abs((a ^ (b << 5)) + (s.depth || 0) * 7);
     }
 
-    /** Stamps a character-grid pixel matrix centered at virtual `(cx, cy)`. */
-    _stampMatrix(g, ctx, cx, cy, rows, palette, flipX = false) {
-      const h = rows.length;
-      const w = rows[0].length;
-      const ox = cx - (w >> 1);
-      const oy = cy - (h >> 1);
+    _getFoliagePalette(leafHex, termHex) {
+      const key = leafHex + '|' + termHex;
+      let pal = this._paletteCache.get(key);
+      if (pal) return pal;
+      pal = {
+        O: this._shadeHex(leafHex, 0.36),
+        D: this._shadeHex(leafHex, 0.62),
+        M: leafHex,
+        H: this._lerpHex(leafHex, termHex, 0.65),
+        S: this._lerpHex(termHex, '#ffffff', 0.28)
+      };
+      this._paletteCache.set(key, pal);
+      return pal;
+    }
 
-      for (let ry = 0; ry < h; ry++) {
-        const row = rows[ry];
-        let runStart = -1;
-        let runCol = null;
-        for (let rx = 0; rx < w; rx++) {
-          const srcX = flipX ? (w - 1 - rx) : rx;
-          const ch = row[srcX];
-          const col = ch === '.' ? null : palette[ch];
-          if (col !== runCol) {
-            if (runCol !== null) {
-              this._hSpan(g, ctx, ox + runStart, ox + rx - 1, oy + ry, runCol);
-            }
-            runCol = col;
-            runStart = rx;
+    _getStampId(compiled) {
+      let id = this._stampIdMap.get(compiled);
+      if (!id) {
+        id = this._nextStampId++;
+        this._stampIdMap.set(compiled, id);
+      }
+      return id;
+    }
+
+    /**
+     * Draws a precompiled stamp centered at virtual `(cx, cy)`.
+     * In a real browser DOM canvas (`ctx !== null`), caches each (stamp, flip, palette)
+     * as an offscreen sprite canvas and blits in 1 `drawImage` call.
+     */
+    _stampCompiled(g, ctx, cx, cy, compiled, palette, paletteKey, flipX = false) {
+      if (ctx && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const sid = this._getStampId(compiled);
+        const cacheKey = sid + '|' + (flipX ? '1' : '0') + '|' + paletteKey;
+        let sprite = this._spriteCache.get(cacheKey);
+        if (!sprite) {
+          sprite = document.createElement('canvas');
+          sprite.width = compiled.w * PX;
+          sprite.height = compiled.h * PX;
+          const sctx = sprite.getContext('2d');
+          sctx.imageSmoothingEnabled = false;
+          const spans = flipX ? compiled.flipped : compiled.normal;
+          let sLast = null;
+          for (let i = 0; i < spans.length; i++) {
+            const sp = spans[i];
+            const col = palette[sp[3]];
+            if (!col) continue;
+            if (sLast !== col) { sctx.fillStyle = col; sLast = col; }
+            sctx.fillRect((sp[0] - compiled.ox) * PX, (sp[1] - compiled.oy) * PX, sp[2] * PX, PX);
           }
+          this._spriteCache.set(cacheKey, sprite);
         }
-        if (runCol !== null) {
-          this._hSpan(g, ctx, ox + runStart, ox + w - 1, oy + ry, runCol);
+        ctx.drawImage(sprite, (cx + compiled.ox) * PX, (cy + compiled.oy) * PX);
+        return;
+      }
+
+      const spans = flipX ? compiled.flipped : compiled.normal;
+      let prevKey = '';
+      if (ctx) {
+        for (let i = 0; i < spans.length; i++) {
+          const sp = spans[i];
+          const key = sp[3];
+          if (key !== prevKey) {
+            prevKey = key;
+            const col = palette[key];
+            if (col && this._lastFill !== col) {
+              this._lastFill = col;
+              ctx.fillStyle = col;
+            }
+          }
+          ctx.fillRect((cx + sp[0]) * PX, (cy + sp[1]) * PX, sp[2] * PX, PX);
+        }
+      } else {
+        for (let i = 0; i < spans.length; i++) {
+          const sp = spans[i];
+          const key = sp[3];
+          if (key !== prevKey) {
+            prevKey = key;
+            const col = palette[key];
+            if (col && this._lastFill !== col) {
+              this._lastFill = col;
+              g.fill(col);
+            }
+          }
+          g.rect((cx + sp[0]) * PX, (cy + sp[1]) * PX, sp[2] * PX, PX);
         }
       }
     }
@@ -252,7 +513,7 @@
       if (!newSegments || !newSegments.length) return;
 
       const g = this.plantLayer;
-      const ctx = g.drawingContext || null;
+      const ctx = this._ctxOf(g);
       this._lastFill = null;
 
       const preset = plant?.preset || {};
@@ -280,7 +541,10 @@
         : (speciesId === 'forest_pioneer' ||
            (terminalKind === 'leaf' && maxBranch <= 5 && !preset.isCustom));
 
-      if (!ctx) g.push();
+      if (!ctx) {
+        g.push();
+        g.noStroke();
+      }
       for (const s of newSegments) {
         if (s.isRoot) {
           this._drawRoot(g, ctx, s, root);
@@ -303,7 +567,6 @@
         } else if (terminalKind === 'polyp') {
           this._drawCoralBranchSegment(g, ctx, s, stem, leaf, term, maxBranch);
         } else {
-          // Canopy tree or custom AI woody/floral/leafy species.
           this._drawWoodyBranch(g, ctx, s, stem, leaf, maxBranch);
           if (terminalKind === 'flower') {
             if (!s.leafDetached && s.depth >= Math.max(2, maxBranch - 2)) {
@@ -311,7 +574,8 @@
             }
             if (s.isTerminal) this._drawFlower(g, ctx, s.x2, s.y2, term);
           } else {
-            if (!s.leafDetached && (s.depth >= 3 || s.isTerminal)) {
+            const minFoliageDepth = Math.min(4, Math.max(2, maxBranch - 2));
+            if (!s.leafDetached && (s.depth >= minFoliageDepth || s.isTerminal)) {
               const scale = s.isTerminal ? 1.05 : (0.72 + 0.08 * Math.min(4, s.depth - 2));
               this._drawFoliageCluster(g, ctx, s, foliage, terminalFoliage, scale);
             }
@@ -319,6 +583,7 @@
         }
       }
       if (!ctx) g.pop();
+      this._lastFill = null;
     }
 
     // ------------------------------------------------------------------
@@ -326,7 +591,7 @@
     // ------------------------------------------------------------------
     _drawRoot(g, ctx, s, rootHex) {
       const col = this._rgba(rootHex, 0.78);
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, 0, col);
+      this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, col);
       if ((s.width || 1.5) >= 1.4) {
         const mx = (s.x1 + s.x2) * 0.5;
         const my = (s.y1 + s.y2) * 0.5;
@@ -335,7 +600,7 @@
     }
 
     // ------------------------------------------------------------------
-    // Woody Canopy Tree & Custom Leafy Species (Stardew-inspired pixel bark)
+    // Woody Canopy Tree & Custom Leafy Species (PX = 2 pixel bark)
     // ------------------------------------------------------------------
     _drawWoodyBranch(g, ctx, s, stemHex, leafHex, maxBranch) {
       const w = Math.max(1.5, s.width || 2);
@@ -343,60 +608,51 @@
       const darkBark = this._shadeHex(stemHex, 0.64);
       const lightBark = this._shadeHex(stemHex, 1.28);
 
-      // Trunk ground shadow + root flare at depth 0 base.
       if (s.depth === 0) {
         const bx = this._gx(s.x1);
         const by = this._gy(s.y1);
-        // Dithered pixelated ground shadow
-        this._hSpan(g, ctx, bx - 4, bx + 4, by, 'rgba(18, 32, 16, 0.30)');
-        this._hSpan(g, ctx, bx - 2, bx + 2, by + 1, 'rgba(18, 32, 16, 0.22)');
-        // Flared root collar
-        this._hSpan(g, ctx, bx - 3, bx + 3, by, deepOutline);
-        this._hSpan(g, ctx, bx - 2, bx + 2, by - 1, deepOutline);
-        this._hSpan(g, ctx, bx - 2, bx + 1, by, stemHex);
-        this._plot(g, ctx, bx - 1, by - 1, lightBark);
+        this._span(g, ctx, bx - 6, by, 13, 'rgba(18, 32, 16, 0.30)');
+        this._span(g, ctx, bx - 4, by + 1, 9, 'rgba(18, 32, 16, 0.22)');
+        this._span(g, ctx, bx - 4, by, 9, deepOutline);
+        this._span(g, ctx, bx - 3, by - 1, 7, deepOutline);
+        this._span(g, ctx, bx - 3, by, 6, stemHex);
+        this._plot(g, ctx, bx - 2, by - 1, lightBark);
         this._plot(g, ctx, bx + 2, by, darkBark);
       }
 
-      // Upper canopy twigs (depth >= 4): thinner, no harsh black border so they
-      // tuck organically behind/inside the foliage canopy.
-      if (s.depth >= 4) {
-        const twigBlend = Math.min(0.65, (s.depth - 3) / Math.max(1, maxBranch - 3));
-        const twigCol = this._lerpHex(darkBark, leafHex, twigBlend * 0.45);
-        this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, 0, twigCol);
+      if (s.depth >= 5 && !s.leafDetached) {
         return;
       }
 
-      const r = w >= 8 ? 2 : (w >= 4.2 ? 1 : 0);
-
-      // Warm dark-brown silhouette outline for trunk & primary boughs
-      if (w >= 3.0) {
-        this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, r + 1, deepOutline);
+      if (s.depth >= 4) {
+        const twigBlend = Math.min(0.65, (s.depth - 3) / Math.max(1, maxBranch - 3));
+        const twigCol = this._lerpHex(darkBark, leafHex, twigBlend * 0.45);
+        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, twigCol);
+        return;
       }
 
-      // Main bark fill
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, r, stemHex);
+      const r = w >= 7 ? 2 : (w >= 4.0 ? 1 : 0);
+      if (r === 0) {
+        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, w >= 3.0 ? darkBark : stemHex);
+        return;
+      }
+      if (r === 1) {
+        this._pixelLine1(g, ctx, s.x1 - PX, s.y1, s.x2 - PX, s.y2, deepOutline);
+        this._pixelLine1(g, ctx, s.x1 + PX, s.y1, s.x2 + PX, s.y2, deepOutline);
+        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, stemHex);
+        return;
+      }
+      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, stemHex, deepOutline, lightBark, darkBark);
 
-      // Directional pixel bark highlight (left/top) & shadow ridge (right/bottom)
-      if (r >= 1) {
-        const ang = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
-        const nx = -Math.sin(ang) * PX * (r * 0.65);
-        const ny = Math.cos(ang) * PX * (r * 0.65);
-        this._pixelLine(g, ctx, s.x1 - nx, s.y1 - ny, s.x2 - nx, s.y2 - ny, Math.max(0, r - 1), lightBark);
-        this._pixelLine(g, ctx, s.x1 + nx, s.y1 + ny, s.x2 + nx, s.y2 + ny, Math.max(0, r - 1), darkBark);
-
-        // Occasional bark knot / vertical grain pixel
-        const h = this._segHash(s);
-        if (h % 2 === 0) {
-          const mx = this._gx((s.x1 + s.x2) * 0.5);
-          const my = this._gy((s.y1 + s.y2) * 0.5);
-          this._plot(g, ctx, mx, my, darkBark);
-          this._plot(g, ctx, mx - 1, my - 1, lightBark);
-        }
+      if (r >= 2 && (this._segHash(s) & 1) === 0) {
+        const mx = this._gx((s.x1 + s.x2) * 0.5);
+        const my = this._gy((s.y1 + s.y2) * 0.5);
+        this._plot(g, ctx, mx, my, darkBark);
+        this._plot(g, ctx, mx - 1, my - 1, lightBark);
       }
     }
 
-    /** Pixel-art foliage stamp cluster (deep rim + shadow + mid + leaf highlights). */
+    /** Precompiled pixel-art foliage stamp cluster. */
     _drawFoliageCluster(g, ctx, s, leafHex, termHex, scale = 1.0) {
       const h = this._segHash(s);
       const jx = ((h % 3) - 1);
@@ -404,24 +660,17 @@
       const cx = this._gx(s.x1 * 0.25 + s.x2 * 0.75) + jx;
       const cy = this._gy(s.y1 * 0.25 + s.y2 * 0.75) + jy;
 
-      const palette = {
-        O: this._shadeHex(leafHex, 0.36),
-        D: this._shadeHex(leafHex, 0.62),
-        M: leafHex,
-        H: this._lerpHex(leafHex, termHex, 0.65),
-        S: this._lerpHex(termHex, '#ffffff', 0.28)
-      };
-
-      const useSmall = scale < 0.85;
+      const palette = this._getFoliagePalette(leafHex, termHex);
+      const useSmall = scale < 0.85 || (!s.isTerminal && s.depth <= 5);
       const pool = useSmall ? FOLIAGE_STAMPS_SMALL : FOLIAGE_STAMPS_LARGE;
-      const stamp = pool[h % pool.length];
+      const compiled = pool[h % pool.length];
       const flipX = ((h >> 3) & 1) === 1;
 
-      this._stampMatrix(g, ctx, cx, cy, stamp, palette, flipX);
+      this._stampCompiled(g, ctx, cx, cy, compiled, palette, leafHex + '|' + termHex, flipX);
     }
 
     // ------------------------------------------------------------------
-    // Pioneer Fern: pixelated rachis + paired serrated pixel pinnae
+    // Pioneer Fern: pixelated rachis + paired pixel pinnae
     // ------------------------------------------------------------------
     _drawFernFrondSegment(g, ctx, s, stemHex, leafHex, termHex, maxBranch, showFoliage = true) {
       const dx = s.x2 - s.x1;
@@ -434,15 +683,13 @@
       const midPinna = this._lerpHex(leafHex, termHex, tDepth * 0.4);
       const tipPinna = termHex;
 
-      // Pixel-snapped rachis stem (with dark shadow pixel underneath at base)
       if (s.depth <= 1) {
-        this._pixelLine(g, ctx, s.x1, s.y1 + PX, s.x2, s.y2 + PX, 0, darkEdge);
+        this._pixelLine1(g, ctx, s.x1, s.y1 + PX, s.x2, s.y2 + PX, darkEdge);
       }
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, 0, rachisCol);
+      this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, rachisCol);
 
       if (!showFoliage) return;
 
-      // Paired pixel-art pinnae (leaflets) stepping out along the frond
       const pairs = 3;
       const perpX = -Math.sin(ang);
       const perpY = Math.cos(ang);
@@ -453,16 +700,14 @@
         const u = i / (pairs + 0.4);
         const px = s.x1 + dx * u;
         const py = s.y1 + dy * u;
-        const lenPx = Math.max(2, Math.round((3.2 - tDepth * 1.1) * (1.1 - u * 0.25)));
+        const lenPx = Math.max(2, Math.round((4.5 - tDepth * 1.4) * (1.1 - u * 0.25)));
 
         for (const side of [-1, 1]) {
-          // Angle leaflets slightly forward along the frond
           const lx = perpX * side * 0.85 + fwdX * 0.45;
           const ly = perpY * side * 0.85 + fwdY * 0.45;
           for (let step = 1; step <= lenPx; step++) {
             const gx = this._gx(px + lx * step * PX);
             const gy = this._gy(py + ly * step * PX);
-            // Underside shadow pixel for volume on inner steps
             if (step === 1) this._plot(g, ctx, gx, gy + 1, darkEdge);
             const col = step === lenPx ? tipPinna : (step === 1 ? stemHex : midPinna);
             this._plot(g, ctx, gx, gy, col);
@@ -488,22 +733,19 @@
       const w = Math.max(1.3, s.width || 2.2);
       const r = w >= 4.2 ? 1 : 0;
 
-      if (w >= 2.2) {
-        this._pixelLine(g, ctx, s.x1, s.y1 + PX * 0.6, s.x2, s.y2 + PX * 0.6, r, darkRim);
-      }
       if (s.depth >= 2) {
         const mx = (s.x1 + s.x2) * 0.5;
         const my = (s.y1 + s.y2) * 0.5;
         const ang = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
         const span = 4.5;
-        this._pixelLine(
+        this._pixelLine1(
           g, ctx,
           mx - Math.sin(ang) * span, my + Math.cos(ang) * span,
           mx + Math.sin(ang) * span, my - Math.cos(ang) * span,
-          0, this._rgba(leafHex, 0.68)
+          this._rgba(leafHex, 0.68)
         );
       }
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, r, col);
+      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, col, w >= 2.2 ? darkRim : null);
 
       if (s.depth >= 3) {
         this._drawPolyp(g, ctx, (s.x1 + s.x2) * 0.5, (s.y1 + s.y2) * 0.5, termHex, darkRim, false);
@@ -522,11 +764,10 @@
       const darkRim = this._shadeHex(stemHex, 0.42);
       const hi = this._lerpHex(leafHex, '#ffffff', 0.45);
       const w = Math.max(2.2, s.width || 3.2);
-      const r = w >= 5.0 ? 1 : 0;
+      const r = w >= 4.0 ? 1 : 0;
 
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, r + 1, darkRim);
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, r, col);
-      this._pixelLine(g, ctx, s.x1, s.y1 - PX * 0.7, s.x2, s.y2 - PX * 0.7, 0, hi);
+      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, col, darkRim);
+      this._pixelLine1(g, ctx, s.x1, s.y1 - PX, s.x2, s.y2 - PX, hi);
 
       if (s.isTerminal) {
         this._drawPolyp(g, ctx, s.x2, s.y2, termHex, darkRim, true);
@@ -534,11 +775,11 @@
     }
 
     // ------------------------------------------------------------------
-    // Columnar Saguaro Cactus: pixel ribs, dark green rim & 1px spines
+    // Columnar Saguaro Cactus: pixel ribs, dark green rim & spines
     // ------------------------------------------------------------------
     _drawCactusSegment(g, ctx, s, stemHex, leafHex) {
       const w = Math.max(9.5, s.width || 12);
-      const r = Math.max(1, Math.min(3, Math.round((w / PX) * 0.45)));
+      const r = Math.max(2, Math.min(4, Math.round((w / PX) * 0.45)));
       const dx = s.x2 - s.x1;
       const dy = s.y2 - s.y1;
       const ang = Math.atan2(dy, dx);
@@ -548,17 +789,13 @@
       const darkRim = this._shadeHex(stemHex, 0.36);
       const shadowRib = this._shadeHex(stemHex, 0.70);
 
-      // Minimal 1-virtual-pixel spines
       const mx = (s.x1 + s.x2) * 0.5;
       const my = (s.y1 + s.y2) * 0.5;
-      const spineOut = (r + 1.4) * PX;
+      const spineOut = (r + 1.5) * PX;
       this._plot(g, ctx, this._gx(mx - nx * spineOut), this._gy(my - ny * spineOut), '#451a03');
       this._plot(g, ctx, this._gx(mx + nx * spineOut), this._gy(my + ny * spineOut), '#451a03');
 
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, r + 1, darkRim);
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, r, stemHex);
-      this._pixelLine(g, ctx, s.x1 - nx * PX, s.y1 - ny * PX, s.x2 - nx * PX, s.y2 - ny * PX, 0, leafHex);
-      this._pixelLine(g, ctx, s.x1 + nx * PX, s.y1 + ny * PX, s.x2 + nx * PX, s.y2 + ny * PX, 0, shadowRib);
+      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, stemHex, darkRim, leafHex, shadowRib);
     }
 
     // ------------------------------------------------------------------
@@ -566,12 +803,11 @@
     // ------------------------------------------------------------------
     _drawLichenSegment(g, ctx, s, stemHex, leafHex, termHex) {
       const darkRim = this._shadeHex(stemHex, 0.40);
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, 1, darkRim);
-      this._pixelLine(g, ctx, s.x1, s.y1, s.x2, s.y2, 0, stemHex);
+      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, 0, stemHex, darkRim);
 
       const mx = this._gx((s.x1 + s.x2) * 0.5);
       const my = this._gy((s.y1 + s.y2) * 0.5);
-      this._hSpan(g, ctx, mx - 1, mx + 1, my, leafHex);
+      this._span(g, ctx, mx - 1, my, 3, leafHex);
       if (s.isTerminal || s.depth >= 2) {
         const tx = this._gx(s.x2);
         const ty = this._gy(s.y2);
@@ -604,7 +840,7 @@
         P: col,
         C: '#facc15'
       };
-      this._stampMatrix(g, ctx, gx, gy, FLOWER_STAMP, palette, false);
+      this._stampCompiled(g, ctx, gx, gy, FLOWER_STAMP, palette, 'fl|' + col, false);
     }
 
     /** Clears the entire cached plant buffer (called on scene reset). */
@@ -629,52 +865,89 @@
 
     /**
      * Blits the cached pixel-art buffer onto the main canvas with nearest-neighbor
-     * and overlays pixel-snapped dormancy buds and swaying leaf flecks.
+     * inside save()/restore() and overlays pixel-snapped dormancy buds and sway.
      */
     drawAll(plants, envGrid) {
       if (!this._ready || !this.plantLayer) return;
-      push();
-      if (typeof noSmooth === 'function') noSmooth();
-      if (typeof drawingContext !== 'undefined' && drawingContext) {
-        drawingContext.imageSmoothingEnabled = false;
+      const mainCtx = (typeof drawingContext !== 'undefined' &&
+        drawingContext &&
+        typeof drawingContext.save === 'function' &&
+        typeof drawingContext.restore === 'function')
+        ? drawingContext
+        : null;
+
+      if (mainCtx) {
+        mainCtx.save();
+        mainCtx.imageSmoothingEnabled = false;
       }
       image(this.plantLayer, 0, 0);
-      if (!plants || !plants.length) {
-        pop();
-        return;
-      }
+      if (mainCtx) mainCtx.restore();
 
-      // Dynamic apex dormancy/inhibition buds (crisp 2x2 virtual pixel squares)
-      noStroke();
-      for (const plant of plants) {
+      if (!plants || !plants.length) return;
+
+      const dCtx = (typeof drawingContext !== 'undefined' &&
+        drawingContext &&
+        typeof drawingContext.fillRect === 'function')
+        ? drawingContext
+        : null;
+
+      if (!dCtx) {
+        push();
+        noStroke();
+      }
+      let lastCol = null;
+      for (let pi = 0; pi < plants.length; pi++) {
+        const plant = plants[pi];
         if (!plant || !plant.alive || !plant.apices) continue;
-        for (const apex of plant.apices) {
+        const apices = plant.apices;
+        for (let ai = 0; ai < apices.length; ai++) {
+          const apex = apices[ai];
           if (apex.kind === 'root') continue;
           if (apex.state !== 'DORMANT' && apex.state !== 'INHIBITED') continue;
-          const gx = this._gx(apex.x);
-          const gy = this._gy(apex.y);
-          fill(EDGE);
-          rect((gx - 1) * PX, (gy - 1) * PX, PX * 3, PX * 3);
-          fill(apex.state === 'INHIBITED' ? '#a78bfa' : '#facc15');
-          rect(gx * PX, gy * PX, PX, PX);
+          const gx = Math.round(apex.x / PX);
+          const gy = Math.round(apex.y / PX);
+          if (lastCol !== EDGE) {
+            lastCol = EDGE;
+            if (dCtx) dCtx.fillStyle = EDGE; else fill(EDGE);
+          }
+          if (dCtx) dCtx.fillRect((gx - 1) * PX, (gy - 1) * PX, PX * 3, PX * 3);
+          else rect((gx - 1) * PX, (gy - 1) * PX, PX * 3, PX * 3);
+          const budCol = apex.state === 'INHIBITED' ? '#a78bfa' : '#facc15';
+          if (lastCol !== budCol) {
+            lastCol = budCol;
+            if (dCtx) dCtx.fillStyle = budCol; else fill(budCol);
+          }
+          if (dCtx) dCtx.fillRect(gx * PX, gy * PX, PX, PX);
+          else rect(gx * PX, gy * PX, PX, PX);
         }
       }
-      this._drawFoliageSway(plants, envGrid);
-      pop();
+      this._drawFoliageSway(plants, envGrid, lastCol, dCtx);
+      if (!dCtx) pop();
     }
 
-    _drawFoliageSway(plants, envGrid) {
+    _drawFoliageSway(plants, envGrid, initialCol = null, dCtx = null) {
       if (!envGrid) return;
       const now = typeof global.millis === 'function' ? global.millis() * 0.001 : 0;
-      noStroke();
-      for (const plant of plants) {
-        if (!plant || !plant.alive || !Array.isArray(plant.segments)) continue;
+      const windX = envGrid.windX || 0;
+      const windY = envGrid.windY || 0;
+      const windMag = Math.hypot(windX, windY);
+      const windUx = windMag >= 0.01 ? (windX / windMag) : 0;
+      const windUy = windMag >= 0.01 ? (windY / windMag) : 0;
+      const windTime = now * (2.1 + windMag * 2.4);
+      const windAmp = 1.2 + windMag * 4.5;
+      const SS = global.SegmentStyle;
+
+      let lastCol = initialCol;
+      for (let pi = 0; pi < plants.length; pi++) {
+        const plant = plants[pi];
+        if (!plant || !plant.alive || !plant.segments) continue;
         const preset = plant.preset || {};
         const coral = preset.terminal === 'polyp';
         if (!coral && preset.terminal !== 'leaf') continue;
+        if (!coral && windMag < 0.01) continue;
+
         const maxDepth = plant.maxBranchDepth || preset.maxDepth || preset.branchDepth || 5;
         const firstSwayDepth = Math.max(2, maxDepth - 1);
-        const SS = global.SegmentStyle;
         const kind = SS ? SS.classifyPlant(plant) : null;
         const isFern = kind
           ? kind === 'fern'
@@ -683,27 +956,48 @@
           ? (preset.colorTerminal || '#86efac')
           : (preset.colorLeaf || '#22c55e');
         const termColor = preset.colorTerminal || color;
+        const segs = plant.segments;
+        const lastSeg = segs.length ? segs[segs.length - 1] : null;
+        let swaySegs = plant._swaySegs;
+        if (!swaySegs || plant._swaySegCount !== segs.length || plant._swaySegLast !== lastSeg || plant._swayDepth !== firstSwayDepth) {
+          swaySegs = [];
+          for (let i = 0; i < segs.length; i++) {
+            const s = segs[i];
+            if (!s.isRoot && (s.depth >= firstSwayDepth || s.isTerminal)) swaySegs.push(s);
+          }
+          plant._swaySegs = swaySegs;
+          plant._swaySegCount = segs.length;
+          plant._swaySegLast = lastSeg;
+          plant._swayDepth = firstSwayDepth;
+        }
 
-        for (const segment of plant.segments) {
-          if (segment.isRoot || segment.leafDetached ||
-              (segment.depth < firstSwayDepth && !segment.isTerminal)) continue;
-          const cell = coral && envGrid.getCellAt(segment.x2, segment.y2);
-          const vx = coral ? (cell?.flowX || 0) : (envGrid.windX || 0);
-          const vy = coral ? (cell?.flowY || 0) : (envGrid.windY || 0);
-          const magnitude = Math.hypot(vx, vy);
-          if (magnitude < 0.01) continue;
+        for (let si = 0; si < swaySegs.length; si++) {
+          const segment = swaySegs[si];
+          if (segment.leafDetached) continue;
 
-          const phase = now * (2.1 + magnitude * 2.4) +
-            segment.x2 * 0.031 + segment.y2 * 0.019 + segment.depth * 0.7;
-          const sway = Math.sin(phase) * (1.2 + magnitude * 4.5);
+          let ux = windUx, uy = windUy, time = windTime, amp = windAmp;
+          if (coral) {
+            const cell = envGrid.getCellAt(segment.x2, segment.y2);
+            const vx = cell?.flowX || 0;
+            const vy = cell?.flowY || 0;
+            const mag = Math.hypot(vx, vy);
+            if (mag < 0.01) continue;
+            ux = vx / mag;
+            uy = vy / mag;
+            time = now * (2.1 + mag * 2.4);
+            amp = 1.2 + mag * 4.5;
+          }
+
+          const phase = time + segment.x2 * 0.031 + segment.y2 * 0.019 + segment.depth * 0.7;
+          const sway = Math.sin(phase) * amp;
           const baseX = (!coral && !isFern && segment.x1 !== undefined)
             ? (segment.x1 * 0.25 + segment.x2 * 0.75)
             : segment.x2;
           const baseY = (!coral && !isFern && segment.y1 !== undefined)
             ? (segment.y1 * 0.25 + segment.y2 * 0.75)
             : segment.y2;
-          const gx = this._gx(baseX + (vx / magnitude) * sway);
-          const gy = this._gy(baseY + (vy / magnitude) * sway);
+          const gx = Math.round((baseX + ux * sway) / PX);
+          const gy = Math.round((baseY + uy * sway) / PX);
           const segStage = !coral && segment.leafSenescenceStage > 0
             ? Math.max(0, Math.min(1, segment.leafSenescenceStage / 3))
             : 0;
@@ -711,15 +1005,14 @@
           const targetSen = (!coral && !isFern) ? '#fbbf24' : '#b45309';
           const swayColor = segStage > 0 ? this._lerpHex(baseTint, targetSen, segStage) : baseTint;
 
-          fill(swayColor);
-          if (coral) {
-            rect(gx * PX, gy * PX, PX, PX);
-          } else if (isFern) {
-            rect(gx * PX, gy * PX, PX * 2, PX);
-          } else {
-            rect(gx * PX, gy * PX, PX * 2, PX);
-            rect(gx * PX, (gy - 1) * PX, PX, PX);
+          if (lastCol !== swayColor) {
+            lastCol = swayColor;
+            if (dCtx) dCtx.fillStyle = swayColor; else fill(swayColor);
           }
+          const rw = coral ? PX * 2 : (isFern ? PX * 3 : PX * 2);
+          const rh = coral ? PX * 2 : PX;
+          if (dCtx) dCtx.fillRect(gx * PX, gy * PX, rw, rh);
+          else rect(gx * PX, gy * PX, rw, rh);
         }
       }
     }

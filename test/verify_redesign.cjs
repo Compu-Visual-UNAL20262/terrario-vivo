@@ -358,8 +358,10 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
 
     // Verify buildGeometry populated rich shapes onto plantLayer
     const calls = turtleRenderer.plantLayer._calls;
-    assert(calls.line > 10 && (calls.circle + calls.ellipse) > 5,
-      `${biomeId}: TurtleRenderer draws stems + botanical ornaments (lines=${calls.line}, ornaments=${calls.circle + calls.ellipse})`, 'R4');
+    const drewVector = calls.line > 10 && (calls.circle + calls.ellipse) > 5;
+    const drewPixel = calls.rect > 40;
+    assert(drewVector || drewPixel,
+      `${biomeId}: TurtleRenderer draws stems + botanical ornaments (lines=${calls.line}, ornaments=${calls.circle + calls.ellipse}, rects=${calls.rect})`, 'R4');
 
     // Verify drawAll() never mutates plantLayer
     const snap = { ...calls };
@@ -370,7 +372,8 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
     }
     sim.draw();
     assert(
-      calls.line === snap.line && calls.circle === snap.circle && calls.ellipse === snap.ellipse,
+      calls.line === snap.line && calls.circle === snap.circle &&
+      calls.ellipse === snap.ellipse && calls.rect === snap.rect,
       `${biomeId}: drawAll() leaves plantLayer 100% untouched`,
       'R4'
     );
@@ -396,7 +399,9 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
   sway.envGrid.setWindVector(0.8, 0);
   let swayDraws = 0;
   const originalEllipse = sway.w.ellipse;
+  const originalRect = sway.w.rect;
   sway.w.ellipse = () => { swayDraws += 1; };
+  sway.w.rect = () => { swayDraws += 1; };
   sway.turtleRenderer.drawAll([{
     alive: true,
     maxBranchDepth: 5,
@@ -404,6 +409,7 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
     segments: [{ x2: 300, y2: 220, depth: 4, isTerminal: true }]
   }], sway.envGrid);
   sway.w.ellipse = originalEllipse;
+  sway.w.rect = originalRect;
   assert(swayDraws > 0, 'wind creates a dynamic foliage overlay without rebuilding the plant layer', 'R4');
 
   const aging = makeSim('FOREST');
