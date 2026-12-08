@@ -84,5 +84,33 @@ console.log('\n[C6] sheet -> frames + atlas');
   check(run(['sheet']).code === 1, 'sheet without --frames exits 1');
 }
 
+console.log('\n[C7] sheet --png (raster output)');
+{
+  const rasterSheet = require('../core/export/RasterSheet.cjs');
+  const dir = path.join(tmp, 'psheet');
+  const png = path.join(dir, 'sheet.png');
+  const r = run(['sheet', '--species', 'forest_canopy', '--frames', '1,8', '--out', dir, '--columns', '2', '--png', png]);
+  if (rasterSheet.isAvailable()) {
+    check(r.code === 0 && existsSync(png), 'sheet --png writes a PNG when the rasterizer is present');
+    const buf = readFileSync(png);
+    check(buf.slice(0, 8).toString('hex') === '89504e470d0a1a0a', 'the PNG has a valid signature');
+    const atlas = JSON.parse(readFileSync(path.join(dir, 'atlas.json'), 'utf8'));
+    check(buf.readUInt32BE(16) === atlas.meta.size.w && buf.readUInt32BE(20) === atlas.meta.size.h,
+      'PNG dimensions match atlas.meta.size exactly');
+    check(atlas.meta.image === 'sheet.png', 'atlas references the PNG image');
+    // Scaled run keeps atlas and PNG in lockstep.
+    const dir2 = path.join(tmp, 'psheet2');
+    const png2 = path.join(dir2, 's.png');
+    run(['sheet', '--species', 'forest_canopy', '--frames', '1,8', '--out', dir2, '--columns', '2', '--png', png2, '--scale', '2']);
+    const b2 = readFileSync(png2);
+    const a2 = JSON.parse(readFileSync(path.join(dir2, 'atlas.json'), 'utf8'));
+    check(b2.readUInt32BE(16) === a2.meta.size.w && a2.meta.scale === '2',
+      'scaled PNG dimensions match the scaled atlas');
+  } else {
+    check(r.code === 1 && /@resvg\/resvg-js/.test(r.err), 'sheet --png fails clearly when the rasterizer is absent');
+    check(existsSync(path.join(dir, 'atlas.json')), 'SVG frames + atlas are still written without the rasterizer');
+  }
+}
+
 console.log(`\n============================\nPASS checks: ${passed}  FAIL checks: ${failed}`);
 if (failed > 0) process.exit(1);

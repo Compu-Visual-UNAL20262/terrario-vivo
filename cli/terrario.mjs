@@ -34,6 +34,7 @@ import { createWorld } from '../core/index.mjs';
 
 const require = createRequire(import.meta.url);
 const { captureFrames } = require('../core/export/SpriteSheetExporter.cjs');
+const rasterSheet = require('../core/export/RasterSheet.cjs');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -196,12 +197,72 @@ function cmdSheet(flags, seedArgs) {
   for (const f of result.frames) {
     writeFileSync(join(dir, `${f.name}.svg`), f.svg);
   }
-  writeFileSync(join(dir, 'atlas.json'), JSON.stringify(result.atlas, null, 2));
+
+  // Write the vector atlas first so SVG frames + atlas always land, even if an
+  // optional PNG step later fails (missing rasterizer).
+  let atlasToWrite = result.atlas;
+
+  // Optional PNG rasterization (scales the atlas to match the raster output).
+  if (flags.png) {
+    const scale = flags.scale ? parseFloat(flags.scale) : 1;
+    if (!Number.isFinite(scale) || scale <= 0) fail(`--scale must be a positive number`);
+    if (!rasterSheet.isAvailable()) {
+      // Still persist the vector atlas before failing, so nothing is lost.
+      writeFileSync(join(dir, 'atlas.json'), JSON.stringify(atlasToWrite, null, 2));
+      fail(
+        'PNG output needs the optional dependency "@resvg/resvg-js".\n' +
+        '       Install it with:  npm install @resvg/resvg-js\n' +
+        '       (The SVG frames + atlas.json were still written.)'
+      );
+    }
+    let raster;
+    try {
+      raster = rasterSheet.rasterize(result, { scale, background });
+    } catch (e) {
+      writeFileSync(join(dir, 'atlas.json'), JSON.stringify(atlasToWrite, null, 2));
+      fail(`rasterization failed: ${e.message}`);
+    }
+    writeFileSync(resolve(process.cwd(), flags.png), raster.png);
+    // Rewrite the atlas so its coordinates/size match the scaled PNG exactly.
+    if (scale !== 1) {
+      atlasToWrite = scaleAtlas(result.atlas, scale);
+    }
+    atlasToWrite = {
+      ...atlasToWrite,
+      meta: { ...atlasToWrite.meta, image: require('node:path').basename(flags.png) }
+    };
+    process.stdout.write(`wrote PNG: ${flags.png} (${raster.width}x${raster.height}, ${raster.png.length} bytes)\n`);
+  }
+
+  writeFileSync(join(dir, 'atlas.json'), JSON.stringify(atlasToWrite, null, 2));
   process.stdout.write(
     `wrote ${result.frames.length} frame(s) + atlas.json to ${outDir}/\n` +
     `  sheet: ${result.sheet.columns}x${result.sheet.rows} grid, ` +
     `${result.sheet.width}x${result.sheet.height}px, cell ${result.sheet.cellWidth}x${result.sheet.cellHeight}\n`
   );
+}
+
+/** Multiplies every atlas region + sheet size by `scale` (for scaled PNGs). */
+function scaleAtlas(atlas, scale) {
+  const frames = {};
+  for (const [name, rec] of Object.entries(atlas.frames)) {
+    const s = (o) => ({ x: o.x * scale, y: o.y * scale, w: o.w * scale, h: o.h * scale });
+    frames[name] = {
+      ...rec,
+      frame: s(rec.frame),
+      spriteSourceSize: s(rec.spriteSourceSize),
+      sourceSize: { w: rec.sourceSize.w * scale, h: rec.sourceSize.h * scale }
+    };
+  }
+  return {
+    ...atlas,
+    frames,
+    meta: {
+      ...atlas.meta,
+      size: { w: atlas.meta.size.w * scale, h: atlas.meta.size.h * scale },
+      scale: String(scale)
+    }
+  };
 }
 
 function usage() {
@@ -212,7 +273,7 @@ function usage() {
     `  terrario grow [--biome <id>] [--species <id>] [--seed x,y]... [--scene f.json]\n` +
     `                [--ticks n] [--svg out.svg] [--out-scene out.json] [--bg color]\n` +
     `  terrario sheet --frames 1,3,8,21 [--species <id>|--scene f.json] [--out dir]\n` +
-    `                 [--columns n] [--padding px] [--bg color]\n` +
+    `                 [--columns n] [--padding px] [--bg color] [--png sheet.png] [--scale n]\n` +
     `  terrario version\n`
   );
 }

@@ -104,4 +104,38 @@ function captureFrames(args) {
   };
 }
 
-module.exports = { captureFrames };
+/**
+ * Composes the per-frame SVGs into ONE full-sheet SVG whose geometry sits at
+ * the exact atlas coordinates. Each frame is embedded as a nested <svg> placed
+ * at its { x, y, w, h } cell, which both positions and clips it. Rasterizing
+ * this single document guarantees the PNG pixels line up 1:1 with atlas.json.
+ *
+ * @param {{frames:Array,sheet:object,atlas:object}} captured Result of captureFrames.
+ * @param {object} [opts]
+ * @param {string|null} [opts.background=null] Full-sheet background fill.
+ * @returns {string} A standalone SVG document sized to the whole sheet.
+ */
+function composeSheetSvg(captured, opts = {}) {
+  const { frames, sheet } = captured;
+  const bg = opts.background || null;
+  const parts = [];
+  parts.push('<?xml version="1.0" encoding="UTF-8"?>');
+  parts.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + sheet.width + '" height="' + sheet.height +
+    '" viewBox="0 0 ' + sheet.width + ' ' + sheet.height + '">');
+  if (bg) {
+    parts.push('<rect x="0" y="0" width="' + sheet.width + '" height="' + sheet.height + '" fill="' + bg + '" />');
+  }
+  for (const f of frames) {
+    // Strip the XML declaration from the inner SVG; keep its <svg ...> root so
+    // its own viewBox (world coords -> cell) is preserved, then position it.
+    const inner = f.svg.replace(/^<\?xml[^>]*>\s*/i, '');
+    // Inject x/y so the nested SVG lands at the atlas cell. The inner root
+    // already carries width/height/viewBox equal to the cell; adding x/y places it.
+    const positioned = inner.replace(/^<svg\s/i, '<svg x="' + f.x + '" y="' + f.y + '" ');
+    parts.push(positioned);
+  }
+  parts.push('</svg>');
+  return parts.join('\n');
+}
+
+module.exports = { captureFrames, composeSheetSvg };

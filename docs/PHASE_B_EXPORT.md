@@ -15,42 +15,44 @@ by default; optional background. Tests: `test/run_export.cjs`.
 `core/export/SpriteSheetExporter.cjs`. Grows a world through a sorted list of
 ticks and emits one layered SVG per frame plus a TexturePacker/Phaser
 "JSON (Hash)" `atlas.json` describing a virtual grid (cell size, regions,
-ordered tick list, a `growth` frame tag). Deterministic. Tests:
-`test/run_spritesheet.cjs`.
+ordered tick list, a `growth` frame tag). `composeSheetSvg()` merges the
+per-frame SVGs into one full-sheet SVG at the exact atlas coordinates (each
+frame nested + positioned), which is what B2b rasterizes. Deterministic.
+Tests: `test/run_spritesheet.cjs`.
+
+### B2b — PNG rasterization (optional native dependency)
+`core/export/RasterSheet.cjs`. Rasterizes the composed full-sheet SVG from B2a
+into a single PNG whose pixels line up 1:1 with `atlas.json`. Chosen rasterizer:
+**`@resvg/resvg-js`** (prebuilt binaries, no system libs) — it renders the SAME
+B1 SVG the atlas/frames/browser button use, so raster output never diverges from
+the vector source of truth. Declared as an `optionalDependency`: if it is not
+installed, every other feature and the whole core keep working, and the CLI
+reports a clear install hint while still writing the SVG frames + atlas.
+
+- `isAvailable()` → boolean; `rasterize(captured, { scale, background })` →
+  `{ png: Buffer, width, height, scale }`. Missing dep throws a catchable error
+  with `code === 'RASTERIZER_MISSING'`.
+- Transparent RGBA by default; `--scale` multiplies both the PNG and the atlas
+  regions in lockstep. Tests: `test/run_raster.cjs` (passes with or without the
+  optional dep installed).
 
 ### B3 — Headless CLI
 `cli/terrario.mjs` (bin: `terrario`). Commands: `species`, `grow`, `sheet`,
-`version`. Zero new dependencies. Tests: `test/run_cli.cjs`.
+`version`. The `sheet` command gains `--png <file>` and `--scale <n>`. Core is
+dependency-free; `--png` lazy-loads the optional rasterizer. Tests:
+`test/run_cli.cjs`.
 
 ```bash
 terrario species --biome CORAL_REEF
 terrario grow --species forest_canopy --ticks 120 --svg tree.svg --bg '#0b1d12'
 terrario sheet --species forest_canopy --frames 1,3,8,21 --out sheet/ --columns 4
+terrario sheet --species forest_canopy --frames 1,8,21 --out sheet/ --png sheet.png --scale 2
 ```
 
 ## Deferred by decision
 
-### B2b — PNG rasterization of frames (optional native dependency)
-B2a produces vector frames + layout. Turning them into a raster PNG sprite sheet
-needs a Node canvas/SVG rasterizer. This is isolated behind one adapter so the
-core and CI stay dependency-free until the team opts in.
-
-Evaluated options:
-
-| Option | Verdict |
-| :-- | :-- |
-| `@napi-rs/canvas` | **Recommended.** Canvas2D API, prebuilt binaries for linux/mac/win, no system libs. Draw the same `SegmentStyle` strokes to a canvas and `toBuffer('image/png')`. |
-| `resvg-js` | **Good alternative.** Rasterizes the B1 SVG directly (single source of truth), prebuilt binaries. Composite frames with it, or pair with `sharp`. |
-| `canvas` (node-canvas) | Rejected: needs system Cairo/Pango, fragile in CI. |
-| `skia-canvas` | Heavier binary; keep as fallback. |
-
-Proposed adapter contract (`core/export/RasterSheet.<impl>.cjs`):
-```
-rasterize(sheet, frames, { scale }) -> { png: Buffer }
-```
-It consumes the B2a `sheet` layout + per-frame SVG/geometry and returns a PNG
-buffer; the CLI `sheet` command gains `--png out.png` that lazy-requires it and
-prints a clear message if the optional dependency is absent.
+### B2b — PNG rasterization — SHIPPED (see above)
+Implemented via `@resvg/resvg-js` as an optional dependency.
 
 ### B4 — Live grammar editor
 Depends on the A4 UIManager split (see `docs/PHASE_A_UIMANAGER_SPLIT.md`).
