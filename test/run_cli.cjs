@@ -71,5 +71,18 @@ console.log('\n[C5] error handling');
   check(run(['grow', '--seed', 'abc']).code === 1, 'malformed --seed exits 1');
 }
 
+console.log('\n[C6] sheet -> frames + atlas');
+{
+  const dir = path.join(tmp, 'sheet');
+  const s = run(['sheet', '--species', 'forest_canopy', '--frames', '1,3,8', '--out', dir, '--columns', '3']);
+  check(s.code === 0 && /wrote 3 frame/.test(s.out), 'sheet writes 3 frames');
+  check(existsSync(path.join(dir, 'frame_0001.svg')) && existsSync(path.join(dir, 'atlas.json')),
+    'frame SVGs and atlas.json exist');
+  const atlas = JSON.parse(readFileSync(path.join(dir, 'atlas.json'), 'utf8'));
+  check(Object.keys(atlas.frames).length === 3 && atlas.meta.ticks.join(',') === '1,3,8',
+    'atlas has 3 frame records with ordered ticks');
+  check(run(['sheet']).code === 1, 'sheet without --frames exits 1');
+}
+
 console.log(`\n============================\nPASS checks: ${passed}  FAIL checks: ${failed}`);
 if (failed > 0) process.exit(1);

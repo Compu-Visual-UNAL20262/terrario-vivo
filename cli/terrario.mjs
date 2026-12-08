@@ -26,10 +26,14 @@
 //   node cli/terrario.mjs grow --species forest_canopy --ticks 120 --svg tree.svg
 //   node cli/terrario.mjs grow --scene scene.json --ticks 60 --svg out.svg
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 import { createWorld } from '../core/index.mjs';
+
+const require = createRequire(import.meta.url);
+const { captureFrames } = require('../core/export/SpriteSheetExporter.cjs');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -147,6 +151,59 @@ function cmdGrow(flags, seedArgs) {
   if (!wrote) process.stdout.write('(no --svg or --out-scene given; nothing written)\n');
 }
 
+function cmdSheet(flags, seedArgs) {
+  const framesArg = flags.frames;
+  if (!framesArg || framesArg === 'true') fail('--frames is required (e.g. --frames 1,3,8,21)');
+  const frames = framesArg.split(',').map((s) => parseInt(s.trim(), 10));
+  if (frames.some((t) => !Number.isFinite(t))) fail(`bad --frames "${framesArg}" (expected comma-separated ticks)`);
+
+  const outDir = flags.out || 'sheet';
+  const dir = resolve(process.cwd(), outDir);
+  mkdirSync(dir, { recursive: true });
+
+  const columns = flags.columns ? parseInt(flags.columns, 10) : 0;
+  const padding = flags.padding ? parseInt(flags.padding, 10) : 0;
+  const background = flags.bg || null;
+
+  // Build a world factory so captureFrames can grow it incrementally.
+  const makeWorld = () => {
+    if (flags.scene) {
+      const payload = JSON.parse(readFileSync(resolve(process.cwd(), flags.scene), 'utf8'));
+      const w = createWorld(payload.biomeId || 'FOREST');
+      if (!w.importScene(payload)) fail(`invalid scene "${flags.scene}"`);
+      return w;
+    }
+    const biome = flags.biome || 'FOREST';
+    if (!BIOMES.includes(biome)) fail(`unknown biome "${biome}"`);
+    const w = createWorld(biome);
+    const species = flags.species || w.listSpecies(biome)[0];
+    if (!w.listSpecies(biome).includes(species)) fail(`species "${species}" not found in ${biome}`);
+    const positions = seedArgs.length
+      ? seedArgs.map((s) => s.split(',').map(Number))
+      : [[Math.round(w.config.CANVAS_WIDTH / 2), w.config.CANVAS_HEIGHT - 40]];
+    for (const [x, y] of positions) w.spawn(x, y, species);
+    return w;
+  };
+
+  const result = captureFrames({
+    makeWorld, frames,
+    columns: columns || undefined,
+    padding, background,
+    cellWidth: flags.width ? parseInt(flags.width, 10) : undefined,
+    cellHeight: flags.height ? parseInt(flags.height, 10) : undefined
+  });
+
+  for (const f of result.frames) {
+    writeFileSync(join(dir, `${f.name}.svg`), f.svg);
+  }
+  writeFileSync(join(dir, 'atlas.json'), JSON.stringify(result.atlas, null, 2));
+  process.stdout.write(
+    `wrote ${result.frames.length} frame(s) + atlas.json to ${outDir}/\n` +
+    `  sheet: ${result.sheet.columns}x${result.sheet.rows} grid, ` +
+    `${result.sheet.width}x${result.sheet.height}px, cell ${result.sheet.cellWidth}x${result.sheet.cellHeight}\n`
+  );
+}
+
 function usage() {
   process.stdout.write(
     `terrario ${readPkgVersion()} — headless L-System terrarium CLI\n\n` +
@@ -154,6 +211,8 @@ function usage() {
     `  terrario species [--biome <id>]\n` +
     `  terrario grow [--biome <id>] [--species <id>] [--seed x,y]... [--scene f.json]\n` +
     `                [--ticks n] [--svg out.svg] [--out-scene out.json] [--bg color]\n` +
+    `  terrario sheet --frames 1,3,8,21 [--species <id>|--scene f.json] [--out dir]\n` +
+    `                 [--columns n] [--padding px] [--bg color]\n` +
     `  terrario version\n`
   );
 }
@@ -166,6 +225,7 @@ function main() {
   switch (cmd) {
     case 'species': return cmdSpecies(flags);
     case 'grow': return cmdGrow(flags, seeds);
+    case 'sheet': return cmdSheet(flags, seeds);
     case 'version': return process.stdout.write(`${readPkgVersion()}\n`);
     case undefined:
     case 'help':
