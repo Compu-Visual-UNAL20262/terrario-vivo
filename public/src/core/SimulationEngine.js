@@ -923,7 +923,7 @@
       const tl = this._timeline;
       const last = tl.length ? tl[tl.length - 1] : null;
       if (last && last[1] === tick && last[0] === kind) {
-        if (kind === 'l' || kind === 'c' || (kind === 'a' && last[2] === args[0])) {
+        if (kind === 'l' || kind === 'c' || kind === 'w' || (kind === 'a' && last[2] === args[0])) {
           tl[tl.length - 1] = [kind, tick, ...args];
           return;
         }
@@ -949,6 +949,8 @@
         this.envGrid.setLightDirection(ev[2], ev[3]);
       } else if (kind === 'c') {
         this.envGrid.setAllWaterFlow?.(ev[2], ev[3]);
+      } else if (kind === 'w') {
+        this.envGrid.setWindVector?.(ev[2], ev[3]);
       } else if (kind === 'a' && typeof ev[2] === 'string') {
         if (ev[2] in this.appState) this.appState[ev[2]] = ev[3];
       }
@@ -981,7 +983,7 @@
       });
 
       const hasMidEnvEdits = this._timeline.some(
-        (e) => e[0] === 'o' || e[0] === 'f' || e[0] === 'l' || e[0] === 'c'
+        (e) => e[0] === 'o' || e[0] === 'f' || e[0] === 'l' || e[0] === 'c' || e[0] === 'w'
       );
       const environment = (hasMidEnvEdits && this._initialEnv)
         ? this._initialEnv

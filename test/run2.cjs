@@ -223,6 +223,175 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(specHTML.includes(sp.axiom), 'muestra el axioma'));
   mark('R3', assert(/Tallo \/ Raíz/.test(specHTML), 'muestra profundidad Tallo / Raíz'));
 
+  let toastExpiry;
+  const originalSetTimeout = w.setTimeout;
+  const originalClearTimeout = w.clearTimeout;
+  w.setTimeout = (callback) => {
+    toastExpiry = callback;
+    return { unref() {} };
+  };
+  w.clearTimeout = () => {};
+  appState.inspectorEnabled = true;
+  uiManager.showToast('🔍 Modo inspección: haz clic en una planta', 'info');
+  toastExpiry();
+  mark('R3', assert(uiManager.refs.toastEl.style.display === 'block' &&
+    uiManager.refs.toastEl.textContent.includes('Modo inspección'),
+    'el aviso existente permanece visible mientras está activo el modo inspección'));
+  appState.inspectorEnabled = false;
+  uiManager.showToast('🔍 Inspección cerrada', 'info');
+  toastExpiry();
+  mark('R3', assert(uiManager.refs.toastEl.style.display === 'none',
+    'el aviso vuelve a ser temporal al salir del modo inspección'));
+  w.setTimeout = originalSetTimeout;
+  w.clearTimeout = originalClearTimeout;
+
+  // Challenges are opt-in and reef completion requires growth, not just its seed count.
+  const challengeEng = makeEngine('FOREST');
+  const challengeUi = new challengeEng.w.UIManager({
+    appState: challengeEng.appState,
+    simEngine: challengeEng.sim,
+    apiClient: null
+  });
+  challengeUi.build();
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._activeChallenge === null &&
+    Object.keys(challengeUi._challengeCompleted).length === 0,
+    'no se completa ningún reto al cargar la escena inicial'));
+  mark('R3', assert(challengeUi._loadChallenge('reef') === true,
+    'el reto de arrecife se activa al seleccionarlo'));
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeEng.sim.plants.length === 0 &&
+    challengeUi._challengeCompleted.reef !== true,
+    'el reto de arrecife carga el entorno sin corales y queda pendiente'));
+  mark('R3', assert(challengeUi.refs.challengeObjective.style.display === 'block',
+    'el objetivo activo aparece en la parte superior del panel'));
+  mark('R3', assert(challengeUi._loadChallenge('fern') === true,
+    'el reto del helecho se activa desde el panel de retos'));
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._challengeCompleted.fern !== true,
+    'el reto del helecho exige una acción posterior y no se completa al cargar'));
+  mark('R3', assert(challengeUi._loadChallenge('oasis') === true,
+    'el reto del oasis se activa desde el panel de retos'));
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeEng.sim.plants.length === 0 &&
+    challengeUi._challengeCompleted.oasis !== true,
+    'el reto del oasis carga el entorno sin cactus y queda pendiente'));
+  const challengeCactus = challengeEng.sim.spawnPlant(425, 560, 'arid_cactus');
+  challengeCactus.rootNodes = [{}, {}, {}];
+  challengeCactus.energy = 0.9;
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._challengeCompleted.oasis === true,
+    'el cactus nuevo completa el reto del oasis cuando desarrolla raíces y energía'));
+  mark('R3', assert(challengeUi.refs.challengeObjective.style.display === 'none',
+    'el objetivo superior se oculta al completar el reto'));
+  mark('R3', assert(challengeUi._loadChallenge('oasis') === true &&
+    challengeUi.refs.challengeObjective.style.display === 'block' &&
+    challengeUi._challengeCompleted.oasis !== true,
+    'al reiniciar un reto completado vuelve a mostrarse su objetivo'));
+  mark('R3', assert(challengeUi._loadChallenge('reef') === true,
+    'el reto del arrecife se puede volver a activar'));
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._challengeCompleted.reef !== true,
+    'el reto del arrecife sigue pendiente hasta sembrar y cambiar la corriente'));
+  challengeEng.envGrid.setAllWaterFlow(0.5, 0.5);
+  const fan = challengeEng.sim.spawnPlant(300, 560, 'coral_fan');
+  const branch = challengeEng.sim.spawnPlant(600, 560, 'coral_branch');
+  fan.segments = Array(6).fill({});
+  branch.segments = Array(6).fill({});
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._challengeCompleted.reef === true,
+    'cambiar la corriente y crecer ambos corales completa el reto del arrecife'));
+
+  // Vector button changes the environment directly; the compass follows on HUD sync.
+  const sunRangeFill = {};
+  uiManager.refs.sunRange.style.setProperty = (name, value) => { sunRangeFill[name] = value; };
+  sim.envGrid.setLightAngleDeg(42);
+  uiManager.sync();
+  mark('R3', assert(uiManager.refs.sunRange.value === '42',
+    `la brújula refleja el ángulo solar cambiado con Vector (got ${uiManager.refs.sunRange.value})`));
+  mark('R3', assert(uiManager.refs.sunReadout.textContent === '42° Este',
+    `la lectura de la brújula se actualiza junto al slider (got ${uiManager.refs.sunReadout.textContent})`));
+  mark('R3', assert(Math.abs(parseFloat(sunRangeFill['--fill']) - (42 / 180) * 100) < 0.001,
+    `la barra verde del slider refleja el ángulo solar (got ${sunRangeFill['--fill']})`));
+
+  // The flow slider controls wind or water-current direction, and follows Vector [4].
+  const flowEng = makeEngine('CORAL_REEF');
+  const flowUi = new flowEng.w.UIManager({
+    appState: flowEng.appState,
+    simEngine: flowEng.sim,
+    apiClient: null
+  });
+  flowUi.build();
+  mark('R3', assert(flowUi.refs.windRange.min === '0' && flowUi.refs.windRange.max === '360',
+    'el control de viento/corriente representa una dirección de 0° a 360°'));
+  flowUi.refs.windRange.value = '90';
+  flowUi._applyFlowDirection(90);
+  let reefWater = flowEng.envGrid.cells.find((cell) => cell.substrateType === flowEng.w.CONFIG.SUBSTRATES.WATER);
+  mark('R3', assert(Math.abs(reefWater.flowX) < 0.001 && reefWater.flowY > 0.39,
+    'el ángulo 90° orienta la corriente marina hacia el sur'));
+  const vectorBrush = new flowEng.w.BrushTool({
+    envGrid: flowEng.envGrid,
+    appState: flowEng.appState,
+    simEngine: flowEng.sim,
+    particleSystem: flowEng.particleSystem
+  });
+  vectorBrush._applyVector(200, 100, 260, 180);
+  flowUi.sync();
+  mark('R3', assert(flowUi.refs.windRange.value === '53' &&
+    flowUi.refs.windReadout.textContent === '53°',
+    `Vector [4] sincroniza el ángulo de la corriente con el slider (${flowUi.refs.windReadout.textContent})`));
+  const windEng = makeEngine('FOREST');
+  const windUi = new windEng.w.UIManager({
+    appState: windEng.appState,
+    simEngine: windEng.sim,
+    apiClient: null
+  });
+  windUi.build();
+  windUi._applyFlowDirection(270);
+  const windVector = windEng.envGrid.getWindVector();
+  windUi.sync();
+  mark('R3', assert(Math.abs(windVector.windX) < 0.001 && windVector.windY < -0.64 &&
+    windUi.refs.windRange.value === '270',
+    'el ángulo del slider ajusta y refleja el viento atmosférico'));
+
+  // Plant biological inspector counts INHIBITED (auxin) separately from ACTIVE & hits segments
+  const inspEng = makeEngine('FOREST');
+  const inspUi = new inspEng.w.UIManager({
+    appState: inspEng.appState,
+    simEngine: inspEng.sim,
+    apiClient: null
+  });
+  inspUi.build();
+  const inspTree = inspEng.sim.spawnPlant(480, 480, 'forest_canopy');
+  runTicks(inspEng.sim, 8);
+  const topSeg = inspTree.segments.filter((s) => !s.isRoot).reduce((m, s) => (s.y2 < m.y2 ? s : m), inspTree.segments[0]);
+  const selected = inspUi._selectPlantAt(topSeg.x2, topSeg.y2);
+  mark('R3', assert(selected && selected.id === inspTree.id,
+    'el inspector selecciona la planta al hacer clic cerca de su dosel superior'));
+  const cardHtml = inspUi.refs.plantInspector.innerHTML;
+  const expInhibited = inspTree.apices.filter((a) => a.state === 'INHIBITED' || a.auxinSuppressed).length;
+  const expActive = inspTree.apices.filter((a) => a.state === 'ACTIVE').length;
+  const expDormant = inspTree.apices.filter((a) => a.state === 'DORMANT').length;
+  mark('R3', assert(cardHtml.includes(`${expActive} / ${expDormant} / ${expInhibited}`),
+    `el inspector distingue brotes activos/dormantes/auxina (${cardHtml})`));
+  mark('R3', assert(inspUi._selectPlantAt(50, 50) === null && inspEng.appState.selectedPlantId === null,
+    'el inspector ignora clics en espacio vacío lejos de cualquier planta'));
+
+  // Lab PNG buttons keep distinct refs inside .qb-capture and Gallery section
+  mark('R3', assert(Boolean(inspUi.refs.savePngQuickBtn) && Boolean(inspUi.refs.savePngBtn) &&
+    inspUi.refs.savePngQuickBtn !== inspUi.refs.savePngBtn,
+    'los botones PNG de la barra rápida (.qb-capture) y de galería mantienen referencias propias'));
+
+  // Mid-run lab wind/climate edits record into replay timeline and survive importScene()
+  inspUi._applyFlowDirection(180);
+  inspUi._applyClimatePreset('drought');
+  const labScene = inspEng.sim.exportScene();
+  const labReplay = makeEngine('FOREST');
+  labReplay.sim.importScene(labScene);
+  const rw = labReplay.envGrid.getWindVector();
+  mark('R3', assert(Math.abs(rw.windX - (-0.65)) < 0.01 && labReplay.appState.nutrientAvailability === 0.25,
+    `replay reproduce ajustes de viento y preset climático (${rw.windX.toFixed(2)}, nutr=${labReplay.appState.nutrientAvailability})`));
+
   // Switching species updates displayed production rules.
   appState.activeSpeciesId = 'forest_pioneer';
   uiManager._refreshGrammar();

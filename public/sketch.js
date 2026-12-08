@@ -160,10 +160,25 @@ function draw() {
   simEngine.draw();                            // 3. plants (cached buffer)
   particleSystem.draw();                       // 4. particles
 
-  // 5. brush cursor (only while the pointer is inside the canvas)
+  // 5. brush cursor or inspection reticle (only while the pointer is inside the canvas)
   const pt = _toLogicalCoords(lastPointer, mouseX, mouseY);
   if (_insideCanvas(pt)) {
-    brushTool.drawCursor(pt.x, pt.y, { erase: _shiftHeld() });
+    if (appState && appState.inspectorEnabled) {
+      push();
+      noFill();
+      stroke(26, 26, 26);
+      strokeWeight(2);
+      circle(pt.x, pt.y, 22);
+      stroke(37, 99, 235);
+      strokeWeight(1.5);
+      line(pt.x - 14, pt.y, pt.x - 7, pt.y);
+      line(pt.x + 7, pt.y, pt.x + 14, pt.y);
+      line(pt.x, pt.y - 14, pt.x, pt.y - 7);
+      line(pt.x, pt.y + 7, pt.x, pt.y + 14);
+      pop();
+    } else {
+      brushTool.drawCursor(pt.x, pt.y, { erase: _shiftHeld() });
+    }
   }
 
   // 6. sync HUD metrics + environmental cell probe under cursor
@@ -352,9 +367,13 @@ function _setupPixelHud() {
     }
     if (refs.quickHeatmapBtn) refs.quickHeatmapBtn.classList.add('qb-heatmap');
 
-    // 2. Experiments + fullscreen move into a card at the end of the side panel.
+    // 2. Experiments + capture + fullscreen move into a card at the end of the side panel.
     const hud = document.getElementById('hud-root');
-    const extras = [document.querySelector('.qb-experiments'), document.querySelector('.qb-view')].filter(Boolean);
+    const extras = [
+      document.querySelector('.qb-experiments'),
+      document.querySelector('.qb-capture'),
+      document.querySelector('.qb-view')
+    ].filter(Boolean);
     if (hud && extras.length) {
       const sec = document.createElement('div');
       sec.className = 'hud-section pxl-extras';
@@ -719,6 +738,10 @@ function mousePressed(event) {
   if (!_eventOnCanvas(event)) return;
   const pt = _toLogicalCoords(event, mouseX, mouseY);
   if (!_insideCanvas(pt)) return;
+  if (appState && appState.inspectorEnabled && uiManager) {
+    uiManager._selectPlantAt(pt.x, pt.y);
+    return;
+  }
   brushTool.onPointerDown(pt.x, pt.y, _pointerOpts(event));
 }
 

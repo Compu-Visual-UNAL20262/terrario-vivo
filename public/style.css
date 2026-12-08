@@ -1941,6 +1941,7 @@ body.pixel-hud .pxl-sign::after { right: 18%; }
 /* Tabs as pack wide buttons. */
 body.pixel-hud .hud-tabs {
   top: -4px;
+  z-index: 8;
   padding: 4px 0 8px;
   background: var(--pxl-planks);
   gap: 8px;
@@ -2400,5 +2401,99 @@ body.pixel-hud .pxl-species-name {
   .pxl-rotate-phone {
     animation: none;
     transform: rotate(-90deg);
+  }
+}
+
+/* Ariadna — environmental laboratory, inspector and challenges */
+.sun-compass {
+  border-left: 4px solid #facc15;
+}
+
+.sun-compass input[type="range"] {
+  accent-color: #facc15;
+}
+
+.climate-presets,
+.challenge-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.plant-inspector-card {
+  min-height: 42px;
+  margin-top: 6px;
+  padding: 8px;
+  border: 2px solid #1a1a1a;
+  background: rgba(255, 255, 255, 0.82);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.challenge-item {
+  min-height: 48px;
+  border: 2px solid #1a1a1a;
+  background: #fff7d6;
+  font: 700 11px/1.25 var(--pixel-body, sans-serif);
+  cursor: pointer;
+  box-shadow: 2px 2px 0 #1a1a1a;
+}
+
+.challenge-item.completed {
+  background: #bbf7d0;
+  text-decoration: line-through;
+}
+
+.challenge-item.active {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.challenge-objective {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 9px 11px;
+  border: 2px solid #1a1a1a;
+  background: #fff1a8;
+  color: #3b2414;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.4;
+  box-shadow: 3px 3px 0 #1a1a1a;
+}
+
+@media (max-width: 1499.98px) {
+  body:not(.pixel-hud) #hud-root .challenge-objective {
+    grid-column: 1 / -1;
+    align-self: stretch;
+  }
+}
+
+body.pixel-hud .challenge-objective {
+  position: static;
+  margin: 0 2px;
+  border-color: var(--wood-ink);
+  border-radius: 8px;
+}
+
+body.pixel-hud #hud-root .climate-presets .hud-btn {
+  min-width: 0;
+  padding: 2px 2px;
+  border-width: 12px 10px;
+  border-image-width: 12px 10px;
+  font-size: 11px;
+}
+
+@media (max-width: 1199.98px) {
+  body.pixel-hud.pixel-panel-open {
+    --slot-size: 68px;
+    --slot-icon: 32px;
+  }
+
+  body.pixel-hud.pixel-panel-open .qb-hotbar .tool-btn kbd {
+    top: 14px;
+    left: 15px;
+    font-size: 10px;
   }
 }
