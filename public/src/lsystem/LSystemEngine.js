@@ -27,6 +27,7 @@
   let _plantSeq = 0;
 
   const TAU = Math.PI * 2;
+  const SENESCENCE_INTERVAL = 8;
 
   /** Normalizes an angle to (-PI, PI]. */
   function normAngle(a) {
@@ -114,6 +115,7 @@
       this.speciesId = this.preset.id || null;
 
       this.age = 0;            // age in simulation ticks
+      this._senescenceTick = 0;
       this.alive = true;       // plant EXISTS in the scene
       this.growing = true;     // plant still has potentially active apices
       this.moduleCount = 1;    // seed counts as initial module
@@ -1133,7 +1135,13 @@
           depth: p.depth,
           isTerminal: p.isTerminal,
           kind: p.kind,
-          droop: p.droop || 0
+          droop: p.droop || 0,
+          leafBearing: !p.isRoot && this.preset.terminal === 'leaf' &&
+            (this.speciesId === 'forest_pioneer' || p.depth >= 3 || p.isTerminal),
+          leafAgeTicks: 0,
+          leafStressTicks: 0,
+          leafSenescenceStage: 0,
+          leafDetached: false
         });
         this.moduleCount += p.newModules || 1;
         if (p.energyCost) this.energy = Math.max(0, this.energy - p.energyCost);
@@ -1161,6 +1169,56 @@
     /** Adds energy to the shared reserve (from root uptake, photosynthesis, or fertilizer). */
     addEnergy(amount) {
       this.energy = Math.max(0, Math.min(1.6, this.energy + amount));
+    }
+
+    /**
+     * Ages attached foliage independently of shoot growth. Returns visual and
+     * litter changes only when the periodic senescence check advances a state.
+     */
+    advanceSenescence(snapshot) {
+      if (!this.alive || this.preset.terminal !== 'leaf' || !this.segments.length) return null;
+      this._senescenceTick += 1;
+      if (this._senescenceTick % SENESCENCE_INTERVAL !== 0) return null;
+
+      const fallen = [];
+      let renderChanged = false;
+      for (const segment of this.segments) {
+        const leafBearing = segment.leafBearing ??
+          (this.speciesId === 'forest_pioneer' || segment.depth >= 3 || segment.isTerminal);
+        if (segment.isRoot || !leafBearing || segment.leafDetached) continue;
+
+        segment.leafAgeTicks = (segment.leafAgeTicks || 0) + SENESCENCE_INTERVAL;
+        const cell = snapshot?.readAtPixel
+          ? snapshot.readAtPixel(segment.x2, segment.y2)
+          : null;
+        const lowLight = cell && cell.light < (this.preset.minLight || 0.16);
+        const depleted = this.energy < (this.preset.energyCost || 0.035) * 0.45;
+        if (lowLight || depleted) {
+          segment.leafStressTicks = (segment.leafStressTicks || 0) + SENESCENCE_INTERVAL;
+        } else {
+          segment.leafStressTicks = Math.max(0, (segment.leafStressTicks || 0) - SENESCENCE_INTERVAL);
+        }
+
+        const ageProgress = Math.max(0, Math.min(1, (segment.leafAgeTicks - 64) / 136));
+        const stressProgress = Math.max(0, Math.min(1, (segment.leafStressTicks - 24) / 64));
+        const senescence = Math.max(ageProgress, stressProgress);
+        const stage = Math.min(3, Math.floor(senescence * 4));
+        if (stage !== (segment.leafSenescenceStage || 0)) {
+          segment.leafSenescenceStage = stage;
+          renderChanged = true;
+        }
+        if (senescence >= 1) {
+          segment.leafDetached = true;
+          fallen.push({
+            x: segment.x2,
+            y: segment.y2,
+            nutrients: 0.008 * Math.max(1, segment.width || 1)
+          });
+          renderChanged = true;
+        }
+      }
+
+      return renderChanged || fallen.length ? { renderChanged, fallen } : null;
     }
 
     /**

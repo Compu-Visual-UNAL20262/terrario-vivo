@@ -380,6 +380,58 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
     assert(terrainOk, `${biomeId}: drawTerrain() & drawHeatmap() render without error`, 'R4');
     assert(randomCalls === 0, `${biomeId}: drawTerrain() uses 0 Math.random() calls per frame`, 'R4');
   }
+
+  const sway = makeSim('FOREST');
+  sway.envGrid.setWindVector(0.8, 0);
+  let swayDraws = 0;
+  const originalEllipse = sway.w.ellipse;
+  sway.w.ellipse = () => { swayDraws += 1; };
+  sway.turtleRenderer.drawAll([{
+    alive: true,
+    maxBranchDepth: 5,
+    preset: { terminal: 'leaf', colorLeaf: '#22c55e' },
+    segments: [{ x2: 300, y2: 220, depth: 4, isTerminal: true }]
+  }], sway.envGrid);
+  sway.w.ellipse = originalEllipse;
+  assert(swayDraws > 0, 'wind creates a dynamic foliage overlay without rebuilding the plant layer', 'R4');
+
+  const aging = makeSim('FOREST');
+  const maturePlant = aging.sim.spawnPlant(480, 420, 'forest_pioneer');
+  if (maturePlant) {
+    maturePlant.growing = false;
+    maturePlant.apices = [];
+    const leaf = {
+      id: 'senescent-test-leaf',
+      x1: 480, y1: 400, x2: 490, y2: 400,
+      width: 2, depth: 4, isRoot: false, isTerminal: true,
+      leafBearing: true, leafAgeTicks: 0, leafStressTicks: 0,
+      leafSenescenceStage: 0, leafDetached: false
+    };
+    maturePlant.segments.push(leaf);
+    let returnedLitter = 0;
+    let emittedLeaves = 0;
+    const returnLitter = aging.sim._returnLitterNutrients.bind(aging.sim);
+    const emitLeaf = aging.sim.particleSystem.emitSenescentLeaf.bind(aging.sim.particleSystem);
+    aging.sim._returnLitterNutrients = (...args) => {
+      const added = returnLitter(...args);
+      returnedLitter += added;
+      return added;
+    };
+    aging.sim.particleSystem.emitSenescentLeaf = (...args) => {
+      emittedLeaves += 1;
+      emitLeaf(...args);
+    };
+    for (let tick = 0; tick < 199; tick++) aging.sim.stepOnce();
+    for (let cx = 48; cx <= 50; cx++) {
+      aging.envGrid.cells[aging.envGrid._idx(cx, 48)].nutrients = 0.1;
+    }
+    aging.sim.stepOnce();
+    assert(leaf.leafDetached, 'mature plant foliage senesces and detaches without active growth', 'R4');
+    assert(returnedLitter > 0, 'detached leaves recycle nutrients into the substrate', 'R4');
+    assert(emittedLeaves > 0, 'detached leaves produce a falling-leaf particle', 'R4');
+  } else {
+    assert(false, 'senescence test plant can be created', 'R4');
+  }
 }
 
 // ---------------------------------------------------------------------------

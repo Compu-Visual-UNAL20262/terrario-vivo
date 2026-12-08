@@ -74,13 +74,17 @@
           continue;
         }
 
+        const senescence = Math.max(0, Math.min(1, (s.leafSenescenceStage || 0) / 3));
+        const foliage = senescence > 0 ? this._lerpHex(leaf, '#b45309', senescence) : leaf;
+        const terminalFoliage = senescence > 0 ? this._lerpHex(term, '#92400e', senescence) : term;
+
         if (isCactus) {
           this._drawCactusSegment(g, s, stem, leaf);
           if (s.isTerminal) this._drawFlower(g, s.x2, s.y2, term);
         } else if (isLichen) {
           this._drawLichenSegment(g, s, stem, leaf, term);
         } else if (isFern) {
-          this._drawFernFrondSegment(g, s, stem, leaf, term, maxBranch);
+          this._drawFernFrondSegment(g, s, stem, foliage, terminalFoliage, maxBranch, !s.leafDetached);
         } else if (terminalKind === 'polyp' && flowAlign === 'perpendicular') {
           this._drawCoralFanSegment(g, s, stem, leaf, term, maxBranch);
         } else if (terminalKind === 'polyp') {
@@ -89,15 +93,15 @@
           // Canopy tree or custom AI woody/floral/leafy species.
           this._drawWoodyBranch(g, s, stem, leaf, maxBranch);
           if (terminalKind === 'flower') {
-            if (s.depth >= Math.max(2, maxBranch - 2)) {
-              this._drawFoliageCluster(g, s, leaf, term, 0.7);
+            if (!s.leafDetached && s.depth >= Math.max(2, maxBranch - 2)) {
+              this._drawFoliageCluster(g, s, foliage, terminalFoliage, 0.7);
             }
             if (s.isTerminal) this._drawFlower(g, s.x2, s.y2, term);
           } else {
             // Lush 3-tone foliage clusters on upper canopy branches (`depth >= 3`) and tips.
-            if (s.depth >= 3 || s.isTerminal) {
+            if (!s.leafDetached && (s.depth >= 3 || s.isTerminal)) {
               const scale = s.isTerminal ? 1.05 : (0.72 + 0.08 * Math.min(4, s.depth - 2));
-              this._drawFoliageCluster(g, s, leaf, term, scale);
+              this._drawFoliageCluster(g, s, foliage, terminalFoliage, scale);
             }
           }
         }
@@ -195,7 +199,7 @@
     // ------------------------------------------------------------------
     // Pioneer Fern: flexible rachis + paired lateral pinnae along entire stem
     // ------------------------------------------------------------------
-    _drawFernFrondSegment(g, s, stemHex, leafHex, termHex, maxBranch) {
+    _drawFernFrondSegment(g, s, stemHex, leafHex, termHex, maxBranch, showFoliage = true) {
       const w = Math.max(1.2, (s.width || 2.2) * 0.82);
       const dx = s.x2 - s.x1;
       const dy = s.y2 - s.y1;
@@ -211,6 +215,8 @@
       g.stroke(this._lerpHex(stemHex, leafHex, tDepth * 0.5));
       g.strokeWeight(w);
       g.line(s.x1, s.y1, s.x2, s.y2);
+
+      if (!showFoliage) return;
 
       // Paired opposite pinnae (leaflets) along the entire segment length.
       const pairs = 3;
@@ -463,7 +469,7 @@
      * `DORMANT` or auxin-inhibited `INHIBITED` state.
      * @param {object[]} [plants] List of living PlantInstance objects.
      */
-    drawAll(plants) {
+    drawAll(plants, envGrid) {
       if (!this._ready || !this.plantLayer) return;
       image(this.plantLayer, 0, 0);
       if (!plants || !plants.length) return;
@@ -480,7 +486,50 @@
           circle(apex.x, apex.y, apex.state === 'INHIBITED' ? 7.0 : 5.0);
         }
       }
+      this._drawFoliageSway(plants, envGrid);
       pop();
+    }
+
+    _drawFoliageSway(plants, envGrid) {
+      if (!envGrid) return;
+      const now = typeof global.millis === 'function' ? global.millis() * 0.001 : 0;
+      for (const plant of plants) {
+        if (!plant || !plant.alive || !Array.isArray(plant.segments)) continue;
+        const preset = plant.preset || {};
+        const coral = preset.terminal === 'polyp';
+        if (!coral && preset.terminal !== 'leaf') continue;
+        const maxDepth = plant.maxBranchDepth || preset.maxDepth || preset.branchDepth || 5;
+        const firstSwayDepth = Math.max(2, maxDepth - 1);
+        const color = coral
+          ? (preset.colorTerminal || '#86efac')
+          : (preset.colorLeaf || '#22c55e');
+        const strokeColor = coral ? (preset.colorStem || '#6b4226') : EDGE;
+
+        for (const segment of plant.segments) {
+          if (segment.isRoot || segment.leafDetached ||
+              (segment.depth < firstSwayDepth && !segment.isTerminal)) continue;
+          const cell = coral && envGrid.getCellAt(segment.x2, segment.y2);
+          const vx = coral ? (cell?.flowX || 0) : (envGrid.windX || 0);
+          const vy = coral ? (cell?.flowY || 0) : (envGrid.windY || 0);
+          const magnitude = Math.hypot(vx, vy);
+          if (magnitude < 0.01) continue;
+
+          const phase = now * (2.1 + magnitude * 2.4) +
+            segment.x2 * 0.031 + segment.y2 * 0.019 + segment.depth * 0.7;
+          const sway = Math.sin(phase) * (1.2 + magnitude * 5.2);
+          const x = segment.x2 + (vx / magnitude) * sway;
+          const y = segment.y2 + (vy / magnitude) * sway;
+          push();
+          translate(x, y);
+          rotate(Math.sin(phase + 0.6) * (0.12 + magnitude * 0.28));
+          stroke(strokeColor);
+          strokeWeight(1);
+          fill(color);
+          if (coral) circle(0, 0, 4.5 + magnitude * 2);
+          else ellipse(0, 0, 7 + magnitude * 3, 3.8 + magnitude);
+          pop();
+        }
+      }
     }
 
     // --- Color utilities ---
