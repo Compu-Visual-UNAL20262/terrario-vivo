@@ -479,6 +479,16 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(Boolean(ui.refs.hudTabs && ui.refs.hudTabs.control && ui.refs.hudTabs.grammar),
     'UIManager builds compact Control / Gramática & Info tabs', 'R5');
 
+  // SVG vector export button + working export over the live scene.
+  assert(Boolean(ui.refs.saveSvgBtn), 'UIManager builds the SVG vector export button', 'R5');
+  {
+    sim.spawnPlant(480, 560, 'forest_canopy');
+    for (let i = 0; i < 20; i++) sim.stepOnce();
+    const svg = ui._exportSvg();
+    assert(typeof svg === 'string' && svg.startsWith('<?xml') && /<g id="stems">/.test(svg),
+      'UIManager._exportSvg() serializes the live scene to a layered SVG', 'R5');
+  }
+
   // Switch HUD tabs cleanly
   ui.switchHudTab('grammar');
   assert(ui._activeHudTab === 'grammar', 'switches to grammar tab', 'R5');
@@ -549,6 +559,7 @@ console.log('\n[R6] Architectural Integrity');
     './src/environment/EnvironmentGrid.js',
     './src/lsystem/LSystemEngine.js',
     './src/lsystem/SegmentStyle.js',
+    './src/lsystem/SvgExport.js',
     './src/lsystem/TurtleRenderer.js',
     './src/ui/ParticleSystem.js',
     './src/core/ApiClient.js',
@@ -558,8 +569,8 @@ console.log('\n[R6] Architectural Integrity');
     './sketch.js'
   ];
   assert(
-    scripts.length === 14 && scripts.every((s, i) => s === expectedOrder[i]),
-    `public/index.html preserves exact 14 <script defer> order (got ${scripts.length})`,
+    scripts.length === 15 && scripts.every((s, i) => s === expectedOrder[i]),
+    `public/index.html preserves exact 15 <script defer> order (got ${scripts.length})`,
     'R6'
   );
 
@@ -575,6 +586,7 @@ console.log('\n[R6] Architectural Integrity');
     ['public/src/lsystem/Ecosystems.js', 'Nicolas'],
     ['public/src/lsystem/LSystemEngine.js', 'Nicolas'],
     ['public/src/lsystem/SegmentStyle.js', 'Nicolas'],
+    ['public/src/lsystem/SvgExport.js', 'Nicolas'],
     ['public/src/lsystem/TurtleRenderer.js', 'Nicolas'],
     ['public/src/ui/AppState.js', 'Ariadna'],
     ['public/src/ui/ParticleSystem.js', 'Ariadna'],

@@ -55,6 +55,7 @@ function createWorld(files) {
     unescape, escape,
     encodeURIComponent, decodeURIComponent,
     URL, URLSearchParams,
+    Blob: typeof Blob !== 'undefined' ? Blob : class { constructor(parts) { this._parts = parts; } },
     AbortController: typeof AbortController !== 'undefined' ? AbortController : undefined,
     Buffer,
     setTimeout, clearTimeout
@@ -106,6 +107,7 @@ function bootSimWorld() {
     'src/environment/EnvironmentGrid.js',
     'src/lsystem/LSystemEngine.js',
     'src/lsystem/SegmentStyle.js',
+    'src/lsystem/SvgExport.js',
     'src/lsystem/TurtleRenderer.js',
     'src/ui/ParticleSystem.js',
     'src/core/ApiClient.js',

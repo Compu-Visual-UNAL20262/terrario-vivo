@@ -1236,6 +1236,45 @@
     _savePng() { return this._exportPng(); }
     _handleSavePng() { return this._exportPng(); }
 
+    /**
+     * Exports the current scene as a layered vector SVG (roots / stems /
+     * foliage / terminals), styled identically to the canvas via SegmentStyle.
+     * Falls back gracefully if the export module is unavailable.
+     * @returns {string|null} The SVG string, or null on failure.
+     */
+    _exportSvg() {
+      const SvgExport = (typeof window !== 'undefined' && window.SvgExport) || null;
+      const SegmentStyle = (typeof window !== 'undefined' && window.SegmentStyle) || null;
+      if (!SvgExport || !SegmentStyle) {
+        this.showToast('Exportación SVG no disponible', 'error');
+        return null;
+      }
+      try {
+        const plants = (this.simEngine && this.simEngine.plants) || [];
+        const svg = SvgExport.buildSvg(plants, {
+          width: CONFIG.CANVAS_WIDTH,
+          height: CONFIG.CANVAS_HEIGHT,
+          segmentStyle: SegmentStyle,
+          background: null // transparent, ready to composite into a game/scene
+        });
+        if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+          const blob = new Blob([svg], { type: 'image/svg+xml' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `terrario_${this.appState.activeBiomeId}_${Date.now()}.svg`;
+          if (typeof a.click === 'function') a.click();
+          URL.revokeObjectURL(url);
+        }
+        this.showToast('SVG vectorial exportado', 'success');
+        return svg;
+      } catch (e) {
+        console.warn('[UIManager] no se pudo exportar SVG:', e);
+        this.showToast('Error al exportar SVG', 'error');
+        return null;
+      }
+    }
+
     _grammarInspector() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-grammar';
@@ -1556,7 +1595,16 @@
       this.refs.galleryOnlineNote = onlineNote;
 
       this.refs.savePngBtn = pngBtn;
-      wrap.append(status, pngBtn, btn, shareBtn, exploreBtn, publishBtn, onlineNote);
+
+      const svgBtn = document.createElement('button');
+      svgBtn.className = 'hud-btn';
+      svgBtn.type = 'button';
+      svgBtn.textContent = '🎨 Exportar SVG (vectorial)';
+      svgBtn.setAttribute('aria-label', 'Exportar la escena como SVG vectorial por capas');
+      svgBtn.addEventListener('click', () => this._exportSvg());
+      this.refs.saveSvgBtn = svgBtn;
+
+      wrap.append(status, pngBtn, svgBtn, btn, shareBtn, exploreBtn, publishBtn, onlineNote);
       // Initial button state (re-evaluated after apiClient.checkHealth()).
       this.refreshGalleryAvailability();
       return wrap;
