@@ -468,23 +468,30 @@
       const lSum = lr + lg + lb;
       const tSum = tr + tg + tb;
       const isNaturalGreen = lg > lr + 12 && lg > lb + 12 && lSum >= 36 && lSum <= 700;
+      const isAutumnWarm = !isNaturalGreen && lr > lb * 2 + 30 && lr >= 140 && lg >= 50 && lg <= 190;
 
       const mid = lSum < 36
         ? this._lerpHex(leafHex, '#334155', 0.22)
         : (isNaturalGreen ? this._lerpHex(leafHex, '#4d7c0f', 0.16) : leafHex);
       const dark = lSum < 36
         ? this._lerpHex(leafHex, '#1e293b', 0.35)
-        : (lSum > 700 ? this._lerpHex(leafHex, '#64748b', 0.42) : this._shadeHex(mid, 0.60));
+        : (lSum > 700
+          ? this._lerpHex(leafHex, '#64748b', 0.42)
+          : (isAutumnWarm ? this._lerpHex(mid, '#7c2d12', 0.52) : this._shadeHex(mid, 0.60)));
       const rim = lSum < 36
         ? '#0f172a'
-        : (lSum > 700 ? this._lerpHex(leafHex, '#334155', 0.68) : this._shadeHex(mid, 0.35));
+        : (lSum > 700
+          ? this._lerpHex(leafHex, '#334155', 0.68)
+          : (isAutumnWarm ? this._lerpHex(mid, '#431407', 0.70) : this._shadeHex(mid, 0.35)));
       const hiTarget = tSum < 36
         ? '#94a3b8'
         : (isNaturalGreen ? this._lerpHex('#a3e635', termHex, 0.35) : termHex);
-      const hi = this._lerpHex(mid, hiTarget, 0.62);
+      const hi = this._lerpHex(mid, hiTarget, isAutumnWarm ? 0.45 : 0.62);
       const spec = tSum > 720
         ? '#ffffff'
-        : (isNaturalGreen ? this._lerpHex(termHex, '#fde047', 0.30) : this._lerpHex(hiTarget, '#ffffff', 0.25));
+        : (isNaturalGreen
+          ? this._lerpHex(termHex, '#fde047', 0.30)
+          : (isAutumnWarm ? this._lerpHex(hiTarget, '#fde68a', 0.14) : this._lerpHex(hiTarget, '#ffffff', 0.22)));
 
       pal = { O: rim, D: dark, M: mid, H: hi, S: spec };
       this._paletteCache.set(key, pal);
@@ -614,16 +621,16 @@
         const foliage = senStage === 0
           ? leaf
           : (senStage === 1
-            ? this._lerpHex(leaf, '#eab308', 0.55)
+            ? this._lerpHex(leaf, '#ca8a04', 0.50)
             : (senStage === 2
-              ? this._lerpHex(leaf, '#d97706', 0.85)
-              : '#b45309'));
+              ? '#d97706'
+              : '#c2410c'));
         const terminalFoliage = senStage === 0
           ? term
           : (senStage === 1
-            ? this._lerpHex(term, '#fde047', 0.6)
+            ? this._lerpHex(term, '#facc15', 0.45)
             : (senStage === 2
-              ? '#fbbf24'
+              ? '#f59e0b'
               : '#ea580c'));
 
         if (isCactus) {
@@ -1388,10 +1395,18 @@
     _parseHex(hex) {
       const cached = this._hexCache.get(hex);
       if (cached !== undefined) return cached;
-      let h = String(hex || '#22c55e').replace('#', '');
-      if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-      const n = parseInt(h, 16);
-      const rgb = Number.isNaN(n) ? [34, 197, 94] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      const raw = String(hex || '#22c55e').trim();
+      let rgb = null;
+      if (raw.startsWith('rgb')) {
+        const m = raw.match(/(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+        if (m) rgb = [Number(m[1]), Number(m[2]), Number(m[3])];
+      }
+      if (!rgb) {
+        let h = raw.replace('#', '');
+        if (h.length === 3) h = h.split('').map((c) => c + c).join('');
+        const n = parseInt(h, 16);
+        rgb = Number.isNaN(n) ? [34, 197, 94] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      }
       this._hexCache.set(hex, rgb);
       return rgb;
     }

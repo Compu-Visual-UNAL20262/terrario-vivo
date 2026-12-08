@@ -137,6 +137,19 @@ function isMultipleOfPx(v) {
     const midColors = new Set(recMid._events.map((e) => e.fill));
     check([...midColors].some((c) => !leafColors.has(c)), 'forest_canopy stage 1 transitions toward golden foliage');
 
+    // Bare depth 5-7 twigs must stay woody brown (never fallback green from rgb() parsing)
+    const recBareTwig = makeRecordingGraphics(1440, 600);
+    tr.plantLayer = recBareTwig;
+    tr.buildGeometry(plant, [
+      { x1: 300, y1: 300, x2: 320, y2: 260, width: 2, depth: 5, isRoot: false, isTerminal: false, leafDetached: true, leafSenescenceStage: 3 },
+      { x1: 320, y1: 260, x2: 335, y2: 230, width: 1.5, depth: 6, isRoot: false, isTerminal: true, leafDetached: true, leafSenescenceStage: 3 }
+    ]);
+    const bareAreBrown = recBareTwig._events.length > 0 && recBareTwig._events.every((e) => {
+      const [r, g, b] = tr._parseHex(e.fill);
+      return r >= g && g >= b;
+    });
+    check(bareAreBrown, 'bare defoliated depth 5-6 twigs render in warm woody brown (not green)');
+
     // Verify occasional fruits appear on mature outer canopy segments (with deterministic _segHash)
     const recMature = makeRecordingGraphics(1440, 600);
     tr.plantLayer = recMature;
