@@ -147,6 +147,21 @@ function isMultipleOfPx(v) {
     tr.buildGeometry(plant, outerSegs);
     const hasFruit = recMature._events.some((e) => e.fill === '#ef4444');
     check(hasFruit, 'forest_canopy mature crown renders occasional pixel fruits (#ef4444)');
+
+    // Fase 2: forest_pioneer rich 4-5 pinnae pairs + leafDetached hides pinnae
+    const fernPlant = {
+      speciesId: 'forest_pioneer',
+      maxBranchDepth: 5,
+      preset: { id: 'forest_pioneer', terminal: 'leaf', colorStem: '#15803d', colorLeaf: '#22c55e', colorTerminal: '#86efac' }
+    };
+    const recFernFull = makeRecordingGraphics(1440, 600);
+    tr.plantLayer = recFernFull;
+    tr.buildGeometry(fernPlant, [{ x1: 400, y1: 460, x2: 414, y2: 446, width: 2, depth: 2, isRoot: false, isTerminal: true, leafDetached: false }]);
+    const recFernBare = makeRecordingGraphics(1440, 600);
+    tr.plantLayer = recFernBare;
+    tr.buildGeometry(fernPlant, [{ x1: 400, y1: 460, x2: 414, y2: 446, width: 2, depth: 2, isRoot: false, isTerminal: true, leafDetached: true }]);
+    check(recFernFull._events.length > recFernBare._events.length + 25,
+      `forest_pioneer draws dense pinnae (${recFernFull._events.length} vs bare ${recFernBare._events.length})`);
   }
 
   console.log('\n[P2] rebuildAll after pruning removes stale segments');

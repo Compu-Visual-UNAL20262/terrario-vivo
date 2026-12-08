@@ -780,11 +780,12 @@
     }
 
     // ------------------------------------------------------------------
-    // Pioneer Fern: pixelated rachis + paired pixel pinnae
+    // Pioneer Fern: pixelated rachis + 4-5 paired asymmetric pinnae (PX = 2)
     // ------------------------------------------------------------------
     _drawFernFrondSegment(g, ctx, s, stemHex, leafHex, termHex, maxBranch, showFoliage = true) {
       const dx = s.x2 - s.x1;
       const dy = s.y2 - s.y1;
+      const segLen = Math.hypot(dx, dy);
       const ang = Math.atan2(dy, dx);
       const tDepth = Math.min(1, s.depth / Math.max(1, maxBranch));
 
@@ -793,32 +794,49 @@
       const midPinna = this._lerpHex(leafHex, termHex, tDepth * 0.4);
       const tipPinna = termHex;
 
-      if (s.depth <= 1) {
+      // Subtle base collar & ground shadow on depth 0
+      if (s.depth === 0) {
+        const bx = this._gx(s.x1);
+        const by = this._gy(s.y1);
+        this._span(g, ctx, bx - 2, by, 5, 'rgba(18, 32, 16, 0.24)');
+        this._plot(g, ctx, bx, by, '#78350f');
+      }
+
+      if (s.depth <= 2) {
         this._pixelLine1(g, ctx, s.x1, s.y1 + PX, s.x2, s.y2 + PX, darkEdge);
       }
       this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, rachisCol);
 
       if (!showFoliage) return;
 
-      const pairs = 3;
+      const h = this._segHash(s);
+      const pairs = segLen >= 14 ? 5 : 4;
       const perpX = -Math.sin(ang);
       const perpY = Math.cos(ang);
       const fwdX = Math.cos(ang);
       const fwdY = Math.sin(ang);
 
       for (let i = 1; i <= pairs; i++) {
-        const u = i / (pairs + 0.4);
-        const px = s.x1 + dx * u;
-        const py = s.y1 + dy * u;
-        const lenPx = Math.max(2, Math.round((4.5 - tDepth * 1.4) * (1.1 - u * 0.25)));
+        const uBase = i / (pairs + 0.6);
+        const taper = 1.12 - uBase * 0.34;
+        const baseLen = (4.8 - tDepth * 1.6) * taper;
 
         for (const side of [-1, 1]) {
-          const lx = perpX * side * 0.85 + fwdX * 0.45;
-          const ly = perpY * side * 0.85 + fwdY * 0.45;
+          // Slight natural stagger & alternation between left and right pinnae
+          const u = Math.max(0.08, Math.min(0.96, uBase + (side > 0 ? 0.045 : -0.035)));
+          const px = s.x1 + dx * u;
+          const py = s.y1 + dy * u;
+          const asym = ((h + i + (side > 0 ? 1 : 0)) & 1) === 0 ? 1 : 0;
+          const lenPx = Math.max(2, Math.round(baseLen) + (tDepth < 0.65 ? asym : 0));
+
+          const lx = perpX * side * 0.86 + fwdX * 0.44;
+          const ly = perpY * side * 0.86 + fwdY * 0.44;
           for (let step = 1; step <= lenPx; step++) {
             const gx = this._gx(px + lx * step * PX);
             const gy = this._gy(py + ly * step * PX);
-            if (step === 1) this._plot(g, ctx, gx, gy + 1, darkEdge);
+            if (step === 1 || (step === 2 && lenPx >= 4)) {
+              this._plot(g, ctx, gx, gy + 1, darkEdge);
+            }
             const col = step === lenPx ? tipPinna : (step === 1 ? stemHex : midPinna);
             this._plot(g, ctx, gx, gy, col);
           }
@@ -826,10 +844,17 @@
       }
 
       if (s.isTerminal) {
-        const tx = this._gx(s.x2 + fwdX * PX);
-        const ty = this._gy(s.y2 + fwdY * PX);
-        this._plot(g, ctx, tx, ty, tipPinna);
-        this._plot(g, ctx, this._gx(s.x2 + fwdX * PX * 2), this._gy(s.y2 + fwdY * PX * 2), tipPinna);
+        const tx1 = this._gx(s.x2 + fwdX * PX);
+        const ty1 = this._gy(s.y2 + fwdY * PX);
+        const tx2 = this._gx(s.x2 + fwdX * PX * 2);
+        const ty2 = this._gy(s.y2 + fwdY * PX * 2);
+        const tx3 = this._gx(s.x2 + fwdX * PX * 3);
+        const ty3 = this._gy(s.y2 + fwdY * PX * 3);
+        this._plot(g, ctx, this._gx(s.x2 + perpX * PX), this._gy(s.y2 + perpY * PX), midPinna);
+        this._plot(g, ctx, this._gx(s.x2 - perpX * PX), this._gy(s.y2 - perpY * PX), midPinna);
+        this._plot(g, ctx, tx1, ty1, midPinna);
+        this._plot(g, ctx, tx2, ty2, tipPinna);
+        this._plot(g, ctx, tx3, ty3, tipPinna);
       }
     }
 
@@ -1119,7 +1144,7 @@
             lastCol = swayColor;
             if (dCtx) dCtx.fillStyle = swayColor; else fill(swayColor);
           }
-          const rw = coral ? PX * 2 : (isFern ? PX * 3 : PX * 2);
+          const rw = coral ? PX * 2 : (isFern ? ((((si + segment.depth) & 1) === 0) ? PX * 3 : PX * 2) : PX * 2);
           const rh = coral ? PX * 2 : PX;
           if (dCtx) dCtx.fillRect(gx * PX, gy * PX, rw, rh);
           else rect(gx * PX, gy * PX, rw, rh);
