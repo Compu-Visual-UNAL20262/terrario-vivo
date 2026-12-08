@@ -120,12 +120,29 @@
       let acceptedTotal = 0;
       let rejectedTotal = 0;
       let opacityChanged = false;
+      let senescenceRenderChanged = false;
+      let senescenceDetached = false;
+      const fallenLeaves = [];
       // Granular per-tick event counters (consumed by the Grammar Inspector).
       const ev = { grown: 0, branched: 0, dormantShade: 0, dormantNutrients: 0, blocked: 0, matured: 0, awake: 0 };
 
-      // Iterate only over actively growing plants (matured plants remain alive in scene).
+      // Foliage ages even after a plant has matured and stopped extending.
       for (const plant of this.plants) {
-        if (!plant.alive || !plant.growing) continue;
+        if (!plant.alive) continue;
+        if (typeof plant.advanceSenescence === 'function') {
+          const senescence = plant.advanceSenescence(snapshot);
+          if (senescence) {
+            senescenceRenderChanged = senescenceRenderChanged || senescence.renderChanged;
+            if (senescence.fallen.length) {
+              senescenceDetached = true;
+              for (const leaf of senescence.fallen) {
+                this._returnLitterNutrients(leaf.x, leaf.y, leaf.nutrients);
+                if (fallenLeaves.length < 5) fallenLeaves.push(leaf);
+              }
+            }
+          }
+        }
+        if (!plant.growing) continue;
 
         // (2b) Continuous root nutrient pumping from consolidated root network
         // so mature roots sustain upper canopy development in healthy substrates.
@@ -165,8 +182,21 @@
         }
       }
 
+      if (senescenceDetached) {
+        this.rebuildCanopyOpacity();
+        opacityChanged = true;
+      }
+
       // (5b) Recompute directional light map ONCE at end of tick if opacity changed.
       if (opacityChanged) envGrid.recomputeLight();
+
+      if (senescenceRenderChanged && !this._replaying) this._rebuildPlantLayer();
+      if (!this._replaying && particleSystem && typeof particleSystem.emitSenescentLeaf === 'function') {
+        const wind = envGrid.getWindVector();
+        for (const leaf of fallenLeaves) {
+          particleSystem.emitSenescentLeaf(leaf.x, leaf.y, wind.windX);
+        }
+      }
 
       // Lightweight ambient particle emission.
       if (!this._replaying && particleSystem && this.metrics.tickCount % 4 === 0) {
@@ -210,7 +240,7 @@
       const opacity = Math.min(1, baseOp + (s.width || 2) * 0.02);
       envGrid.addOpacity(s.x1, s.y1, s.x2, s.y2, opacity);
       const castsFoliageCrown = baseOp >= 0.35 && plant.preset?.terminal === 'leaf';
-      if (castsFoliageCrown && s.depth >= 3) {
+      if (castsFoliageCrown && s.depth >= 3 && !s.leafDetached) {
         const leafOp = Math.min(0.65, baseOp * 0.58);
         const c = envGrid.cell;
         envGrid.addOpacity(s.x2 - c, s.y2, s.x2 + c, s.y2, leafOp);
@@ -488,7 +518,7 @@
           const c = envGrid.cells[envGrid._idx(cx, cy)];
           if (c.isObstacle || !c.isAnchorable) continue;
           const before = c.nutrients;
-          envGrid.addNutrients(cx, cy, share);
+          envGrid.addNutrients(cx, cy, share, false);
           added += c.nutrients - before;
           break;
         }
@@ -785,7 +815,7 @@
 
     /** Draws the cached plant layer plus dynamic dormancy indicators. */
     draw() {
-      this.turtleRenderer.drawAll(this.plants);
+      this.turtleRenderer.drawAll(this.plants, this.envGrid);
     }
 
     getMetrics() {

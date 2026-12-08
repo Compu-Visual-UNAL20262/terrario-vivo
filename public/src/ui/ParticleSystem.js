@@ -99,6 +99,21 @@
       }
     }
 
+    /** Emits one small leaf particle when senescent foliage detaches. */
+    emitSenescentLeaf(x, y, windX = 0) {
+      this._push({
+        x,
+        y,
+        vx: windX * 12 + (Math.random() - 0.5) * 8,
+        vy: 4 + Math.random() * 5,
+        life: 1.0,
+        decay: 0.28 + Math.random() * 0.12,
+        size: 3 + Math.random() * 2,
+        col: [190, 112, 32],
+        shape: 'pixel'
+      });
+    }
+
     /** Emits slow biome-specific ambient particles (pollen, bubbles, dust). */
     emitAmbient(biomeId) {
       if (this._budget() <= 0) return;

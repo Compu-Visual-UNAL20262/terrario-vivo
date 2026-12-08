@@ -252,12 +252,12 @@
       return taken;
     }
 
-    /** Adds nutrients (fertilizer) clamped to [0..1]. */
-    addNutrients(cx, cy, amount) {
+    /** Adds nutrients clamped to [0..1]; mark as manually fertilized by default. */
+    addNutrients(cx, cy, amount, markFertilized = true) {
       if (!this.inBounds(cx, cy)) return;
       const c = this.cells[this._idx(cx, cy)];
       c.nutrients = Math.min(1.0, c.nutrients + amount);
-      if (amount > 0) c._fertilized = true;
+      if (amount > 0 && markFertilized) c._fertilized = true;
     }
 
     /** Sets absolute nutrient value in [0..1] (used by experiments/import). */

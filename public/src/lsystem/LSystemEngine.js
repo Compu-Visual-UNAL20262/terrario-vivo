@@ -27,6 +27,7 @@
   let _plantSeq = 0;
 
   const TAU = Math.PI * 2;
+  const SENESCENCE_INTERVAL = 8;
 
   /** Normalizes an angle to (-PI, PI]. */
   function normAngle(a) {
@@ -114,12 +115,15 @@
       this.speciesId = this.preset.id || null;
 
       this.age = 0;            // age in simulation ticks
+      this._senescenceTick = 0;
       this.alive = true;       // plant EXISTS in the scene
       this.growing = true;     // plant still has potentially active apices
       this.moduleCount = 1;    // seed counts as initial module
 
       // Shared energy reserve; recharged by continuous root uptake + photosynthesis.
       this.energy = 0.65;
+      this.auxinSignal = 1;
+      this._auxinInhibitedBudCount = 0;
 
       // Effective depth caps (strictly bounded by CONFIG safety limits).
       this.maxBranchDepth = Math.min(
@@ -132,7 +136,8 @@
       );
 
       // Deterministic per-plant PRNG seed for reproducible organic variation.
-      this._rng = ((seq * 2654435761) ^ (Math.round(x) * 73856093)) >>> 0;
+      this._rng = ((_plantSeq * 2654435761) ^ (Math.round(x) * 73856093)) >>> 0;
+      this._segmentSeq = 0;
 
       // Normalized grammar definition for this plant.
       this._grammar = this._normalizeGrammar(this.preset);
@@ -151,7 +156,10 @@
           droop: 0,
           side: this._rand() < 0.5 ? 1 : -1,
           depth: 0,
+          branchOrder: 0,
           kind: 'shoot',
+          isLeader: true,
+          auxinSignal: 1,
           state: 'ACTIVE',
           cooldown: 0,
           ops: this._compileInitialTape(this._grammar.axiom),
@@ -167,7 +175,9 @@
           droop: 0,
           side: 1,
           depth: 0,
+          branchOrder: 0,
           kind: 'root',
+          auxinSignal: 0,
           state: 'ACTIVE',
           cooldown: 0,
           ops: null,
@@ -177,6 +187,7 @@
 
       // Confirmed segments (used for serialization and aggregate metrics).
       this.segments = [];
+      this._lastSegmentId = null;
       this._lastProposals = [];
       // Events emitted during the last tick (consumed by HUD telemetry/debug).
       this.tickEvents = [];
@@ -199,6 +210,57 @@
     get activeApexCount() {
       if (!this.growing) return 0;
       return this.apices.filter((a) => a.state === 'ACTIVE').length;
+    }
+
+    /** Refreshes auxin levels and releases axillary buds when no leader is active. */
+    _refreshAuxinDominance() {
+      const leaderActive = this.apices.some((apex) =>
+        apex.kind === 'shoot' &&
+        apex.isLeader &&
+        apex.state === 'ACTIVE' &&
+        apex.depth < this.maxBranchDepth
+      );
+      this.auxinSignal = leaderActive ? 1 : 0;
+
+      if (leaderActive) return;
+      this._auxinInhibitedBudCount = 0;
+      for (const apex of this.apices) {
+        if (apex.auxinSuppressed && !leaderActive) {
+          apex.auxinSuppressed = false;
+          apex.state = 'ACTIVE';
+          apex.cooldown = Math.min(apex.cooldown || 0, 1);
+          this.tickEvents.push({ type: 'awake', apex: apex.id, reason: 'auxin' });
+        }
+      }
+    }
+
+    /** Creates an axillary shoot bud with branch-order auxin decay. */
+    _createAxillaryApex(parent, branch, x, y, depth, parentSegId, id, headingOffset) {
+      const branchOrder = Math.max(0, Number(parent.branchOrder) || 0) + 1;
+      const auxinSignal = this.auxinSignal * Math.exp(-0.68 * branchOrder);
+      const auxinEligible = branchOrder >= 2 && auxinSignal >= 0.18;
+      const auxinSuppressed = auxinEligible && this._auxinInhibitedBudCount === 0;
+      if (auxinSuppressed) this._auxinInhibitedBudCount += 1;
+
+      return {
+        id,
+        x,
+        y,
+        parentSegId,
+        heading: normAngle(branch.heading + headingOffset),
+        droop: branch.droop,
+        side: branch.side,
+        depth,
+        branchOrder,
+        kind: 'shoot',
+        isLeader: false,
+        auxinSignal,
+        auxinSuppressed,
+        state: auxinSuppressed ? 'INHIBITED' : 'ACTIVE',
+        cooldown: Math.max(0, (this.preset.growthIntervalTicks || 1) - 1),
+        ops: this._compileInitialTape(branch.sub),
+        pc: 0
+      };
     }
 
     // ------------------------------------------------------------------
@@ -513,6 +575,7 @@
       const minLight = preset.minLight ?? 0.15;
       const branchProb = preset.branchProb ?? 0.5;
 
+      this._refreshAuxinDominance();
       // Wake lateral/root buds on mature plants if strong environmental shift occurs.
       this._maybeReawaken(envSnapshot);
 
@@ -522,6 +585,8 @@
       for (const apex of this.apices) {
         const isRoot = apex.kind === 'root';
         const maxDepth = isRoot ? this.maxRootDepth : this.maxBranchDepth;
+
+        if (apex.auxinSuppressed) continue;
 
         // Exhausted apex: mark for cleanup on commit.
         if (apex.depth >= maxDepth) {
@@ -709,6 +774,7 @@
 
       // Prune apices that discovered they had no remaining grammar steps.
       this.apices = this.apices.filter((a) => Number.isFinite(a.depth));
+      this._refreshAuxinDominance();
 
       this._lastProposals = proposals.slice(0, CONFIG.MAX_SEGMENTS_PER_TICK);
       if (this._lastProposals.length === 0 && this.apices.length === 0) {
@@ -828,6 +894,42 @@
     }
 
     /**
+     * Steers high-order forest shoots away from a crowded neighboring crown.
+     * Density probes use the fixed-size snapshot lookup, never iterate plants.
+     * @returns {number|null} Adjusted heading, or null when no crown gap is detected.
+     */
+    _crownShynessSteering(apex, heading, snapshot, segLen, tropism) {
+      if (
+        this.biomeId !== 'FOREST' ||
+        this.preset.terminal !== 'leaf' ||
+        apex.depth < 3 ||
+        typeof snapshot.readCanopyDensity !== 'function'
+      ) return null;
+
+      const probe = Math.max(30, segLen * 1.65);
+      const sideOffset = 0.72;
+      const left = heading - sideOffset;
+      const right = heading + sideOffset;
+      const leftDensity = snapshot.readCanopyDensity(
+        apex.x + Math.cos(left) * probe,
+        apex.y + Math.sin(left) * probe
+      );
+      const rightDensity = snapshot.readCanopyDensity(
+        apex.x + Math.cos(right) * probe,
+        apex.y + Math.sin(right) * probe
+      );
+      const densityGap = Math.abs(leftDensity - rightDensity);
+
+      // Ignore the plant's own broadly even shade; react only to a clear edge.
+      if (densityGap < 0.035) return null;
+
+      const openSide = rightDensity < leftDensity ? 1 : -1;
+      const escapeHeading = heading + openSide * 0.62;
+      const gain = Math.min(0.62, 0.38 + 0.24 * tropism + Math.min(0.16, densityGap));
+      return normAngle(steer(heading, escapeHeading, gain));
+    }
+
+    /**
      * Differential shoot tropism:
      *   - Corals (`perpendicular` / `oblique`): strong alignment to marine current `(flowX, flowY)`
      *     while preserving branching spread so fans open broadly (`150-210 px`).
@@ -838,6 +940,10 @@
      *     boosted directional steering toward light / away from shadows.
      */
     _shootTropismSteering(apex, grammarHeading, droop, snapshot, segLen, tropism) {
+      const crownHeading = this._crownShynessSteering(
+        apex, grammarHeading, snapshot, segLen, tropism
+      );
+      if (crownHeading !== null) return { heading: crownHeading };
       if (tropism <= 0.001) return { heading: grammarHeading };
 
       const preset = this.preset;
@@ -933,6 +1039,10 @@
       for (const p of accepted) {
         const apex = p.apexRef;
         if (apex) {
+          const parentSegId = apex._lastSegmentId || p.parentSegId || null;
+          const segmentId = `S${this.id}_${++this._segmentSeq}`;
+          p._segmentId = segmentId;
+          p.parentSegId = parentSegId;
           const originX = p.x1;
           const originY = p.y1;
           apex.x = p.x2;
@@ -956,7 +1066,9 @@
                 droop: 0,
                 side: sign,
                 depth: apex.depth,
+                branchOrder: apex.branchOrder || 0,
                 kind: 'root',
+                auxinSignal: 0,
                 state: 'ACTIVE',
                 cooldown: interval - 1,
                 ops: null,
@@ -980,40 +1092,20 @@
             for (let i = 0; i < gp.preBranches.length; i++) {
               if (this.moduleCount + newApices.length >= CONFIG.MAX_MODULES_PER_PLANT) break;
               const b = gp.preBranches[i];
-              newApices.push({
-                id: `${apex.id}[${i}`,
-                x: originX,
-                y: originY,
-                heading: normAngle(b.heading + gp.tropismDelta * 0.35),
-                droop: b.droop,
-                side: b.side,
-                depth: Math.max(0, apex.depth - 1),
-                kind: 'shoot',
-                state: 'ACTIVE',
-                cooldown: interval - 1,
-                ops: this._compileInitialTape(b.sub),
-                pc: 0
-              });
+              newApices.push(this._createAxillaryApex(
+                apex, b, originX, originY, Math.max(0, apex.depth - 1),
+                apex._lastSegmentId || null, `${apex.id}[${i}`, gp.tropismDelta * 0.35
+              ));
               spawnedAny = true;
             }
             // Spawn post-segment `[ ... ]` branches anchored at `(x2, y2)`.
             for (let i = 0; i < gp.postBranches.length; i++) {
               if (this.moduleCount + newApices.length >= CONFIG.MAX_MODULES_PER_PLANT) break;
               const b = gp.postBranches[i];
-              newApices.push({
-                id: `${apex.id}[${i}`,
-                x: p.x2,
-                y: p.y2,
-                heading: normAngle(b.heading + gp.tropismDelta * 0.5),
-                droop: b.droop,
-                side: b.side,
-                depth: apex.depth,
-                kind: 'shoot',
-                state: 'ACTIVE',
-                cooldown: interval - 1,
-                ops: this._compileInitialTape(b.sub),
-                pc: 0
-              });
+              newApices.push(this._createAxillaryApex(
+                apex, b, p.x2, p.y2, apex.depth,
+                p._segmentId || null, `${apex.id}[${i}`, gp.tropismDelta * 0.5
+              ));
               spawnedAny = true;
             }
 
@@ -1029,7 +1121,11 @@
           }
         }
 
+        const segmentId = p._segmentId || `S${this.id}_${++this._segmentSeq}`;
+        if (apex) apex._lastSegmentId = segmentId;
         this.segments.push({
+          id: segmentId,
+          parentSegId: p.parentSegId ?? apex._lastSegmentId ?? null,
           x1: p.x1,
           y1: p.y1,
           x2: p.x2,
@@ -1039,7 +1135,13 @@
           depth: p.depth,
           isTerminal: p.isTerminal,
           kind: p.kind,
-          droop: p.droop || 0
+          droop: p.droop || 0,
+          leafBearing: !p.isRoot && this.preset.terminal === 'leaf' &&
+            (this.speciesId === 'forest_pioneer' || p.depth >= 3 || p.isTerminal),
+          leafAgeTicks: 0,
+          leafStressTicks: 0,
+          leafSenescenceStage: 0,
+          leafDetached: false
         });
         this.moduleCount += p.newModules || 1;
         if (p.energyCost) this.energy = Math.max(0, this.energy - p.energyCost);
@@ -1057,6 +1159,7 @@
 
       // Prune blocked or completed apices.
       this.apices = this.apices.filter((a) => Number.isFinite(a.depth));
+      this._refreshAuxinDominance();
       if (this.apices.length === 0) {
         this.growing = false;
         this.tickEvents.push({ type: 'matured', plant: this.id });
@@ -1066,6 +1169,178 @@
     /** Adds energy to the shared reserve (from root uptake, photosynthesis, or fertilizer). */
     addEnergy(amount) {
       this.energy = Math.max(0, Math.min(1.6, this.energy + amount));
+    }
+
+    /**
+     * Ages attached foliage independently of shoot growth. Returns visual and
+     * litter changes only when the periodic senescence check advances a state.
+     */
+    advanceSenescence(snapshot) {
+      if (!this.alive || this.preset.terminal !== 'leaf' || !this.segments.length) return null;
+      this._senescenceTick += 1;
+      if (this._senescenceTick % SENESCENCE_INTERVAL !== 0) return null;
+
+      const fallen = [];
+      let renderChanged = false;
+      for (const segment of this.segments) {
+        const leafBearing = segment.leafBearing ??
+          (this.speciesId === 'forest_pioneer' || segment.depth >= 3 || segment.isTerminal);
+        if (segment.isRoot || !leafBearing || segment.leafDetached) continue;
+
+        segment.leafAgeTicks = (segment.leafAgeTicks || 0) + SENESCENCE_INTERVAL;
+        const cell = snapshot?.readAtPixel
+          ? snapshot.readAtPixel(segment.x2, segment.y2)
+          : null;
+        const lowLight = cell && cell.light < (this.preset.minLight || 0.16);
+        const depleted = this.energy < (this.preset.energyCost || 0.035) * 0.45;
+        if (lowLight || depleted) {
+          segment.leafStressTicks = (segment.leafStressTicks || 0) + SENESCENCE_INTERVAL;
+        } else {
+          segment.leafStressTicks = Math.max(0, (segment.leafStressTicks || 0) - SENESCENCE_INTERVAL);
+        }
+
+        const ageProgress = Math.max(0, Math.min(1, (segment.leafAgeTicks - 64) / 136));
+        const stressProgress = Math.max(0, Math.min(1, (segment.leafStressTicks - 24) / 64));
+        const senescence = Math.max(ageProgress, stressProgress);
+        const stage = Math.min(3, Math.floor(senescence * 4));
+        if (stage !== (segment.leafSenescenceStage || 0)) {
+          segment.leafSenescenceStage = stage;
+          renderChanged = true;
+        }
+        if (senescence >= 1) {
+          segment.leafDetached = true;
+          fallen.push({
+            x: segment.x2,
+            y: segment.y2,
+            nutrients: 0.008 * Math.max(1, segment.width || 1)
+          });
+          renderChanged = true;
+        }
+      }
+
+      return renderChanged || fallen.length ? { renderChanged, fallen } : null;
+    }
+
+    /**
+     * Prunes the segments selected by the engine and every descendant segment.
+     * Segment ids are used when available; coordinate links provide compatibility
+     * with serialized and synthetic scenes that predate parentSegId metadata.
+     * @param {number[]} hitIndices Indices in this.segments.
+     * @param {{x:number,y:number,radius:number}} context Cut location.
+     * @returns {object[]} Removed segment objects.
+     */
+    pruneBranch(hitIndices, context = {}) {
+      if (!Array.isArray(hitIndices) || hitIndices.length === 0 || !Array.isArray(this.segments)) {
+        return [];
+      }
+
+      const segs = this.segments;
+      const removedIdx = new Set();
+      const initial = hitIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < segs.length);
+      for (const i of initial) {
+        const segment = segs[i];
+        if (segment && !segment.isRoot) removedIdx.add(i);
+      }
+
+      // Traverse descendants from every cut segment. ID links handle new segments;
+      // exact coordinate links keep pruning compatible with scenes/snapshots that
+      // predate parentSegId metadata or synthetic/test segments.
+      const queue = Array.from(removedIdx);
+      while (queue.length) {
+        const removedIndex = queue.shift();
+        const removed = segs[removedIndex];
+        if (!removed) continue;
+
+        for (let i = 0; i < segs.length; i++) {
+          if (removedIdx.has(i) || segs[i].isRoot) continue;
+          const child = segs[i];
+          const linkedById =
+            typeof removed.id === 'string' &&
+            typeof child.parentSegId === 'string' &&
+            child.parentSegId === removed.id;
+          const linkedByTip =
+            child.x1 === removed.x2 &&
+            child.y1 === removed.y2;
+          if (linkedById || linkedByTip) {
+            removedIdx.add(i);
+            queue.push(i);
+          }
+        }
+      }
+
+      const r = Math.max(2, Number(context.radius) || 18);
+      const cx = Number(context.x);
+      const cy = Number(context.y);
+      const removed = [];
+      const kept = [];
+      for (let i = 0; i < segs.length; i++) {
+        if (removedIdx.has(i)) removed.push(segs[i]);
+        else kept.push(segs[i]);
+      }
+
+      const removedIds = new Set(
+        removed.map((segment) => segment.id).filter((id) => typeof id === 'string')
+      );
+      const deadTips = new Set();
+      for (const s of removed) deadTips.add(`${s.x2},${s.y2}`);
+      for (const s of kept) deadTips.delete(`${s.x2},${s.y2}`);
+
+      this.segments = kept;
+
+      const r2 = r * r;
+      this.apices = (this.apices || []).filter((apex) => {
+        if (apex.kind === 'root') return true;
+        if (removedIds.has(apex.parentSegId)) return false;
+        if (deadTips.has(`${apex.x},${apex.y}`)) return false;
+        const dx = apex.x - cx;
+        const dy = apex.y - cy;
+        return apex.x === this.x && apex.y === this.y || dx * dx + dy * dy > r2;
+      });
+      this._refreshAuxinDominance();
+
+      const cutBoundary = [];
+      for (const s of kept) {
+        if (!s.isRoot) {
+          const dx = s.x2 - cx;
+          const dy = s.y2 - cy;
+          if (dx * dx + dy * dy <= r2 * 4) cutBoundary.push(s);
+        }
+      }
+      if (cutBoundary.length === 0 && kept.some((s) => !s.isRoot)) {
+        cutBoundary.push(...kept.filter((s) => !s.isRoot).slice(-3));
+      }
+
+      if (removed.length > 0) {
+        const interval = Math.max(1, this.preset.growthIntervalTicks || 1);
+        const existingParents = new Set(this.apices.map((a) => a.parentSegId));
+        for (const s of cutBoundary) {
+          if (existingParents.has(s.id)) continue;
+          if (this.apices.length >= 8) break;
+          this.apices.push({
+            id: `${this.id}R${s.id || this.apices.length}`,
+            x: s.x2,
+            y: s.y2,
+            heading: -Math.PI / 2,
+            droop: s.droop || 0,
+            side: s.depth % 2 === 0 ? 1 : -1,
+            depth: s.depth || 0,
+            kind: 'shoot',
+            state: 'ACTIVE',
+            cooldown: interval - 1,
+            parentSegId: s.id || null,
+            ops: this._compileInitialTape('F'),
+            pc: 0
+          });
+        }
+      }
+
+      this.moduleCount = Math.max(1, (this.moduleCount || 1) - removed.length);
+      if (this.apices.length === 0) {
+        this.growing = false;
+      } else {
+        this.growing = true;
+      }
+      return removed;
     }
 
     /** Minimal serializable representation (for exportScene). */

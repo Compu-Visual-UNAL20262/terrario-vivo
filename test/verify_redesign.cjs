@@ -209,6 +209,55 @@ console.log('\n[R2] L-System Grammatical Authenticity');
 // ---------------------------------------------------------------------------
 console.log('\n[R3] Energy Economy, Root Pumping & Real Botanical Scale');
 {
+  // Auxin inhibits lateral axillary buds while the leader
+  // remains active, then releases them when that leader stalls.
+  const auxinSim = makeSim('FOREST');
+  const auxinTree = auxinSim.sim.spawnPlant(480, 300, 'forest_canopy');
+  runTicks(auxinSim.sim, 5);
+  const leader = auxinTree.apices.find((a) => a.isLeader && a.kind === 'shoot');
+  const inhibitedBuds = auxinTree.apices.filter((a) => a.auxinSuppressed);
+  assert(Boolean(leader && leader.state === 'ACTIVE') && inhibitedBuds.length > 0,
+    `active leader suppresses lateral buds with auxin (${inhibitedBuds.length} inhibited)`, 'R3');
+  assert(inhibitedBuds.every((a) => a.state === 'INHIBITED' && a.auxinSignal < auxinTree.auxinSignal),
+    'auxin signal decays across branch orders and marks suppressed buds separately', 'R3');
+  if (leader && inhibitedBuds.length) {
+    leader.state = 'DORMANT';
+    auxinTree._refreshAuxinDominance();
+    assert(inhibitedBuds.every((a) => !a.auxinSuppressed && a.state === 'ACTIVE'),
+      'auxin-inhibited buds reactivate when the leader stalls', 'R3');
+  }
+
+  // Crown shyness uses local canopy density to steer high-order shoots into gaps.
+  const crowdedRightSnapshot = {
+    readCanopyDensity: (x) => x > 100 ? 0.4 : 0.02
+  };
+  const escapeHeading = auxinTree._crownShynessSteering(
+    { x: 100, y: 100, depth: 3 },
+    -Math.PI / 2,
+    crowdedRightSnapshot,
+    25,
+    0.5
+  );
+  assert(escapeHeading !== null && Math.cos(escapeHeading) < 0,
+    'high-order canopy shoot steers left, away from denser right-side crown', 'R3');
+  const integratedEscape = auxinTree._shootTropismSteering(
+    { x: 100, y: 100, depth: 3 },
+    -Math.PI / 2,
+    0,
+    crowdedRightSnapshot,
+    25,
+    0
+  );
+  assert(Math.cos(integratedEscape.heading) < 0,
+    'crown shyness affects growth proposals even when general tropism is zero', 'R3');
+  assert(auxinTree._crownShynessSteering(
+    { x: 100, y: 100, depth: 2 },
+    -Math.PI / 2,
+    crowdedRightSnapshot,
+    25,
+    0.5
+  ) === null, 'crown shyness leaves low-order trunk growth unchanged', 'R3');
+
   // 1. forest_canopy scale & sustainable energy in healthy soil
   const { sim, envGrid } = makeSim('FOREST');
   const tree = sim.spawnPlant(480, 300, 'forest_canopy');
@@ -331,6 +380,58 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
     assert(terrainOk, `${biomeId}: drawTerrain() & drawHeatmap() render without error`, 'R4');
     assert(randomCalls === 0, `${biomeId}: drawTerrain() uses 0 Math.random() calls per frame`, 'R4');
   }
+
+  const sway = makeSim('FOREST');
+  sway.envGrid.setWindVector(0.8, 0);
+  let swayDraws = 0;
+  const originalEllipse = sway.w.ellipse;
+  sway.w.ellipse = () => { swayDraws += 1; };
+  sway.turtleRenderer.drawAll([{
+    alive: true,
+    maxBranchDepth: 5,
+    preset: { terminal: 'leaf', colorLeaf: '#22c55e' },
+    segments: [{ x2: 300, y2: 220, depth: 4, isTerminal: true }]
+  }], sway.envGrid);
+  sway.w.ellipse = originalEllipse;
+  assert(swayDraws > 0, 'wind creates a dynamic foliage overlay without rebuilding the plant layer', 'R4');
+
+  const aging = makeSim('FOREST');
+  const maturePlant = aging.sim.spawnPlant(480, 420, 'forest_pioneer');
+  if (maturePlant) {
+    maturePlant.growing = false;
+    maturePlant.apices = [];
+    const leaf = {
+      id: 'senescent-test-leaf',
+      x1: 480, y1: 400, x2: 490, y2: 400,
+      width: 2, depth: 4, isRoot: false, isTerminal: true,
+      leafBearing: true, leafAgeTicks: 0, leafStressTicks: 0,
+      leafSenescenceStage: 0, leafDetached: false
+    };
+    maturePlant.segments.push(leaf);
+    let returnedLitter = 0;
+    let emittedLeaves = 0;
+    const returnLitter = aging.sim._returnLitterNutrients.bind(aging.sim);
+    const emitLeaf = aging.sim.particleSystem.emitSenescentLeaf.bind(aging.sim.particleSystem);
+    aging.sim._returnLitterNutrients = (...args) => {
+      const added = returnLitter(...args);
+      returnedLitter += added;
+      return added;
+    };
+    aging.sim.particleSystem.emitSenescentLeaf = (...args) => {
+      emittedLeaves += 1;
+      emitLeaf(...args);
+    };
+    for (let tick = 0; tick < 199; tick++) aging.sim.stepOnce();
+    for (let cx = 48; cx <= 50; cx++) {
+      aging.envGrid.cells[aging.envGrid._idx(cx, 48)].nutrients = 0.1;
+    }
+    aging.sim.stepOnce();
+    assert(leaf.leafDetached, 'mature plant foliage senesces and detaches without active growth', 'R4');
+    assert(returnedLitter > 0, 'detached leaves recycle nutrients into the substrate', 'R4');
+    assert(emittedLeaves > 0, 'detached leaves produce a falling-leaf particle', 'R4');
+  } else {
+    assert(false, 'senescence test plant can be created', 'R4');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -365,7 +466,7 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(Boolean(ui.refs.sliders.tropismStrength.title), 'sliders expose ecological tooltip text', 'R5');
   assert(/title=/.test(ui.refs.grammarBadges.innerHTML), 'telemetry badges expose explanatory tooltips', 'R5');
 
-  // Verify keyboard shortcuts: 1-4, Space, H, R, Esc
+  // Verify keyboard shortcuts: 1-5 / P, Space, H, R, Esc
   ui.handleKeyDown({ key: '2', code: 'Digit2' });
   assert(appState.activeTool === 'OBSTACLE', 'key [2] selects OBSTACLE brush', 'R5');
   ui.handleKeyDown({ key: '3', code: 'Digit3' });
@@ -374,6 +475,12 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(appState.activeTool === 'VECTOR', 'key [4] selects VECTOR brush', 'R5');
   ui.handleKeyDown({ key: '1', code: 'Digit1' });
   assert(appState.activeTool === 'SEED', 'key [1] selects SEED brush', 'R5');
+  ui.handleKeyDown({ key: '5', code: 'Digit5' });
+  assert(appState.activeTool === 'PRUNE', 'key [5] selects PRUNE brush', 'R5');
+  ui.handleKeyDown({ key: 'p', code: 'KeyP' });
+  assert(appState.activeTool === 'PRUNE', 'key [P] selects PRUNE brush', 'R5');
+  assert(Boolean(ui.refs.toolButtons['PRUNE']) && Boolean(ui.refs.quickToolButtons['PRUNE']),
+    'PRUNE is available in the HUD brush card and quick bar', 'R5');
 
   const pausedBefore = appState.isPaused;
   ui.handleKeyDown({ key: ' ', code: 'Space', preventDefault() {} });
@@ -383,6 +490,7 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(appState.showHeatmap === true, 'key [H] toggles Heatmap on', 'R5');
 
   // Shortcuts ignored while typing in <input> or <textarea>
+  ui.handleKeyDown({ key: '1', code: 'Digit1' });
   ui.handleKeyDown({ key: '2', code: 'Digit2', target: { tagName: 'INPUT' } });
   assert(appState.activeTool === 'SEED', 'shortcuts ignored when typing inside <input>', 'R5');
   ui.handleKeyDown({ key: 'h', code: 'KeyH', target: { tagName: 'TEXTAREA' } });
