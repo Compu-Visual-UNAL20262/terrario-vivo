@@ -42,7 +42,7 @@ terrario-vivo/
 │   ├── sketch.js                         # @owner Ángel   | IMPLEMENTED            | DI composition root, Pixel HUD overlay, [F] fullscreen, ?s=/#scene= load & p5 loop
 │   ├── assets/                           # Pixel-Art HUD assets (Farid)
 │   │   ├── fonts/                        # Silkscreen-Regular.ttf, pixelify-sans-latin-*.woff2 + OFL licenses
-│   │   ├── icons/                        # 14 pixel icons (ctl_*, sp_*, tool_*)
+│   │   ├── icons/                        # 16 pixel icons (ctl_*, sp_*, tool_* incl. tool_scissors.png)
 │   │   └── ui/                           # 13 9-slice wood/paper/slot/button textures + LICENSE.txt
 │   ├── lib/
 │   │   └── p5.min.js                     # @owner Ángel   | IMPLEMENTED            | Vendored p5.js v1.11.3 (offline-safe)
@@ -50,26 +50,26 @@ terrario-vivo/
 │       ├── config.js                     # @owner Ángel   | IMPLEMENTED            | Recursively deep-frozen window.CONFIG (1440x600 / 144x60, MAX_PLANT_AGE=180)
 │       ├── core/
 │       │   ├── ApiClient.js              # @owner Ángel   | IMPLEMENTED            | AbortController fetch client (health, gallery, shared ?s= scenes, AI)
-│       │   └── SimulationEngine.js       # @owner Ángel   | v3.2+REPLAY            | 6-step tick loop + _pumpRootNutrients + canopy shade + chronological replay
+│       │   └── SimulationEngine.js       # @owner Ángel   | v3.2+REPLAY            | 6-step tick loop + _pumpRootNutrients + senescence + chronological replay
 │       ├── environment/
 │       │   ├── EnvironmentGrid.js        # @owner Deivid  | v3.2+COMPACT           | 144x60 diffusion, ray-marching light, _decorScaleX(), baseline-diff rect export
 │       │   └── BrushTool.js              # @owner Deivid  | v3.2 IMPLEMENTED       | SEED (click-deduped), OBSTACLE (+ eraser), FERTILIZER, VECTOR, PRUNE & cursors
 │       ├── lsystem/
 │       │   ├── Ecosystems.js             # @owner Nicolas | v3.2 IMPLEMENTED       | Pure-JSON catalog (3 biomes x 2 species) + customRegistry
-│       │   ├── LSystemEngine.js          # @owner Nicolas | v3.2 IMPLEMENTED       | Symbol-stream Open L-System ({F,X,+,-,[,],&}), per-engine PRNG & dormancy
-│       │   └── TurtleRenderer.js         # @owner Nicolas | v3.2 IMPLEMENTED       | Trait-aware botanical incremental 1440x600 p5.Graphics + dormancy overlay
+│       │   ├── LSystemEngine.js          # @owner Nicolas | v3.2+PHYSIOLOGY        | Symbol-stream Open L-System, auxin dominance, crown shyness, pruneBranch & senescence
+│       │   └── TurtleRenderer.js         # @owner Nicolas | v3.2+SWAY              | Trait-aware incremental 1440x600 p5.Graphics + rebuildAll + wind sway & senescence
 │       └── ui/
-│           ├── AppState.js               # @owner Ariadna | IMPLEMENTED            | Reactive pub/sub state store with clamped setters
-│           ├── UIManager.js              # @owner Ariadna | v3.2+HYBRID            | 2-tab HUD, hybrid ?s=/#scene= (b2./z2./z1.), shortcuts, Probe, Gallery & AI modals
-│           └── ParticleSystem.js         # @owner Ariadna | IMPLEMENTED            | Strictly capped (300) FIFO pixel/bubble particle pool
-└── test/                                 # Headless Node.js verification suites (851 total checks)
+│           ├── AppState.js               # @owner Ariadna | IMPLEMENTED            | Reactive pub/sub state store with clamped setters + inspector selection state
+│           ├── UIManager.js              # @owner Ariadna | v3.2+LAB               | 2-tab HUD, Env Lab, Plant Inspector, Challenges, PNG export, ?s=/#scene= & modals
+│           └── ParticleSystem.js         # @owner Ariadna | IMPLEMENTED            | Strictly capped (300) FIFO particles + emitPruneEffect, emitSenescentLeaf & emitConfetti
+└── test/                                 # Headless Node.js verification suites (896 total checks)
     ├── harness.cjs                       # @owner Ángel   | IMPLEMENTED            | VM sandbox loader + mock p5.Graphics & minimal DOM
     ├── run.cjs                           # @owner Ángel   | IMPLEMENTED            | 20 checks: dual branching, shade awakening, tropisms, metrics
-    ├── run2.cjs                          # @owner Ángel   | IMPLEMENTED            | 548 checks: experiments, b2./z1. codecs, hybrid share, chronological replay, particles, dormancy
+    ├── run2.cjs                          # @owner Ángel   | IMPLEMENTED            | 576 checks: experiments, b2./z1. codecs, lab/inspector/challenges, replay, particles, dormancy
     ├── run_api.cjs                       # @owner Ángel   | IMPLEMENTED            | 43 checks: gallery CRUD, /api/scenes dedup, Zod, 503/429, thumbnails, ApiClient, modal
     ├── run_ai.cjs                        # @owner Ángel   | IMPLEMENTED            | 56 checks: AI sanitizer, 400/405/429/503, custom round-trip, Cell Probe
     ├── verify_fixes.cjs                  # @owner Ángel   | IMPLEMENTED            | 7 checks: Gemini X-goog-api-key + fallback chain, ROCK-anchored lichen
-    ├── verify_redesign.cjs               # @owner Ángel   | IMPLEMENTED            | 65 checks: v3.2 audit, grammar symbols, root pumping, botanical scale, UI & R6 integrity
+    ├── verify_redesign.cjs               # @owner Ángel   | IMPLEMENTED            | 82 checks: v3.2 audit, auxin, crown shyness, sway, senescence, PRUNE [5]/[P] & R6 integrity
     ├── run_local_dev.cjs                 # @owner Ángel   | IMPLEMENTED            | 23 checks: .env.local precedence, traversal guard, local HTTP AI, gallery & /api/scenes routing
     └── benchmark_angel.cjs               # @owner Ángel   | IMPLEMENTED            | 89 checks: sun angle, diurnal, wind/canopy, pruning, eraser + obstacle counter, pointer mapping (1440x600), CPU bench, paging
 ```
