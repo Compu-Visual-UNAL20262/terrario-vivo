@@ -121,6 +121,32 @@ function isMultipleOfPx(v) {
     const senColors = new Set(recSen._events.map((e) => e.fill));
     const diffColors = [...senColors].some((c) => !leafColors.has(c));
     check(diffColors, 'leafSenescenceStage 0 -> 3 changes foliage palette');
+
+    // Fase 1: forest_canopy young, mature, golden (stage 1-2), autumn (stage 3), bare, and occasional fruits
+    const recYoung = makeRecordingGraphics(1440, 600);
+    tr.plantLayer = recYoung;
+    tr.buildGeometry(plant, [
+      { x1: 200, y1: 480, x2: 200, y2: 450, width: 8, depth: 0, isRoot: false, isTerminal: false },
+      { x1: 200, y1: 450, x2: 210, y2: 425, width: 5, depth: 1, isRoot: false, isTerminal: true }
+    ]);
+    check(recYoung._events.length > 10, 'forest_canopy young sapling renders flared base & crown');
+
+    const recMid = makeRecordingGraphics(1440, 600);
+    tr.plantLayer = recMid;
+    tr.buildGeometry(plant, [{ x1: 300, y1: 300, x2: 320, y2: 270, width: 2, depth: 5, isRoot: false, isTerminal: true, leafDetached: false, leafSenescenceStage: 1 }]);
+    const midColors = new Set(recMid._events.map((e) => e.fill));
+    check([...midColors].some((c) => !leafColors.has(c)), 'forest_canopy stage 1 transitions toward golden foliage');
+
+    // Verify occasional fruits appear on mature outer canopy segments (with deterministic _segHash)
+    const recMature = makeRecordingGraphics(1440, 600);
+    tr.plantLayer = recMature;
+    const outerSegs = [];
+    for (let i = 0; i < 20; i++) {
+      outerSegs.push({ x1: 100 + i * 17, y1: 250 + i * 3, x2: 112 + i * 17, y2: 230 + i * 3, width: 1.5, depth: 8, isRoot: false, isTerminal: true, leafDetached: false, leafSenescenceStage: 0 });
+    }
+    tr.buildGeometry(plant, outerSegs);
+    const hasFruit = recMature._events.some((e) => e.fill === '#ef4444');
+    check(hasFruit, 'forest_canopy mature crown renders occasional pixel fruits (#ef4444)');
   }
 
   console.log('\n[P2] rebuildAll after pruning removes stale segments');

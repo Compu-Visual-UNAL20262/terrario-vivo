@@ -78,67 +78,131 @@
     return { w, h, ox, oy, normal: buildSpans(false), flipped: buildSpans(true) };
   }
 
-  // Native PX = 2 foliage stamps (clean cohesive clumps, ~16-20 spans via base-M)
+  // Fase 1: 6 asymmetric PX = 2 foliage stamps (14x11 to 18x13 virtual px).
+  // Outer dark contour ('O') sits ONLY on top/lateral silhouettes; bottom uses
+  // mid/soft tones ('M'/'D') so incremental overlapping never creates dark bands.
   const FOLIAGE_STAMPS_LARGE = [
+    // 1. Classic rounded oak crown (16x11)
     compileStamp([
-      '....HHH..HHH....',
-      '..DDHSSHHSSHD...',
-      '..DMMHHHHHHMMD..',
-      '.DMMMMMHHMMMMMD.',
-      'OMMMMDDDDMMMMMO.',
-      'OMMMMMMMMMMMMMO.',
-      '.OMMMMMMMMMMMO..',
-      '..ODDDDDDDDDO...',
-      '...MMMMMMMMM....'
-    ]),
-    compileStamp([
-      '...MMM....HHH...',
-      '..DHSSHHHHSSHD..',
-      '..DMMHHHHHHMMD..',
-      'DMMMMMMHHMMMMMMD',
-      'OMMMMMMMMMMMMMMO',
-      '.OMMMDDDDDDMMMO.',
-      '..ODDDDDDDDDDO..',
+      '....O.O..O.O....',
+      '...OHHHOOHHHO...',
+      '..OHSSHHHHSSHO..',
+      '.OMHSSHHHHHHMMO.',
+      'OMMMHHHHHHHHMMMO',
+      'OMMMMMHHHHMMMMMO',
+      'ODMMMMDDDDMMMMDO',
+      'ODMMMMMMMMMMMMDO',
+      '.DMMMMDDDDMMMMD.',
+      '..MMMMMMMMMMMM..',
       '...MMMMMMMMMM...'
     ]),
+    // 2. Wide asymmetric right-heavy cluster (18x11)
     compileStamp([
-      '....HHH..MMM....',
-      '..DDHSSHHHSSH...',
-      '..DMMHHHHHHMMD..',
-      '.OMMMHHHHMMMMMD.',
-      'OMMMMMMMMMMMMMO.',
-      '.ODDDMMMMMMDDDO.',
-      '..OMMMMMMMMMOO..',
-      '...DDDDDDDDD....'
+      '.....O.O....O.O...',
+      '...OHHHHO..OHHHO..',
+      '..OHSSHHHOOHSSSHO.',
+      '.OMHSSHHHHHHHHMMMO',
+      'OMMMHHHHHMMHHHMMMO',
+      'OMMMMMHHMMMMMMMDMO',
+      'ODMMMMMMMMMMMMMDMO',
+      'ODMMMMDDDDMMMMMDM.',
+      '.DMMMMMMMMMMMMMM..',
+      '..MMMMMMMMMMMMM...',
+      '....MMMMMMMMM.....'
     ]),
+    // 3. Tall windswept left-tilted cluster (15x12)
     compileStamp([
-      '....HHH..HHH....',
-      '..DHSSHHHHSSMD..',
-      '..DMMHHHHHHMMD..',
-      'DMMMMMMHHMMMMMMD',
+      '....O.O........',
+      '..OHHHHO..O.O..',
+      '.OHSSHHHOOHHHO.',
+      'OMHSSHHHHHSSHO.',
+      'OMMHHHHHHHHMMMO',
+      'OMMMHHHHMMMMMMO',
+      'ODMMMDDDDMMMMDO',
+      'ODMMMMMMMMMMMDO',
+      '.DMMMMDDDDMMMD.',
+      '.DMMMMMMMMMMMD.',
+      '..MMMMMMMMMMM..',
+      '...MMMMMMMMM...'
+    ]),
+    // 4. Airy notched double-lobe crown (17x11)
+    compileStamp([
+      '...O.O.....O.O...',
+      '..OHHHO...OHHHO..',
+      '.OHSSSHO.OHSSSHO.',
+      'OMHSSHHOOMHHHHMMO',
+      'OMMHHHHHHHHHHHMMO',
+      'OMMMMMHHHHMMMMMMO',
+      'ODMMMMDDDDMMMMDMO',
+      '.DMMMMMMMMMMMMMD.',
+      '.DMMMMDDDDMMMMD..',
+      '..MMMMMMMMMMMM...',
+      '....MMMMMMMM.....'
+    ]),
+    // 5. Lush dome cluster (16x12)
+    compileStamp([
+      '.....O.O.O.O....',
+      '...OHHHHHHHHH...',
+      '..OHSSHHHHSSHO..',
+      '.OMHSSHHHHHHMMO.',
+      'OMMMHHHHHMMHMMMO',
+      'OMMMMMHHMMMMMMMO',
       'OMMMMMMMMMMMMMMO',
-      '.ODDDMMMMMMDDDO.',
-      '..OODDDDDDDDOO..',
-      '...MMMMMMMMMM...'
+      'ODMMMMDDDDMMMMDO',
+      'ODMMMMMMMMMMMMD.',
+      '.DMMMMDDDDMMMM..',
+      '..MMMMMMMMMMM...',
+      '....MMMMMMM.....'
+    ]),
+    // 6. Compact dense canopy tuft (14x11)
+    compileStamp([
+      '...O.O..O.O...',
+      '..OHHHOOHHHO..',
+      '.OHSSHHHHSSHO.',
+      'OMHSSHHHHHMMMO',
+      'OMMMHHHHHMMMMO',
+      'ODMMMDDDDMMMDO',
+      'ODMMMMMMMMMMDO',
+      '.DMMMDDDDMMMD.',
+      '.DMMMMMMMMMMD.',
+      '..MMMMMMMMMM..',
+      '...MMMMMMMM...'
     ])
   ];
 
+  // Smaller mid-canopy stamps (12x9 to 13x9) also keeping bottom rim free of 'O'
   const FOLIAGE_STAMPS_SMALL = [
     compileStamp([
-      '...HH..HH...',
-      '..DHSSSHHD..',
-      '.DMMHHHHMMD.',
-      'OMMMMMMMMMMO',
-      '.ODDDDDDDDO.',
-      '..MMMMMMMM..'
+      '...O.O..O.O..',
+      '..OHHHOOHHHO.',
+      '.OHSSHHHHSSMO',
+      'OMMHHHHHHMMMO',
+      'OMMMDDDDMMMMO',
+      'ODMMMMMMMMMDO',
+      '.DMMMDDDMMMD.',
+      '..MMMMMMMMM..',
+      '...MMMMMMM...'
     ]),
     compileStamp([
-      '...MM..HH...',
-      '..DHSSHSHD..',
-      '.OMMHHHHMMD.',
-      'OMMMMMMMMMO.',
-      '.ODDDDDDDO..',
-      '..MMMMMMM...'
+      '..O.O....O.O.',
+      '.OHHHO..OHHHO',
+      'OMHSSHOOHSSMO',
+      'OMMHHHHHHHHMO',
+      'ODMMMDDDDMMMO',
+      '.DMMMMMMMMMD.',
+      '.DMMMDDDMMMD.',
+      '..MMMMMMMMM..',
+      '...MMMMMMM...'
+    ]),
+    compileStamp([
+      '...O.O.O.O...',
+      '..OHHHHHHHO..',
+      '.OHSSHHHSSMO.',
+      'OMMMHHHHMMMO.',
+      'ODMMMDDDMMMO.',
+      '.DMMMMMMMMD..',
+      '..MMMMMMMM...',
+      '...MMMMMM....'
     ])
   ];
 
@@ -149,6 +213,13 @@
     'OPCCPO.',
     '.OPOPO.',
     '..O.O..'
+  ]);
+
+  // 3x3 pixel fruit (apple/berry) nestled in mature canopy clusters
+  const FRUIT_STAMP = compileStamp([
+    '.P.',
+    'PCP',
+    '.O.'
   ]);
 
   /**
@@ -551,9 +622,21 @@
           continue;
         }
 
-        const senescence = Math.max(0, Math.min(1, (s.leafSenescenceStage || 0) / 3));
-        const foliage = senescence > 0 ? this._lerpHex(leaf, '#b45309', senescence) : leaf;
-        const terminalFoliage = senescence > 0 ? this._lerpHex(term, '#fbbf24', senescence) : term;
+        const senStage = s.leafSenescenceStage || 0;
+        const foliage = senStage === 0
+          ? leaf
+          : (senStage === 1
+            ? this._lerpHex(leaf, '#eab308', 0.55)
+            : (senStage === 2
+              ? this._lerpHex(leaf, '#d97706', 0.85)
+              : '#b45309'));
+        const terminalFoliage = senStage === 0
+          ? term
+          : (senStage === 1
+            ? this._lerpHex(term, '#fde047', 0.6)
+            : (senStage === 2
+              ? '#fbbf24'
+              : '#ea580c'));
 
         if (isCactus) {
           this._drawCactusSegment(g, ctx, s, stem, leaf);
@@ -578,6 +661,12 @@
             if (!s.leafDetached && (s.depth >= minFoliageDepth || s.isTerminal)) {
               const scale = s.isTerminal ? 1.05 : (0.72 + 0.08 * Math.min(4, s.depth - 2));
               this._drawFoliageCluster(g, ctx, s, foliage, terminalFoliage, scale);
+              // Occasional pixel fruit on mature outer canopy clusters before deep senescence
+              if (maxBranch >= 7 && (s.leafSenescenceStage || 0) < 2 &&
+                  (s.isTerminal || s.depth >= maxBranch - 1) &&
+                  (this._segHash(s) % 6) === 0) {
+                this._drawCanopyFruit(g, ctx, s);
+              }
             }
           }
         }
@@ -611,13 +700,22 @@
       if (s.depth === 0) {
         const bx = this._gx(s.x1);
         const by = this._gy(s.y1);
-        this._span(g, ctx, bx - 6, by, 13, 'rgba(18, 32, 16, 0.30)');
-        this._span(g, ctx, bx - 4, by + 1, 9, 'rgba(18, 32, 16, 0.22)');
+        // Dithered pixel ground shadow in plantLayer
+        this._span(g, ctx, bx - 7, by, 15, 'rgba(18, 32, 16, 0.26)');
+        this._span(g, ctx, bx - 5, by + 1, 11, 'rgba(18, 32, 16, 0.18)');
+        this._plot(g, ctx, bx - 8, by, 'rgba(18, 32, 16, 0.14)');
+        this._plot(g, ctx, bx + 8, by, 'rgba(18, 32, 16, 0.14)');
+        // Flared root buttress collar
         this._span(g, ctx, bx - 4, by, 9, deepOutline);
-        this._span(g, ctx, bx - 3, by - 1, 7, deepOutline);
+        this._span(g, ctx, bx - 4, by - 1, 9, deepOutline);
+        this._span(g, ctx, bx - 3, by - 2, 7, deepOutline);
         this._span(g, ctx, bx - 3, by, 6, stemHex);
+        this._span(g, ctx, bx - 3, by - 1, 6, stemHex);
+        this._span(g, ctx, bx - 2, by - 2, 4, stemHex);
+        this._plot(g, ctx, bx - 3, by, lightBark);
         this._plot(g, ctx, bx - 2, by - 1, lightBark);
         this._plot(g, ctx, bx + 2, by, darkBark);
+        this._plot(g, ctx, bx + 2, by - 1, darkBark);
       }
 
       if (s.depth >= 5 && !s.leafDetached) {
@@ -625,8 +723,7 @@
       }
 
       if (s.depth >= 4) {
-        const twigBlend = Math.min(0.65, (s.depth - 3) / Math.max(1, maxBranch - 3));
-        const twigCol = this._lerpHex(darkBark, leafHex, twigBlend * 0.45);
+        const twigCol = s.depth >= 6 ? darkBark : this._lerpHex(stemHex, darkBark, 0.35);
         this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, twigCol);
         return;
       }
@@ -667,6 +764,19 @@
       const flipX = ((h >> 3) & 1) === 1;
 
       this._stampCompiled(g, ctx, cx, cy, compiled, palette, leafHex + '|' + termHex, flipX);
+    }
+
+    /** Draws an occasional 3x3 pixel fruit nestled in mature canopy foliage. */
+    _drawCanopyFruit(g, ctx, s) {
+      const h = this._segHash(s);
+      const fx = this._gx(s.x1 * 0.25 + s.x2 * 0.75) + ((h % 5) - 2);
+      const fy = this._gy(s.y1 * 0.25 + s.y2 * 0.75) + (((h >> 2) % 3));
+      const palette = {
+        P: '#ef4444',
+        C: '#fca5a5',
+        O: '#7f1d1d'
+      };
+      this._stampCompiled(g, ctx, fx, fy, FRUIT_STAMP, palette, 'fruit', false);
     }
 
     // ------------------------------------------------------------------
