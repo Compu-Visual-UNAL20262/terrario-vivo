@@ -349,11 +349,22 @@
     showToast(message, variant = 'info') {
       const el = this._ensureToastHost();
       if (!el) return;
-      el.textContent = message;
+      const inspectorMessage = '🔍 Modo inspección: haz clic en una planta';
+      const inspectorActive = Boolean(this.appState.inspectorEnabled);
+      el.textContent = inspectorActive && !String(message).startsWith('🔍 Modo inspección')
+        ? `${inspectorMessage} · ${message}`
+        : message;
       el.className = 'terrario-toast visible ' + variant;
       el.style.display = 'block';
       if (this._toastTimer) clearTimeout(this._toastTimer);
       this._toastTimer = setTimeout(() => {
+        this._toastTimer = null;
+        if (this.appState.inspectorEnabled) {
+          el.textContent = inspectorMessage;
+          el.className = 'terrario-toast visible info';
+          el.style.display = 'block';
+          return;
+        }
         el.classList.remove('visible');
         el.style.display = 'none';
       }, 3600);

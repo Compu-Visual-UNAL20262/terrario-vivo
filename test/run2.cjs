@@ -223,6 +223,28 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(specHTML.includes(sp.axiom), 'muestra el axioma'));
   mark('R3', assert(/Tallo \/ Raíz/.test(specHTML), 'muestra profundidad Tallo / Raíz'));
 
+  let toastExpiry;
+  const originalSetTimeout = w.setTimeout;
+  const originalClearTimeout = w.clearTimeout;
+  w.setTimeout = (callback) => {
+    toastExpiry = callback;
+    return { unref() {} };
+  };
+  w.clearTimeout = () => {};
+  appState.inspectorEnabled = true;
+  uiManager.showToast('🔍 Modo inspección: haz clic en una planta', 'info');
+  toastExpiry();
+  mark('R3', assert(uiManager.refs.toastEl.style.display === 'block' &&
+    uiManager.refs.toastEl.textContent.includes('Modo inspección'),
+    'el aviso existente permanece visible mientras está activo el modo inspección'));
+  appState.inspectorEnabled = false;
+  uiManager.showToast('🔍 Inspección cerrada', 'info');
+  toastExpiry();
+  mark('R3', assert(uiManager.refs.toastEl.style.display === 'none',
+    'el aviso vuelve a ser temporal al salir del modo inspección'));
+  w.setTimeout = originalSetTimeout;
+  w.clearTimeout = originalClearTimeout;
+
   // Challenges are opt-in and reef completion requires growth, not just its seed count.
   const challengeEng = makeEngine('FOREST');
   const challengeUi = new challengeEng.w.UIManager({
