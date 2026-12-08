@@ -292,6 +292,46 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(Math.abs(parseFloat(sunRangeFill['--fill']) - (42 / 180) * 100) < 0.001,
     `la barra verde del slider refleja el ángulo solar (got ${sunRangeFill['--fill']})`));
 
+  // The flow slider controls wind or water-current direction, and follows Vector [4].
+  const flowEng = makeEngine('CORAL_REEF');
+  const flowUi = new flowEng.w.UIManager({
+    appState: flowEng.appState,
+    simEngine: flowEng.sim,
+    apiClient: null
+  });
+  flowUi.build();
+  mark('R3', assert(flowUi.refs.windRange.min === '0' && flowUi.refs.windRange.max === '360',
+    'el control de viento/corriente representa una dirección de 0° a 360°'));
+  flowUi.refs.windRange.value = '90';
+  flowUi._applyFlowDirection(90);
+  let reefWater = flowEng.envGrid.cells.find((cell) => cell.substrateType === flowEng.w.CONFIG.SUBSTRATES.WATER);
+  mark('R3', assert(Math.abs(reefWater.flowX) < 0.001 && reefWater.flowY > 0.39,
+    'el ángulo 90° orienta la corriente marina hacia el sur'));
+  const vectorBrush = new flowEng.w.BrushTool({
+    envGrid: flowEng.envGrid,
+    appState: flowEng.appState,
+    simEngine: flowEng.sim,
+    particleSystem: flowEng.particleSystem
+  });
+  vectorBrush._applyVector(200, 100, 260, 180);
+  flowUi.sync();
+  mark('R3', assert(flowUi.refs.windRange.value === '53' &&
+    flowUi.refs.windReadout.textContent === '53°',
+    `Vector [4] sincroniza el ángulo de la corriente con el slider (${flowUi.refs.windReadout.textContent})`));
+  const windEng = makeEngine('FOREST');
+  const windUi = new windEng.w.UIManager({
+    appState: windEng.appState,
+    simEngine: windEng.sim,
+    apiClient: null
+  });
+  windUi.build();
+  windUi._applyFlowDirection(270);
+  const windVector = windEng.envGrid.getWindVector();
+  windUi.sync();
+  mark('R3', assert(Math.abs(windVector.windX) < 0.001 && windVector.windY < -0.64 &&
+    windUi.refs.windRange.value === '270',
+    'el ángulo del slider ajusta y refleja el viento atmosférico'));
+
   // Switching species updates displayed production rules.
   appState.activeSpeciesId = 'forest_pioneer';
   uiManager._refreshGrammar();

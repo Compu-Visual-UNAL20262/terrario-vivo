@@ -824,22 +824,73 @@
       const wrap = document.createElement('div');
       wrap.className = 'hud-field';
       const label = document.createElement('label');
-      label.textContent = 'Viento / Corriente';
+      label.textContent = 'Dirección del viento / corriente';
+      const readout = document.createElement('span');
+      readout.className = 'slider-val';
       const range = document.createElement('input');
       range.type = 'range';
-      range.min = '-1';
-      range.max = '1';
-      range.step = '0.05';
-      const wind = this.simEngine.envGrid?.getWindVector?.() || { windX: 0, windY: 0 };
-      range.value = String(wind.windX || 0);
-      range.title = 'Orientación horizontal del viento o de la corriente';
+      range.min = '0';
+      range.max = '360';
+      range.step = '1';
+      range.title = 'Dirección de 0° a 360°; conserva la intensidad (o aplica una moderada si está en calma).';
+      const vector = this._getEnvironmentalFlowVector();
+      range.value = String(this._flowAngle(vector));
+      readout.textContent = this._flowAngleLabel(range.value);
       range.addEventListener('input', () => {
-        const wx = parseFloat(range.value);
-        this.simEngine.envGrid?.setWindVector?.(wx, -0.05);
+        this._applyFlowDirection(parseFloat(range.value));
+        this._syncEnvironmentalControls();
       });
       this.refs.windRange = range;
+      this.refs.windReadout = readout;
+      label.append(document.createTextNode(' '), readout);
       wrap.append(label, range);
       return wrap;
+    }
+
+    _getEnvironmentalFlowVector() {
+      const env = this.simEngine.envGrid;
+      if (env?.biomeId === CONFIG.BIOMES.CORAL_REEF) {
+        const waterCell = env.cells?.find((cell) =>
+          cell.substrateType === CONFIG.SUBSTRATES.WATER && !cell.isObstacle);
+        return { x: waterCell?.flowX || 0, y: waterCell?.flowY || 0 };
+      }
+      const wind = env?.getWindVector?.() || { windX: 0, windY: 0 };
+      return { x: wind.windX, y: wind.windY };
+    }
+
+    _flowAngle(vector) {
+      const deg = Math.atan2(vector.y, vector.x) * 180 / Math.PI;
+      return Math.round((deg + 360) % 360) % 360;
+    }
+
+    _flowAngleLabel(degrees) {
+      const deg = ((Math.round(Number(degrees)) % 360) + 360) % 360;
+      return `${deg}°`;
+    }
+
+    _applyFlowDirection(degrees) {
+      if (!Number.isFinite(degrees)) return;
+      const env = this.simEngine.envGrid;
+      if (!env) return;
+      const current = this._getEnvironmentalFlowVector();
+      const magnitude = Math.hypot(current.x, current.y) || 0.65;
+      const radians = degrees * Math.PI / 180;
+      const vx = Math.cos(radians) * magnitude;
+      const vy = Math.sin(radians) * magnitude;
+      if (env.biomeId === CONFIG.BIOMES.CORAL_REEF) {
+        env.setAllWaterFlow?.(vx, vy);
+      } else {
+        env.setWindVector?.(vx, vy);
+      }
+    }
+
+    _setEnvironmentalFlowVector(x, y) {
+      const env = this.simEngine.envGrid;
+      if (env?.biomeId === CONFIG.BIOMES.CORAL_REEF) {
+        env.setAllWaterFlow?.(x, y);
+      } else {
+        env?.setWindVector?.(x, y);
+      }
     }
 
     _climatePresets() {
@@ -865,19 +916,19 @@
       const env = this.simEngine.envGrid;
       if (id === 'rain') {
         this.appState.nutrientAvailability = 1;
-        env?.setWindVector?.(0.15, 0);
+        this._setEnvironmentalFlowVector(0.15, 0);
         env?.applyFertilizerCircle?.(72, 52, 18);
         this.showToast('🌧️ Lluvia fértil aplicada', 'positive');
       } else if (id === 'drought') {
         this.appState.nutrientAvailability = 0.25;
-        env?.setWindVector?.(-0.65, 0);
+        this._setEnvironmentalFlowVector(-0.65, 0);
         this.showToast('🏜️ Sequía activa', 'warning');
       } else {
         this.appState.nutrientAvailability = 0.7;
-        env?.setWindVector?.(0.85, -0.05);
-        if (this.refs.windRange) this.refs.windRange.value = '0.85';
+        this._setEnvironmentalFlowVector(0.85, -0.05);
         this.showToast('🌊 Brisa marina aplicada', 'positive');
       }
+      this._syncEnvironmentalControls();
     }
 
     _plantInspector() {
@@ -1087,6 +1138,21 @@
           range.style.setProperty('--fill', `${Math.max(0, Math.min(100, fill))}%`);
         }
         if (this.refs.sunReadout) this.refs.sunReadout.textContent = this._angleLabel(deg);
+      }
+      if (this.refs.windRange) {
+        const range = this.refs.windRange;
+        const angle = this._flowAngle(this._getEnvironmentalFlowVector());
+        range.value = String(angle);
+        const min = Number(range.min);
+        const max = Number(range.max);
+        const value = Number(range.value);
+        const fill = max > min ? ((value - min) / (max - min)) * 100 : 0;
+        if (range.style && typeof range.style.setProperty === 'function') {
+          range.style.setProperty('--fill', `${Math.max(0, Math.min(100, fill))}%`);
+        }
+        if (this.refs.windReadout) {
+          this.refs.windReadout.textContent = this._flowAngleLabel(angle);
+        }
       }
     }
 
