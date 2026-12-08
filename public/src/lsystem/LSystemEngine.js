@@ -28,6 +28,9 @@
 
   const TAU = Math.PI * 2;
   const SENESCENCE_INTERVAL = 8;
+  const REGROW_COOLDOWN_TICKS = 64;
+  const DECOMPOSE_STARVED_BARE_TICKS = 160;
+  const DECOMPOSE_CHRONIC_BARE_TICKS = 800;
 
   /** Normalizes an angle to (-PI, PI]. */
   function normAngle(a) {
@@ -115,7 +118,10 @@
       this.speciesId = this.preset.id || null;
 
       this.age = 0;            // age in simulation ticks
+      this._maxActiveAge = CONFIG.MAX_PLANT_AGE; // extended cleanly on pruning regrowth
       this._senescenceTick = 0;
+      this._bareTicks = 0;
+      this._totalLeafCycles = 0;
       this.alive = true;       // plant EXISTS in the scene
       this.growing = true;     // plant still has potentially active apices
       this.moduleCount = 1;    // seed counts as initial module
@@ -558,7 +564,7 @@
       if (!this.alive || !this.growing) return this._lastProposals;
 
       this.age += 1;
-      if (this.age > CONFIG.MAX_PLANT_AGE) {
+      if (this.age > this._maxActiveAge) {
         this.growing = false;
         this.tickEvents.push({ type: 'matured', plant: this.id });
         return this._lastProposals;
@@ -1147,8 +1153,11 @@
           leafAgeTicks: 0,
           leafStressTicks: 0,
           leafSenescenceStage: 0,
-          leafDetached: false
+          leafDetached: false,
+          leafDetachedTicks: 0,
+          leafCycles: 0
         });
+        if (!p.isRoot) this._bareTicks = 0;
         this.moduleCount += p.newModules || 1;
         if (p.energyCost) this.energy = Math.max(0, this.energy - p.energyCost);
       }
@@ -1178,26 +1187,66 @@
     }
 
     /**
-     * Ages attached foliage independently of shoot growth. Returns visual and
-     * litter changes only when the periodic senescence check advances a state.
+     * Ages attached foliage independently of shoot growth, regrows leaves on
+     * bare branches when light and root energy are healthy, and triggers
+     * natural decomposition after prolonged leafless exhaustion.
      */
     advanceSenescence(snapshot) {
       if (!this.alive || this.preset.terminal !== 'leaf' || !this.segments.length) return null;
       this._senescenceTick += 1;
       if (this._senescenceTick % SENESCENCE_INTERVAL !== 0) return null;
 
+      const minLight = this.preset.minLight || 0.16;
+      const energyCost = this.preset.energyCost || 0.022;
       const fallen = [];
+      const regrown = [];
       let renderChanged = false;
+      let canopyChanged = false;
+      let leafBearingCount = 0;
+      let attachedCount = 0;
+      let sunlitAttached = 0;
+
       for (const segment of this.segments) {
         const leafBearing = segment.leafBearing ??
           (this.speciesId === 'forest_pioneer' || segment.depth >= 3 || segment.isTerminal);
-        if (segment.isRoot || !leafBearing || segment.leafDetached) continue;
+        if (segment.isRoot || !leafBearing) continue;
 
-        segment.leafAgeTicks = (segment.leafAgeTicks || 0) + SENESCENCE_INTERVAL;
+        leafBearingCount += 1;
+
+        if (segment.leafDetached) {
+          segment.leafDetachedTicks = (segment.leafDetachedTicks || 0) + SENESCENCE_INTERVAL;
+          const cooldown = this.energy >= 0.9
+            ? Math.floor(REGROW_COOLDOWN_TICKS * 0.5)
+            : REGROW_COOLDOWN_TICKS;
+          if (segment.leafDetachedTicks >= cooldown && this.energy >= energyCost * 1.5) {
+            const light = snapshot?.readLightAtPixel
+              ? snapshot.readLightAtPixel(segment.x2, segment.y2)
+              : (snapshot?.readAtPixel ? (snapshot.readAtPixel(segment.x2, segment.y2)?.light ?? 1) : 1);
+            if (light >= minLight * 1.15) {
+              segment.leafDetached = false;
+              segment.leafDetachedTicks = 0;
+              segment.leafAgeTicks = 0;
+              segment.leafStressTicks = 0;
+              segment.leafSenescenceStage = 0;
+              segment.leafCycles = (segment.leafCycles || 0) + 1;
+              this._totalLeafCycles = Math.max(this._totalLeafCycles || 0, segment.leafCycles);
+              this.energy = Math.max(0, this.energy - 0.002);
+              attachedCount += 1;
+              if (light > 0.6) sunlitAttached += 1;
+              regrown.push(segment);
+              renderChanged = true;
+              canopyChanged = true;
+            }
+          }
+          continue;
+        }
+
         const light = snapshot?.readLightAtPixel
           ? snapshot.readLightAtPixel(segment.x2, segment.y2)
           : (snapshot?.readAtPixel ? (snapshot.readAtPixel(segment.x2, segment.y2)?.light ?? 1) : 1);
-        const lowLight = light < (this.preset.minLight || 0.16);
+
+        segment.leafAgeTicks = (segment.leafAgeTicks || 0) + SENESCENCE_INTERVAL;
+        const lowLight = light < minLight;
         const depleted = this.energy < (this.preset.energyCost || 0.035) * 0.45;
         if (lowLight || depleted) {
           segment.leafStressTicks = (segment.leafStressTicks || 0) + SENESCENCE_INTERVAL;
@@ -1215,16 +1264,49 @@
         }
         if (senescence >= 1) {
           segment.leafDetached = true;
+          segment.leafDetachedTicks = 0;
           fallen.push({
             x: segment.x2,
             y: segment.y2,
             nutrients: 0.008 * Math.max(1, segment.width || 1)
           });
           renderChanged = true;
+          canopyChanged = true;
+        } else {
+          attachedCount += 1;
+          if (light > 0.6) sunlitAttached += 1;
         }
       }
 
-      return renderChanged || fallen.length ? { renderChanged, fallen } : null;
+      // Mature energy balance: sunlit canopy recovers via photosynthesis while
+      // shaded or bare plants slowly expend maintenance energy.
+      if (!this.growing && leafBearingCount > 0) {
+        if (attachedCount > 0) {
+          const net = 0.012 * (sunlitAttached / leafBearingCount) - 0.006 * (attachedCount / leafBearingCount);
+          if (net >= 0) this.addEnergy(net);
+          else this.energy = Math.max(0, this.energy + net);
+        } else {
+          this.energy = Math.max(0, this.energy - 0.004);
+        }
+      }
+
+      // Track consecutive leafless time after maturity for natural decomposition.
+      let decomposed = false;
+      const hasGrowingShoots = this.growing && this.apices.some((a) => a.kind === 'shoot' && a.state === 'ACTIVE');
+      if (!hasGrowingShoots && !this.growing && attachedCount === 0 && (leafBearingCount > 0 || !this.apices.length)) {
+        this._bareTicks = (this._bareTicks || 0) + SENESCENCE_INTERVAL;
+        const starvedBare = this.energy <= 0.12 && this._bareTicks >= DECOMPOSE_STARVED_BARE_TICKS;
+        const chronicBare = this._bareTicks >= DECOMPOSE_CHRONIC_BARE_TICKS;
+        if (starvedBare || chronicBare) {
+          decomposed = true;
+        }
+      } else {
+        this._bareTicks = 0;
+      }
+
+      return renderChanged || canopyChanged || fallen.length || regrown.length || decomposed
+        ? { renderChanged, canopyChanged, fallen, regrown, decomposed }
+        : null;
     }
 
     /**
@@ -1323,28 +1405,53 @@
 
       if (removed.length > 0 && !context.fromRock) {
         const interval = Math.max(1, this.preset.growthIntervalTicks || 1);
+        const theta = ((this.preset.angle || 22) * Math.PI) / 180;
         const existingParents = new Set(
           this.apices.map((a) => a.parentSegId).filter((id) => typeof id === 'string')
         );
+        const regrowthExpr = this._grammar.hasX ? 'X' : (this._grammar.axiom || 'F');
+        const maxNewDepth = Math.max(0, this.maxBranchDepth - 2);
+
         for (const s of cutBoundary) {
           if (typeof s.id === 'string' && existingParents.has(s.id)) continue;
           if (this.apices.some((a) => a.kind === 'shoot' && a.x === s.x2 && a.y === s.y2)) continue;
           if (this.apices.length >= 8) break;
+
+          const side = (s.depth || 0) % 2 === 0 ? 1 : -1;
+          const segAngle = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 0.01
+            ? Math.atan2(s.y2 - s.y1, s.x2 - s.x1)
+            : -Math.PI / 2;
+          const heading = normAngle(steer(segAngle + side * theta * 0.35, -Math.PI / 2, 0.25));
+          const startDepth = Math.min(maxNewDepth, (s.depth || 0) + 1);
+
           this.apices.push({
             id: `${this.id}R${s.id || this.apices.length}`,
             x: s.x2,
             y: s.y2,
-            heading: -Math.PI / 2,
+            heading,
             droop: s.droop || 0,
-            side: s.depth % 2 === 0 ? 1 : -1,
-            depth: s.depth || 0,
+            side,
+            depth: startDepth,
+            branchOrder: Math.max(0, Math.min(2, startDepth)),
             kind: 'shoot',
+            isLeader: startDepth <= 1,
+            auxinSignal: startDepth <= 1 ? 1 : 0.4,
             state: 'ACTIVE',
             cooldown: interval - 1,
             parentSegId: s.id || null,
-            ops: this._compileInitialTape('F'),
+            ops: this._compileInitialTape(regrowthExpr),
             pc: 0
           });
+        }
+
+        // Grant a bounded regrowth window so matured trees (age > MAX_PLANT_AGE)
+        // can actually sprout new branches after pruning.
+        if (this.apices.some((a) => a.kind === 'shoot')) {
+          this._maxActiveAge = Math.min(
+            CONFIG.MAX_PLANT_AGE * 4,
+            Math.max(this._maxActiveAge || CONFIG.MAX_PLANT_AGE, this.age + 90)
+          );
+          this._bareTicks = 0;
         }
       }
 

@@ -27,6 +27,8 @@
 
       /** @type {object[]} Active and matured PlantInstance objects. */
       this.plants = [];
+      /** Complete ordered seed history for deterministic replay after death/uproot. */
+      this._spawnedSeeds = [];
 
       this._accumulator = 0;
 
@@ -35,7 +37,11 @@
       this._solarApplied = null;
 
       /** Result of the most recent pruneAt() call (HUD/particle telemetry). */
-      this.lastPrune = { prunedCount: 0, cutSegments: 0, freedNutrients: 0 };
+      this.lastPrune = { prunedCount: 0, cutSegments: 0, freedNutrients: 0, uprootedCount: 0 };
+
+      this._pendingSenescenceOpacity = false;
+      this._pendingSenescenceLayer = false;
+      this._lastSenescenceRebuildTick = -1;
 
       this.metrics = {
         fps: 0,
@@ -121,32 +127,50 @@
       let rejectedTotal = 0;
       let opacityChanged = false;
       let senescenceRenderChanged = false;
-      let senescenceDetached = false;
+      let senescenceCanopyChanged = false;
+      let decomposedAny = false;
       const fallenLeaves = [];
       // Granular per-tick event counters (consumed by the Grammar Inspector).
       const ev = { grown: 0, branched: 0, dormantShade: 0, dormantNutrients: 0, blocked: 0, matured: 0, awake: 0 };
 
-      // Foliage ages even after a plant has matured and stopped extending.
+      // Roots keep feeding living plants even after maturity so crowns can
+      // sustain and regrow foliage; prolonged bare exhaustion decomposes cleanly.
+      const maturePumpTick = (this.metrics.tickCount & 7) === 0;
       for (const plant of this.plants) {
         if (!plant.alive) continue;
+
+        // Continuous root nutrient pumping from consolidated root network.
+        if (plant.growing || (maturePumpTick && plant.energy < 0.95)) {
+          this._pumpRootNutrients(plant);
+        }
+
         if (typeof plant.advanceSenescence === 'function') {
           const senescence = plant.advanceSenescence(snapshot);
           if (senescence) {
-            senescenceRenderChanged = senescenceRenderChanged || senescence.renderChanged;
-            if (senescence.fallen.length) {
-              senescenceDetached = true;
+            senescenceRenderChanged = senescenceRenderChanged || Boolean(senescence.renderChanged);
+            senescenceCanopyChanged = senescenceCanopyChanged ||
+              Boolean(senescence.canopyChanged || (senescence.fallen && senescence.fallen.length));
+            if (senescence.fallen && senescence.fallen.length) {
               for (const leaf of senescence.fallen) {
                 this._returnLitterNutrients(leaf.x, leaf.y, leaf.nutrients);
                 if (fallenLeaves.length < 5) fallenLeaves.push(leaf);
               }
             }
+            if (senescence.decomposed) {
+              this._recyclePlantBiomass(plant);
+              plant.alive = false;
+              plant.growing = false;
+              plant.segments = [];
+              plant.apices = [];
+              plant.rootNodes = [];
+              decomposedAny = true;
+              senescenceCanopyChanged = true;
+              senescenceRenderChanged = true;
+              continue;
+            }
           }
         }
         if (!plant.growing) continue;
-
-        // (2b) Continuous root nutrient pumping from consolidated root network
-        // so mature roots sustain upper canopy development in healthy substrates.
-        this._pumpRootNutrients(plant);
 
         // (3) Gather segment proposals (WITHOUT passing the live grid).
         const proposals = plant.step(snapshot, appParams) || [];
@@ -182,15 +206,44 @@
         }
       }
 
-      if (senescenceDetached) {
+      if (decomposedAny) {
+        this.plants = this.plants.filter((p) => p.alive);
         this.rebuildCanopyOpacity();
         opacityChanged = true;
+        this._pendingSenescenceOpacity = false;
+        this._pendingSenescenceLayer = false;
+        this._lastSenescenceRebuildTick = this.metrics.tickCount;
+        if (!this._replaying) this._rebuildPlantLayer();
+      } else if (senescenceCanopyChanged || senescenceRenderChanged) {
+        const denseScene = this.metrics.totalSegments > 1500;
+        if (denseScene) {
+          this._pendingSenescenceOpacity = this._pendingSenescenceOpacity || senescenceCanopyChanged;
+          this._pendingSenescenceLayer = this._pendingSenescenceLayer || senescenceRenderChanged;
+          if (this._lastSenescenceRebuildTick < 0) this._lastSenescenceRebuildTick = this.metrics.tickCount;
+          if (this.metrics.tickCount - this._lastSenescenceRebuildTick >= 64) {
+            if (this._pendingSenescenceOpacity) {
+              this.rebuildCanopyOpacity();
+              opacityChanged = true;
+              this._pendingSenescenceOpacity = false;
+            }
+            if (this._pendingSenescenceLayer && !this._replaying) {
+              this._rebuildPlantLayer();
+              this._pendingSenescenceLayer = false;
+            }
+            this._lastSenescenceRebuildTick = this.metrics.tickCount;
+          }
+        } else {
+          if (senescenceCanopyChanged) {
+            this.rebuildCanopyOpacity();
+            opacityChanged = true;
+          }
+          if (senescenceRenderChanged && !this._replaying) this._rebuildPlantLayer();
+          this._lastSenescenceRebuildTick = this.metrics.tickCount;
+        }
       }
 
       // (5b) Recompute directional light map ONCE at end of tick if opacity changed.
       if (opacityChanged) envGrid.recomputeLight();
-
-      if (senescenceRenderChanged && !this._replaying) this._rebuildPlantLayer();
       if (!this._replaying && particleSystem && typeof particleSystem.emitSenescentLeaf === 'function') {
         const wind = envGrid.getWindVector();
         for (const leaf of fallenLeaves) {
@@ -355,31 +408,42 @@
     /**
      * Cuts aerial/marine segments of living plants within `radius` px of
      * (px, py), plus every segment that grows from a cut tip (descendant
-     * subtree). The collar segment that starts at the seed point is never cut so
-     * the plant survives. Afterwards it rebuilds the opacity field, recomputes
-     * light once (waking shaded understory), returns litter nutrients to the
-     * nearest substrate and redraws the plant layer once.
-     *
-     * Delegation: if a plant implements `pruneBranch(hitIndices, { x, y, radius })`
-     * it performs its own cascade and must return the removed segment objects
-     * (array) or their count (number).
+     * subtree). In normal mode the collar segment starting at the seed point
+     * is protected so the plant regrows unless only a bare stump/leafless base
+     * remains and the cut lands directly on it; with `opts.uproot = true`
+     * (Shift / right-click), any touched plant is uprooted with its roots.
      *
      * @param {number} px @param {number} py Canvas pixel coordinates.
      * @param {number} [radius=CONFIG.PRUNE_RADIUS_PX] Cut radius in px (clamped 2..120).
-     * @returns {{ prunedCount: number, cutSegments: number, freedNutrients: number }}
+     * @param {{ uproot?: boolean }} [opts]
+     * @returns {{ prunedCount: number, cutSegments: number, freedNutrients: number, uprootedCount: number }}
      */
-    pruneAt(px, py, radius = CONFIG.PRUNE_RADIUS_PX) {
-      const result = { prunedCount: 0, cutSegments: 0, freedNutrients: 0 };
+    pruneAt(px, py, radius = CONFIG.PRUNE_RADIUS_PX, opts = {}) {
+      const result = { prunedCount: 0, cutSegments: 0, freedNutrients: 0, uprootedCount: 0 };
       const x = Number(px);
       const y = Number(py);
       if (!Number.isFinite(x) || !Number.isFinite(y)) return result;
       const r = Math.max(2, Math.min(120, Number(radius) || CONFIG.PRUNE_RADIUS_PX));
+      const uprootMode = Boolean(opts && opts.uproot);
 
       let litter = 0;
+      const toUproot = [];
       for (const plant of this.plants) {
         if (!plant.alive || !Array.isArray(plant.segments)) continue;
+        if (uprootMode) {
+          if (this._hitsPlantAny(plant, x, y, r)) toUproot.push(plant);
+          continue;
+        }
         const hits = this._pruneHits(plant, x, y, r);
-        if (!hits.length) continue;
+        if (!hits.length) {
+          if (
+            this._hitsPlantAny(plant, x, y, r) &&
+            (this._isBareStump(plant) || this._isLeaflessMature(plant))
+          ) {
+            toUproot.push(plant);
+          }
+          continue;
+        }
 
         let removed;
         if (typeof plant.pruneBranch === 'function') {
@@ -397,18 +461,131 @@
           : 0.006 * count;
       }
 
+      if (toUproot.length > 0) {
+        for (const plant of toUproot) {
+          const segCount = plant.segments.length;
+          litter += this._computePlantBiomass(plant);
+          this._clearPlantBody(plant);
+          result.prunedCount += 1;
+          result.cutSegments += Math.max(1, segCount);
+          result.uprootedCount += 1;
+        }
+        this.plants = this.plants.filter((p) => p.alive);
+      }
+
       if (result.cutSegments > 0) {
         this.rebuildCanopyOpacity();
         this.envGrid.recomputeLight();
-        result.freedNutrients = this._returnLitterNutrients(x, y, Math.min(0.6, litter));
+        this._pendingSenescenceOpacity = false;
+        this._pendingSenescenceLayer = false;
+        result.freedNutrients = this._returnLitterNutrients(x, y, Math.min(0.8, litter));
         if (!this._replaying) this._rebuildPlantLayer();
         this._recomputeAggregateMetrics();
         if (!this._replaying && this.metrics.tickCount > 0) {
-          this.recordEnvAction('p', Math.round(x), Math.round(y), Math.round(r));
+          if (uprootMode) {
+            this.recordEnvAction('p', Math.round(x), Math.round(y), Math.round(r), 1);
+          } else {
+            this.recordEnvAction('p', Math.round(x), Math.round(y), Math.round(r));
+          }
         }
       }
       this.lastPrune = { ...result };
       return result;
+    }
+
+    /** Completely removes a living plant (stump + roots) and recycles its biomass. */
+    uprootPlant(plant) {
+      if (!plant || !plant.alive) {
+        return { uprooted: false, cutSegments: 0, freedNutrients: 0 };
+      }
+      const px = plant.x;
+      const py = plant.y;
+      const spId = plant.speciesId || '';
+      const segCount = Array.isArray(plant.segments) ? plant.segments.length : 0;
+      const litter = this._computePlantBiomass(plant);
+      this._clearPlantBody(plant);
+      this.plants = this.plants.filter((p) => p.alive);
+      this.rebuildCanopyOpacity();
+      this.envGrid.recomputeLight();
+      this._pendingSenescenceOpacity = false;
+      this._pendingSenescenceLayer = false;
+      const freedNutrients = this._returnLitterNutrients(px, py, Math.min(0.8, litter));
+      if (!this._replaying) {
+        this._rebuildPlantLayer();
+        this.particleSystem?.emitPruneEffect?.(px, py, { cutSegments: Math.max(1, segCount) });
+      }
+      this._recomputeAggregateMetrics();
+      if (!this._replaying && this.metrics.tickCount > 0) {
+        this.recordEnvAction('u', Math.round(px), Math.round(py), spId);
+      }
+      return { uprooted: true, cutSegments: Math.max(1, segCount), freedNutrients };
+    }
+
+    _clearPlantBody(plant) {
+      plant.alive = false;
+      plant.growing = false;
+      plant.segments = [];
+      plant.apices = [];
+      plant.rootNodes = [];
+    }
+
+    _computePlantBiomass(plant) {
+      const segs = Array.isArray(plant.segments) ? plant.segments : [];
+      let litter = 0.04;
+      for (const s of segs) {
+        litter += (s.isRoot ? 0.003 : 0.005) * Math.max(1, s.width || 1);
+      }
+      return Math.min(0.8, litter);
+    }
+
+    _recyclePlantBiomass(plant) {
+      return this._returnLitterNutrients(plant.x, plant.y, this._computePlantBiomass(plant));
+    }
+
+    _hitsPlantAny(plant, x, y, r) {
+      const dx = (plant.x || 0) - x;
+      const dy = (plant.y || 0) - y;
+      if (dx * dx + dy * dy <= r * r) return true;
+      const segs = plant.segments || [];
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        const reach = r + (s.width || 0) * 0.5;
+        if (SimulationEngine._pointSegmentDistSq(x, y, s.x1, s.y1, s.x2, s.y2) <= reach * reach) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    _isBareStump(plant) {
+      const segs = plant.segments || [];
+      return segs.every((s) => s.isRoot || (s.x1 === plant.x && s.y1 === plant.y));
+    }
+
+    _isLeaflessMature(plant) {
+      if (plant.preset?.terminal !== 'leaf' || plant.growing) return false;
+      let hasLeafBearing = false;
+      for (const s of plant.segments || []) {
+        if (s.isRoot) continue;
+        const lb = s.leafBearing ?? (plant.speciesId === 'forest_pioneer' || s.depth >= 3 || s.isTerminal);
+        if (lb) {
+          hasLeafBearing = true;
+          if (!s.leafDetached) return false;
+        }
+      }
+      return hasLeafBearing;
+    }
+
+    _findLivingPlantNear(x, y, speciesId = '') {
+      let best = null;
+      let bestD2 = 36 * 36;
+      for (const p of this.plants) {
+        if (!p.alive) continue;
+        if (speciesId && p.speciesId !== speciesId) continue;
+        const d2 = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+        if (d2 <= bestD2) { bestD2 = d2; best = p; }
+      }
+      return best;
     }
 
     /** Indices of a plant's aerial segments within `r` px of (x, y), excluding the seed collar. */
@@ -768,12 +945,13 @@
         return;
       }
 
-      if (plant.energy >= 1.35) return;
+      const energyCap = plant.growing ? 1.35 : 0.95;
+      if (plant.energy >= energyCap) return;
 
       const cell = envGrid.cell;
       const nodes = Array.isArray(plant.rootNodes) ? plant.rootNodes : [];
       let totalTaken = 0;
-      const maxPerTick = 0.14;
+      const maxPerTick = plant.growing ? 0.14 : 0.12;
 
       // Basal root collar directly beneath seed.
       const baseCx = Math.floor(plant.x / cell);
@@ -931,6 +1109,9 @@
       const plant = this.lsystemEngine.createPlant(spawnX, spawnY, preset);
       plant.bornTick = this.metrics.tickCount;
       this.plants.push(plant);
+      const seedRec = { x: plant.x, y: plant.y, speciesId: plant.speciesId };
+      if (plant.bornTick > 0) seedRec.bornTick = plant.bornTick;
+      this._spawnedSeeds.push(seedRec);
       this._recomputeAggregateMetrics();
       if (!this._replaying && this.particleSystem) {
         // Biome-specific burst style (soil/bubbles/dust).
@@ -942,6 +1123,10 @@
     /** Resets the entire simulation for a given biome. */
     reset(biomeId) {
       this.plants = [];
+      this._spawnedSeeds = [];
+      this._pendingSenescenceOpacity = false;
+      this._pendingSenescenceLayer = false;
+      this._lastSenescenceRebuildTick = -1;
       this._accumulator = 0;
       this.metrics.tickCount = 0;
       this.metrics.lastTickStats = { proposed: 0, accepted: 0, rejected: 0 };
@@ -1083,7 +1268,10 @@
       if (!Array.isArray(ev) || ev.length < 2) return;
       const kind = ev[0];
       if (kind === 'p') {
-        this.pruneAt(ev[2], ev[3], ev[4]);
+        this.pruneAt(ev[2], ev[3], ev[4], ev[5] ? { uproot: true } : undefined);
+      } else if (kind === 'u') {
+        const target = this._findLivingPlantNear(ev[2], ev[3], ev[4] || '');
+        if (target) this.uprootPlant(target);
       } else if (kind === 'o') {
         const paint = Boolean(ev[4]);
         const r = ev[5] ?? 2;
@@ -1106,12 +1294,21 @@
     // Scene serialization (v1 contract)
     // ------------------------------------------------------------------
     exportScene() {
-      // Collect custom species definitions used by active plants (Option B
+      // Preserve exact plant sequence & bornTick so replay PRNG and shade timing match 1:1.
+      const seeds = this._spawnedSeeds.length > 0
+        ? this._spawnedSeeds.map((s) => ({ ...s }))
+        : this.plants.map((p) => {
+          const s = { x: p.x, y: p.y, speciesId: p.speciesId };
+          if (p.bornTick > 0) s.bornTick = p.bornTick;
+          return s;
+        });
+
+      // Collect custom species definitions used by spawned/active plants (Option B
       // round-trip). Deduplicated by speciesId.
       const customSpecies = [];
       const seenCustom = new Set();
-      for (const p of this.plants) {
-        const sp = p.speciesId;
+      for (const item of [...this.plants, ...seeds]) {
+        const sp = item.speciesId;
         if (!sp || seenCustom.has(sp)) continue;
         const preset = global.Ecosystems?.getSpecies?.(sp);
         if (preset && preset.isCustom) {
@@ -1120,13 +1317,6 @@
           customSpecies.push({ ...preset });
         }
       }
-
-      // Preserve exact plant sequence & bornTick so replay PRNG and shade timing match 1:1.
-      const seeds = this.plants.map((p) => {
-        const s = { x: p.x, y: p.y, speciesId: p.speciesId };
-        if (p.bornTick > 0) s.bornTick = p.bornTick;
-        return s;
-      });
 
       const hasMidEnvEdits = this._timeline.some(
         (e) => e[0] === 'o' || e[0] === 'f' || e[0] === 'l' || e[0] === 'c' || e[0] === 'w'
@@ -1242,6 +1432,12 @@
         }
         applyScheduledAt(targetTicks);
 
+        if (this._pendingSenescenceOpacity) {
+          this.rebuildCanopyOpacity();
+          this.envGrid.recomputeLight();
+          this._pendingSenescenceOpacity = false;
+        }
+        this._pendingSenescenceLayer = false;
         this._rebuildPlantLayer();
         this._recomputeAggregateMetrics();
         this._timeline = events.map((e) => e.slice());
@@ -1254,7 +1450,7 @@
       }
     }
 
-    /** True when any living leaf-bearing plant still has attached leaves that can senesce. */
+    /** True when any living leaf-bearing plant still has foliage lifecycle transitions (aging, regrowth, or decomposition). */
     _hasPendingSenescence() {
       for (const p of this.plants) {
         if (!p.alive || typeof p.advanceSenescence !== 'function') continue;
@@ -1262,7 +1458,7 @@
         for (const s of p.segments) {
           const leafBearing = s.leafBearing ??
             (p.speciesId === 'forest_pioneer' || s.depth >= 3 || s.isTerminal);
-          if (!s.isRoot && leafBearing && !s.leafDetached) return true;
+          if (!s.isRoot && (leafBearing || !p.segments.some((x) => !x.isRoot && x.leafBearing))) return true;
         }
       }
       return false;

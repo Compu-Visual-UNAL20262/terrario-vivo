@@ -532,12 +532,16 @@
           const sway = Math.sin(phase) * (1.2 + magnitude * 5.2);
           const x = segment.x2 + (vx / magnitude) * sway;
           const y = segment.y2 + (vy / magnitude) * sway;
+          const segStage = !coral && segment.leafSenescenceStage > 0
+            ? Math.max(0, Math.min(1, segment.leafSenescenceStage / 3))
+            : 0;
+          const swayColor = segStage > 0 ? this._lerpHex(color, '#b45309', segStage) : color;
           push();
           translate(x, y);
           rotate(Math.sin(phase + 0.6) * (0.12 + magnitude * 0.28));
           stroke(strokeColor);
           strokeWeight(1);
-          fill(color);
+          fill(swayColor);
           if (coral) circle(0, 0, 4.5 + magnitude * 2);
           else ellipse(0, 0, 7 + magnitude * 3, 3.8 + magnitude);
           pop();

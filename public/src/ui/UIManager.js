@@ -263,7 +263,7 @@
         [CONFIG.TOOLS.OBSTACLE, '🪨 Roca', '2', 'Pintar rocas que bloquean luz y anclan líquenes/corales [2]', 'danger'],
         [CONFIG.TOOLS.FERTILIZER, '💧 Abono', '3', 'Enriquecer nutrientes del suelo, arena o agua [3]', ''],
         [CONFIG.TOOLS.VECTOR, '🧭 Vector', '4', 'Arrastrar en el canvas para girar el sol o la corriente marina [4]', ''],
-        [CONFIG.TOOLS.PRUNE, '✂️ Podar', '5', 'Cortar ramas con el pincel [5] o [P]', 'danger']
+        [CONFIG.TOOLS.PRUNE, '✂️ Podar', '5', 'Cortar ramas [5/P] · Shift, clic derecho o segundo corte en tocón para arrancar raíz', 'danger']
       ];
       this.refs.quickToolButtons = {};
       quickTools.forEach(([tool, label, keyHint, tip, variant]) => {
@@ -984,7 +984,28 @@
       const card = document.createElement('div');
       card.className = 'plant-inspector-card';
       this.refs.plantInspector = card;
-      wrap.append(btn, card);
+      const uprootBtn = document.createElement('button');
+      uprootBtn.type = 'button';
+      uprootBtn.className = 'hud-btn danger';
+      uprootBtn.textContent = '🪓 Arrancar planta y raíces';
+      uprootBtn.title = 'Elimina esta planta por completo (incluyendo tocón y raíces) y devuelve nutrientes al suelo';
+      uprootBtn.style.marginTop = '6px';
+      uprootBtn.style.width = '100%';
+      uprootBtn.style.display = 'none';
+      uprootBtn.addEventListener('click', () => {
+        const selectedId = this.appState.selectedPlantId;
+        const target = (this.simEngine.plants || []).find((p) =>
+          p.alive && p.id != null && String(p.id) === String(selectedId));
+        if (!target || typeof this.simEngine.uprootPlant !== 'function') return;
+        const res = this.simEngine.uprootPlant(target);
+        if (res && res.uprooted) {
+          this.appState.selectedPlantId = null;
+          this._refreshPlantInspector();
+          this.showToast(`🪓 Planta arrancada (+${res.freedNutrients.toFixed(2)} nutrientes al suelo)`, 'positive');
+        }
+      });
+      this.refs.inspectorUprootBtn = uprootBtn;
+      wrap.append(btn, card, uprootBtn);
       return wrap;
     }
 
@@ -1034,25 +1055,49 @@
       }
       const selectedId = this.appState.selectedPlantId;
       const plant = (this.simEngine.plants || []).find((p) =>
-        p.id != null && String(p.id) === String(selectedId));
+        p.alive && p.id != null && String(p.id) === String(selectedId));
+      if (this.refs.inspectorUprootBtn) {
+        this.refs.inspectorUprootBtn.style.display = plant ? '' : 'none';
+      }
       if (!plant) {
         card.textContent = 'Selecciona una planta con el modo de inspección.';
         return;
       }
-      const shootSegments = (plant.segments || []).filter((s) => !s.isRoot).length;
-      const rootSegments = (plant.segments || []).filter((s) => s.isRoot).length;
+      const segs = plant.segments || [];
+      const shootSegments = segs.filter((s) => !s.isRoot).length;
+      const rootSegments = segs.filter((s) => s.isRoot).length;
       const ratio = rootSegments ? (shootSegments / rootSegments).toFixed(2) : '—';
       const apices = plant.apices || [];
       const active = apices.filter((a) => a.state === 'ACTIVE').length;
       const dormant = apices.filter((a) => a.state === 'DORMANT').length;
       const inhibited = apices.filter((a) => a.state === 'INHIBITED' || a.auxinSuppressed).length;
-      const trace = (plant.segments || []).slice(-6).map((s) =>
+      let leafTotal = 0;
+      let leafAttached = 0;
+      if (plant.preset?.terminal === 'leaf') {
+        for (const s of segs) {
+          if (s.isRoot) continue;
+          const lb = s.leafBearing ?? (plant.speciesId === 'forest_pioneer' || s.depth >= 3 || s.isTerminal);
+          if (lb) {
+            leafTotal += 1;
+            if (!s.leafDetached) leafAttached += 1;
+          }
+        }
+      }
+      const phase = plant.growing
+        ? (active > 0 ? 'Creciendo' : 'Latente')
+        : (leafTotal > 0 && leafAttached === 0 ? 'Sin hojas (reposo / riesgo)' : 'Madura');
+      const foliageLine = leafTotal > 0
+        ? `<div>Follaje: ${leafAttached} / ${leafTotal} hojas (ciclos: ${plant._totalLeafCycles || 0})</div>`
+        : '';
+      const trace = segs.slice(-6).map((s) =>
         s.isRoot ? 'R' : 'F').join(' ');
       card.innerHTML =
         `<b>${plant.preset?.label || plant.speciesId || 'Planta'}</b>` +
+        `<div>Estado: ${phase}</div>` +
         `<div>Edad: ${Math.max(0, this.simEngine.metrics.tickCount - (plant.bornTick || 0))} ticks</div>` +
         `<div>Raíz / tallo: ${ratio}</div>` +
         `<div>Energía: ${(plant.energy || 0).toFixed(2)} / 1.60</div>` +
+        foliageLine +
         `<div>Brotes (activos / dormantes / auxina): ${active} / ${dormant} / ${inhibited}</div>` +
         `<div>Traza: ${trace || '—'}</div>`;
     }
@@ -1412,7 +1457,7 @@
         [CONFIG.TOOLS.OBSTACLE, '🪨 Obstáculo', 'danger', 'Pintar rocas que proyectan sombra [2]'],
         [CONFIG.TOOLS.FERTILIZER, '💧 Fertilizar', '', 'Añadir nutrientes al sustrato o agua [3]'],
         [CONFIG.TOOLS.VECTOR, '🧭 Vector', '', 'Arrastrar para orientar el sol o la corriente [4]'],
-        [CONFIG.TOOLS.PRUNE, '✂️ Podar', 'danger', 'Cortar ramas del dosel [5 / P]']
+        [CONFIG.TOOLS.PRUNE, '✂️ Podar', 'danger', 'Cortar ramas del dosel [5/P] · Shift, clic derecho o segundo corte en tocón para arrancar raíz']
       ];
       this.refs.toolButtons = {};
       tools.forEach(([tool, label, variant, tip]) => {

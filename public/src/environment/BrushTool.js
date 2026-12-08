@@ -66,7 +66,9 @@
         // Cut again only after moving half a radius (bounds layer rebuilds per drag).
         const p = this._lastPrunePt;
         const minStep = CONFIG.PRUNE_RADIUS_PX * 0.5;
-        if (!p || Math.hypot(x - p.x, y - p.y) >= minStep) this.apply(x, y, opts);
+        if (!p || Math.hypot(x - p.x, y - p.y) >= minStep) {
+          this.apply(x, y, { ...opts, erase: this._dragErase || this._isErase(opts) });
+        }
       }
     }
 
@@ -147,7 +149,10 @@
 
         case CONFIG.TOOLS.PRUNE: {
           this._lastPrunePt = { x, y };
-          const res = this.simEngine.pruneAt?.(x, y, CONFIG.PRUNE_RADIUS_PX) || null;
+          const uproot = this._isErase(opts) || this._dragErase;
+          const res = uproot
+            ? (this.simEngine.pruneAt?.(x, y, CONFIG.PRUNE_RADIUS_PX, { uproot: true }) || null)
+            : (this.simEngine.pruneAt?.(x, y, CONFIG.PRUNE_RADIUS_PX) || null);
           this.lastPruneResult = res;
           // Optional particle hook (Ariadna): falling leaves / sparks on cuts.
           if (res && res.cutSegments > 0) this.particles?.emitPruneEffect?.(x, y, res);
@@ -261,7 +266,7 @@
         }
 
         case CONFIG.TOOLS.PRUNE:
-          this._drawPruneReticle(x, y);
+          this._drawPruneReticle(x, y, this._isErase(opts) || (this.isDown && this._dragErase));
           break;
 
         case CONFIG.TOOLS.FERTILIZER: {
@@ -284,11 +289,16 @@
       pop();
     }
 
-    /** Scissor reticle for PRUNE: cut-radius ring, crosshair and open blades. */
-    _drawPruneReticle(x, y) {
+    /** Scissor reticle for PRUNE: cut-radius ring, crosshair and open blades (or red X when uprooting). */
+    _drawPruneReticle(x, y, uproot = false) {
       const r = CONFIG.PRUNE_RADIUS_PX;
-      noFill();
-      stroke(26, 26, 26);
+      if (uproot) {
+        fill(225, 29, 72, 48);
+        stroke(225, 29, 72);
+      } else {
+        noFill();
+        stroke(26, 26, 26);
+      }
       strokeWeight(2);
       circle(x, y, r * 2);
       stroke(225, 29, 72);
@@ -297,15 +307,27 @@
       line(x + r - 5, y, x + r + 4, y);
       line(x, y - r - 4, x, y - r + 5);
       line(x, y + r - 5, x, y + r + 4);
-      // Open scissor blades crossing at the cut point.
-      stroke(26, 26, 26);
-      strokeWeight(2.5);
-      line(x - 7, y - 9, x + 6, y + 5);
-      line(x + 7, y - 9, x - 6, y + 5);
-      fill(250, 204, 21);
-      strokeWeight(1.5);
-      circle(x - 7, y + 8, 6);
-      circle(x + 7, y + 8, 6);
+      if (uproot) {
+        // Bold crimson X indicating whole-plant + root uprooting.
+        stroke(26, 26, 26);
+        strokeWeight(4);
+        line(x - 7, y - 7, x + 7, y + 7);
+        line(x + 7, y - 7, x - 7, y + 7);
+        stroke(225, 29, 72);
+        strokeWeight(2);
+        line(x - 7, y - 7, x + 7, y + 7);
+        line(x + 7, y - 7, x - 7, y + 7);
+      } else {
+        // Open scissor blades crossing at the cut point.
+        stroke(26, 26, 26);
+        strokeWeight(2.5);
+        line(x - 7, y - 9, x + 6, y + 5);
+        line(x + 7, y - 9, x - 6, y + 5);
+        fill(250, 204, 21);
+        strokeWeight(1.5);
+        circle(x - 7, y + 8, 6);
+        circle(x + 7, y + 8, 6);
+      }
     }
 
     /** Seed landing guide: dashed vertical drop line + surface anchor marker. */
