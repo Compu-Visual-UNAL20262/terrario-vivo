@@ -53,7 +53,7 @@ terrario-vivo/
 │       │   └── SimulationEngine.js       # @owner Ángel   | v3.2+REPLAY            | 6-step tick loop + _pumpRootNutrients + canopy shade + chronological replay
 │       ├── environment/
 │       │   ├── EnvironmentGrid.js        # @owner Deivid  | v3.2+COMPACT           | 144x60 diffusion, ray-marching light, _decorScaleX(), baseline-diff rect export
-│       │   └── BrushTool.js              # @owner Deivid  | v3.2 IMPLEMENTED       | SEED (click-deduped), OBSTACLE (+ eraser), FERTILIZER, VECTOR, PRUNE & cursors
+│       │   └── BrushTool.js              # @owner Deivid  | v3.2 IMPLEMENTED       | SEED (click-deduped), OBSTACLE (+ eraser), VECTOR, PRUNE & cursors
 │       ├── lsystem/
 │       │   ├── Ecosystems.js             # @owner Nicolas | v3.2 IMPLEMENTED       | Pure-JSON catalog (3 biomes x 2 species) + customRegistry
 │       │   ├── LSystemEngine.js          # @owner Nicolas | v3.2 IMPLEMENTED       | Symbol-stream Open L-System ({F,X,+,-,[,],&}), per-engine PRNG & dormancy
@@ -127,7 +127,7 @@ flowchart TD
     subgraph FrameLoop["draw() Strict Render Order"]
         F1["1. simEngine.update(dt) & particleSystem.update(dt)"]
         F2["2. envGrid.drawTerrain()"]
-        F3["3. envGrid.drawHeatmap() (if showHeatmap)"]
+        F3["3. envGrid.drawShadowMap() (if showShadowMap)"]
         F4["4. simEngine.draw() → turtleRenderer.drawAll(plants)"]
         F5["5. particleSystem.draw()"]
         F6["6. brushTool.drawCursor(mouseX, mouseY)"]
@@ -143,9 +143,9 @@ flowchart TD
   - Fixed-step timing: `TICK_INTERVAL_SECONDS = 0.25`, `MAX_CATCH_UP_TICKS_PER_FRAME = 2`, `GRAVITY_X = 0.0`, `GRAVITY_Y = 1.0`.
   - Diurnal & interaction tuning: `DIURNAL = { DAY_SECONDS: 60, ANGLE_QUANTUM_DEG: 2, NIGHT_LIGHT_FLOOR: 0.35 }`, `CANOPY_RADIUS_CELLS = 2`, `PRUNE_RADIUS_PX = 18`.
   - Hard safety limits: `MAX_PLANTS = 50`, `MAX_MODULES_PER_PLANT = 1500`, `MAX_BRANCH_DEPTH = 8`, `MAX_ROOT_DEPTH = 4`, `MAX_SEGMENTS_PER_TICK = 100`, `MAX_PLANT_AGE = 180`, `MAX_PARTICLES = 300`.
-  - Enums: `BIOMES` (`FOREST`, `CORAL_REEF`, `ARID_CAVE`), `TOOLS` (`SEED`, `OBSTACLE`, `FERTILIZER`, `VECTOR`, `PRUNE`), `SUBSTRATES` (`AIR`, `WATER`, `SOIL`, `SAND`, `ROCK`, `REEF`).
+  - Enums: `BIOMES` (`FOREST`, `CORAL_REEF`, `ARID_CAVE`), `TOOLS` (`SEED`, `OBSTACLE`, `VECTOR`, `PRUNE`), `SUBSTRATES` (`AIR`, `WATER`, `SOIL`, `SAND`, `ROCK`, `REEF`).
 - **Reactive `AppState` (`public/src/ui/AppState.js`):**
-  - Validated properties: `activeBiomeId` (default `'FOREST'`, resets `activeSpeciesId` to biome's first species), `activeSpeciesId` (default `'forest_pioneer'`), `activeTool` (default `'SEED'`), `isPaused` (`false`), `showHeatmap` (`false`), `growthSpeed` (`[0.25, 2.0]`, default `1.0`), `tropismStrength` (`[0.0, 1.0]`, default `0.5`), `nutrientAvailability` (`[0.0, 1.0]`, default `0.7`), `diurnalEnabled` (default `false`), `solarTime` (wraps into `[0, 1)`, default `0.25`; `0` sunrise, `0.25` noon, `0.5` sunset, `0.75` midnight), `diurnalSpeed` (`[0.25, 4.0]`, default `1.0`).
+  - Validated properties: `activeBiomeId` (default `'FOREST'`, resets `activeSpeciesId` to biome's first species), `activeSpeciesId` (default `'forest_pioneer'`), `activeTool` (default `'SEED'`), `isPaused` (`false`), `showShadowMap` (`false`), `growthSpeed` (`[0.25, 2.0]`, default `1.0`), `tropismStrength` (`[0.0, 1.0]`, default `0.5`), `nutrientAvailability` (`[0.0, 1.0]`, default `0.7`, internal simulation parameter), `diurnalEnabled` (default `false`), `solarTime` (wraps into `[0, 1)`, default `0.25`; `0` sunrise, `0.25` noon, `0.5` sunset, `0.75` midnight), `diurnalSpeed` (`[0.25, 4.0]`, default `1.0`).
   - Pub/sub: `subscribe(fn)` registers `(state, changedKey) => void` and returns an unsubscribe function.
 
 ---
@@ -303,7 +303,7 @@ where $\operatorname{normAngle}(\phi) \in (-\pi, \pi]$.
     $$O_{\text{up}} = (1 - f)\,O(x_0, y-1) + f\,O(x_0 + 1, y-1)$$
     $$L(x, y) = \begin{cases} 0 & \text{if obstacle} \\ 0.6 \cdot L_{\text{in}} \cdot (1 - \min(1, O_{\text{up}})) & \text{if anchorable substrate} \\ L_{\text{in}} \cdot (1 - \min(1, O_{\text{up}})) & \text{otherwise} \end{cases}$$
 - **Deterministic Pixel-Art Terrain & Stepped Gradient Backdrops (`_cellHash`, `_drawGradientBands`):**
-  - `EnvironmentGrid._cellHash(cx, cy, salt)` computes a pure 32-bit integer avalanche hash returning $[0, 1)$ without ever calling `Math.random()`. All 3 biomes render via `20`-step gradient bands (`_drawGradientBands`), parallax horizon/canyon silhouettes, grass tufts, drifting clouds / marine current streaks, cave stalactites, subtle ambient shadow veils (`_drawAmbientShadows`), and high-contrast fertilizer cues (`_drawFertilizerPockets`).
+  - `EnvironmentGrid._cellHash(cx, cy, salt)` computes a pure 32-bit integer avalanche hash returning $[0, 1)$ without ever calling `Math.random()`. All 3 biomes render via `20`-step gradient bands (`_drawGradientBands`), parallax horizon/canyon silhouettes, grass tufts, drifting clouds / marine current streaks, cave stalactites, and subtle ambient shadow veils (`_drawAmbientShadows`).
 
 ### 4.4 Solar Angle, Diurnal Cycle, Wind, Canopy Density & Pruning (Ángel P0 Contracts)
 

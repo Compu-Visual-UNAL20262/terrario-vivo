@@ -2,11 +2,10 @@
 // BrushTool — translates pointer input into world manipulation actions.
 // Classic script: exposes `window.BrushTool`.
 //
-// The 5 active brush tools:
+// The 4 active brush tools:
 //   SEED       -> simEngine.spawnPlant(x, y, appState.activeSpeciesId)
 //   OBSTACLE   -> circular anchorable rocks; with `erase` (Shift / right click /
 //                 brushTool.eraseMode) removes rocks instead; recomputes shadows
-//   FERTILIZER -> increases nutrients with soft radial falloff on valid substrates
 //   VECTOR     -> drag gesture: rotates sun (FOREST/ARID_CAVE) or marine current
 //                 (CORAL_REEF); draws vector arrow and corner HUD indicator
 //   PRUNE      -> simEngine.pruneAt(x, y, CONFIG.PRUNE_RADIUS_PX); drag cuts continuously
@@ -60,7 +59,7 @@
       if (!this.isDown) return;
       const tool = this.appState.activeTool;
       // SEED and VECTOR do not paint continuously while dragging.
-      if (tool === CONFIG.TOOLS.OBSTACLE || tool === CONFIG.TOOLS.FERTILIZER) {
+      if (tool === CONFIG.TOOLS.OBSTACLE) {
         this.apply(x, y, { ...opts, erase: this._dragErase || this._isErase(opts) });
       } else if (tool === CONFIG.TOOLS.PRUNE) {
         // Cut again only after moving half a radius (bounds layer rebuilds per drag).
@@ -125,19 +124,6 @@
           break;
         }
 
-        case CONFIG.TOOLS.FERTILIZER:
-          this.simEngine.prepareEnvAction?.();
-          if (typeof this.envGrid.applyFertilizerCircle === 'function') {
-            this.envGrid.applyFertilizerCircle(cx, cy, this.radius);
-          } else {
-            this._forEachSoftRadius(cx, cy, (ix, iy, falloff) => {
-              if (this._isFertilizable(ix, iy)) this.envGrid.addNutrients(ix, iy, 0.3 * falloff);
-            });
-          }
-          this.simEngine.recordEnvAction?.('f', cx, cy, this.radius);
-          if (this.particles) this.particles.emitBrushEffect(x, y, tool);
-          break;
-
         case CONFIG.TOOLS.VECTOR:
           // Vector drag is applied on pointer release. No-op here.
           break;
@@ -194,33 +180,11 @@
       }
     }
 
-    /** Returns true if the cell accepts fertilizer (SOIL, SAND, or WATER, non-rock). */
-    _isFertilizable(cx, cy) {
-      if (!this.envGrid.inBounds(cx, cy)) return false;
-      const c = this.envGrid.cells[cy * this.envGrid.cols + cx];
-      if (!c || c.isObstacle) return false;
-      const S = CONFIG.SUBSTRATES;
-      return c.substrateType === S.SOIL || c.substrateType === S.SAND || c.substrateType === S.WATER;
-    }
-
     _forEachInRadius(cx, cy, fn) {
       const r = this.radius;
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (dx * dx + dy * dy <= r * r + 1) fn(cx + dx, cy + dy);
-        }
-      }
-    }
-
-    /** Iterates over a circular radius with linear falloff (1.0 center -> 0 edge). */
-    _forEachSoftRadius(cx, cy, fn) {
-      const r = this.radius;
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          const d = Math.hypot(dx, dy);
-          if (d > r + 0.5) continue;
-          const falloff = Math.max(0, 1 - d / (r + 1));
-          fn(cx + dx, cy + dy, falloff);
         }
       }
     }
@@ -260,15 +224,6 @@
         case CONFIG.TOOLS.PRUNE:
           this._drawPruneReticle(x, y);
           break;
-
-        case CONFIG.TOOLS.FERTILIZER: {
-          const d = cell * (this.radius * 2 + 1);
-          stroke(26, 26, 26);
-          strokeWeight(2);
-          fill(74, 222, 128, 90); // translucent green preview
-          circle(x, y, d);
-          break;
-        }
 
         case CONFIG.TOOLS.VECTOR:
           this._drawVectorGuide(x, y);

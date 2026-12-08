@@ -156,7 +156,7 @@ function draw() {
   // Strict render order
   background(230, 244, 252); // light sky backdrop matching theme (~#e6f4fc)
   envGrid.drawTerrain();                       // 1. terrain
-  if (appState.showHeatmap) envGrid.drawHeatmap(); // 2. optional heatmap
+  if (appState.showShadowMap) envGrid.drawShadowMap(); // 2. optional shadow map
   simEngine.draw();                            // 3. plants (cached buffer)
   particleSystem.draw();                       // 4. particles
 
@@ -350,7 +350,7 @@ function _setupPixelHud() {
     if (firstTool && firstTool.parentNode && firstTool.parentNode.classList) {
       firstTool.parentNode.classList.add('qb-hotbar');
     }
-    if (refs.quickHeatmapBtn) refs.quickHeatmapBtn.classList.add('qb-heatmap');
+    if (refs.quickShadowMapBtn) refs.quickShadowMapBtn.classList.add('qb-shadow-map');
 
     // 2. Experiments + fullscreen move into a card at the end of the side panel.
     const hud = document.getElementById('hud-root');

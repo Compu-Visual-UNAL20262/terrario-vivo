@@ -8,9 +8,9 @@
 //   - AI Species Lab button and modal (Option B)
 //   - Live L-System Grammar Inspector + per-tick telemetry badges
 //   - Prebuilt ecological experiments
-//   - 5 brush tool buttons (SEED, OBSTACLE, FERTILIZER, VECTOR, PRUNE)
-//   - Simulation playback controls (Play/Pause, Step, Reset) + Heatmap toggle
-//   - AppState parameter sliders (growthSpeed, tropismStrength, nutrientAvailability)
+//   - 4 brush tool buttons (SEED, OBSTACLE, VECTOR, PRUNE)
+//   - Simulation playback controls (Play/Pause, Step, Reset) + shadow-map toggle
+//   - AppState parameter sliders (growthSpeed, tropismStrength)
 //   - Live metrics panel + real-time Cell Probe
 //   - Community Gallery & Scene Export/Share controls (when GALLERY_ENABLED)
 //
@@ -44,8 +44,7 @@
 
       const SLIDER_TOOLTIPS = {
         growthSpeed: 'Ajusta el ritmo biológico de ticks por segundo sin alterar las reglas ecológicas.',
-        tropismStrength: 'Controla cuánto curvan tallos, corales y raíces hacia la luz, corriente o abono.',
-        nutrientAvailability: 'Define la regeneración natural de nutrientes en suelo, arena y agua marina.'
+        tropismStrength: 'Controla cuánto curvan tallos, corales y raíces hacia la luz o corriente.'
       };
 
       const secSpecies = this._section('🌱 Terrario Vivo', [
@@ -56,8 +55,7 @@
 
       const secParams = this._section('🎚️ Parámetros', [
         this._slider('growthSpeed', 'Velocidad', 0.25, 2.0, 0.05, SLIDER_TOOLTIPS.growthSpeed),
-        this._slider('tropismStrength', 'Tropismo', 0.0, 1.0, 0.05, SLIDER_TOOLTIPS.tropismStrength),
-        this._slider('nutrientAvailability', 'Nutrientes', 0.0, 1.0, 0.05, SLIDER_TOOLTIPS.nutrientAvailability)
+        this._slider('tropismStrength', 'Tropismo', 0.0, 1.0, 0.05, SLIDER_TOOLTIPS.tropismStrength)
       ], 'control');
 
       const secMetrics = this._section('📊 Métricas', [
@@ -79,7 +77,7 @@
 
       const secSim = this._section('⏯️ Simulación', [
         this._simControls(),
-        this._heatmapToggle()
+        this._shadowMapToggle()
       ], 'grammar');
 
       [secSpecies, secParams, secMetrics, secGrammar, secExperiments, secTools, secSim].forEach((s) => {
@@ -105,7 +103,7 @@
         }
         if (key === 'activeSpeciesId') { this._syncSpeciesSelect(); this._refreshGrammar(); }
         if (key === 'activeTool') this._syncToolButtons();
-        if (key === 'showHeatmap') this._syncHeatmapControls();
+        if (key === 'showShadowMap') this._syncShadowMapControls();
         if (key === 'isPaused') this._syncPlayButtons();
         if (this.refs.sliders && this.refs.sliders[key] && typeof this.refs.sliders[key]._syncVal === 'function') {
           this.refs.sliders[key]._syncVal();
@@ -116,7 +114,7 @@
       this.switchHudTab('control');
       this._refreshSpeciesOptions();
       this._syncToolButtons();
-      this._syncHeatmapControls();
+      this._syncShadowMapControls();
       this._syncPlayButtons();
       this._refreshGrammar();
       this.refreshAiAvailability();
@@ -211,15 +209,14 @@
       });
       simGrp.append(qPlay, qStep, qReset);
 
-      // 2. Brush selector group (keys 1-5)
+      // 2. Brush selector group (keys 1-4)
       const toolGrp = document.createElement('div');
       toolGrp.className = 'qb-group';
       const quickTools = [
         [CONFIG.TOOLS.SEED, '🌰 Semilla', '1', 'Plantar semilla de la especie activa [1]', 'positive'],
         [CONFIG.TOOLS.OBSTACLE, '🪨 Roca', '2', 'Pintar rocas que bloquean luz y anclan líquenes/corales [2]', 'danger'],
-        [CONFIG.TOOLS.FERTILIZER, '💧 Abono', '3', 'Enriquecer nutrientes del suelo, arena o agua [3]', ''],
-        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '4', 'Arrastrar en el canvas para girar el sol o la corriente marina [4]', ''],
-        [CONFIG.TOOLS.PRUNE, '✂️ Podar', '5', 'Podar una rama o parte de la corona al hacer clic o arrastrar [5]', 'danger']
+        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '3', 'Arrastrar en el canvas para girar el sol o la corriente marina [3]', ''],
+        [CONFIG.TOOLS.PRUNE, '✂️ Podar', '4', 'Podar una rama o parte de la corona al hacer clic o arrastrar [4]', 'danger']
       ];
       this.refs.quickToolButtons = {};
       quickTools.forEach(([tool, label, keyHint, tip, variant]) => {
@@ -234,16 +231,16 @@
         toolGrp.appendChild(b);
       });
 
-      // 3. Heatmap toggle [H]
-      const hmBtn = document.createElement('button');
-      hmBtn.type = 'button';
-      hmBtn.className = 'hud-btn qb-btn';
-      hmBtn.innerHTML = '🗺️ Heatmap <kbd>H</kbd>';
-      hmBtn.title = 'Mostrar u ocultar mapa de nutrientes y sombra [H]';
-      hmBtn.addEventListener('click', () => {
-        this.appState.showHeatmap = !this.appState.showHeatmap;
+      // 3. Shadow-map toggle [H]
+      const shadowBtn = document.createElement('button');
+      shadowBtn.type = 'button';
+      shadowBtn.className = 'hud-btn qb-btn';
+      shadowBtn.innerHTML = '🌘 Sombras <kbd>H</kbd>';
+      shadowBtn.title = 'Mostrar u ocultar el mapa de sombras [H]';
+      shadowBtn.addEventListener('click', () => {
+        this.appState.showShadowMap = !this.appState.showShadowMap;
       });
-      this.refs.quickHeatmapBtn = hmBtn;
+      this.refs.quickShadowMapBtn = shadowBtn;
 
       // 4. 1-click Ecological Experiments
       const expGrp = document.createElement('div');
@@ -264,7 +261,7 @@
         expGrp.appendChild(b);
       });
 
-      bar.append(simGrp, toolGrp, hmBtn, expGrp);
+      bar.append(simGrp, toolGrp, shadowBtn, expGrp);
 
       // Mount directly inside #app-layout (grid-area: dock) when available.
       const layout = document.getElementById('app-layout');
@@ -321,7 +318,7 @@
 
     /**
      * Global keyboard shortcut handler (ignored while typing inside form controls):
-     *   Space -> Play/Pause | 1-5 / P -> Brushes | H -> Heatmap | R -> Reset | Esc -> Close modals.
+     *   Space -> Play/Pause | 1-4 / P -> Brushes | H -> Shadow map | R -> Reset | Esc -> Close modals.
      */
     handleKeyDown(e) {
       if (!e) return;
@@ -353,14 +350,12 @@
       } else if (key === '2') {
         this.appState.activeTool = CONFIG.TOOLS.OBSTACLE;
       } else if (key === '3') {
-        this.appState.activeTool = CONFIG.TOOLS.FERTILIZER;
-      } else if (key === '4') {
         this.appState.activeTool = CONFIG.TOOLS.VECTOR;
-      } else if (key === '5' || key.toLowerCase() === 'p') {
+      } else if (key === '4' || key.toLowerCase() === 'p') {
         this.appState.activeTool = CONFIG.TOOLS.PRUNE;
       } else if (key === 'h' || key === 'H') {
-        this.appState.showHeatmap = !this.appState.showHeatmap;
-        this.showToast(this.appState.showHeatmap ? '🗺️ Heatmap activado' : '🗺️ Heatmap oculto', 'info');
+        this.appState.showShadowMap = !this.appState.showShadowMap;
+        this.showToast(this.appState.showShadowMap ? '🌘 Mapa de sombras activado' : '🌘 Mapa de sombras oculto', 'info');
       } else if (key === 'r' || key === 'R') {
         this.simEngine.reset(this.appState.activeBiomeId);
         this.showToast('🔄 Bioma reiniciado', 'info');
@@ -657,7 +652,7 @@
       wrap.className = 'hud-probe';
       const title = document.createElement('div');
       title.className = 'probe-title';
-      title.textContent = '🔎 Sonda de Celda';
+      title.textContent = '🔎 Sonda ambiental';
       const body = document.createElement('div');
       body.className = 'probe-body';
       body.textContent = 'Mueve el cursor sobre el canvas';
@@ -685,12 +680,10 @@
         return;
       }
       const light = Math.round(Math.max(0, Math.min(1, cell.light)) * 100);
-      const nutrients = Math.round(Math.max(0, Math.min(1, cell.nutrients)) * 100);
       const substrate = cell.isObstacle ? 'ROCK' : cell.substrateType;
       host.innerHTML =
         `<div class="probe-row"><span>Sustrato</span><b>${substrate}</b></div>` +
-        `<div class="probe-row"><span>Luz</span><b>${light}%</b></div>` +
-        `<div class="probe-row"><span>Nutrientes</span><b>${nutrients}%</b></div>`;
+        `<div class="probe-row"><span>Luz</span><b>${light}%</b></div>`;
     }
 
     // --- Live L-System Grammar Inspector ---
@@ -778,8 +771,8 @@
           'Ramas hijas creadas al ejecutar bloques [ ] de la gramática.') +
         badge('g-shade', 'Dormantes (sombra)', stats.dormantShade,
           'Ápices en pausa reversible por poca luz (< minLight); gira el sol con Vector [4] para despertarlos.') +
-        badge('g-coral', 'Sin nutrientes', stats.dormantNutrients,
-          'Ápices en pausa por falta de energía; aplica Abono [3] sobre el sustrato para reactivarlos.') +
+        badge('g-coral', 'Energía baja', stats.dormantNutrients,
+          'Ápices en pausa reversible cuando la reserva de energía es insuficiente.') +
         badge('g-coral', 'Bloqueados', stats.blocked,
           'Brotes detenidos al chocar contra una roca, borde del canvas o sustrato incompatible.');
     }
@@ -794,7 +787,7 @@
       const hints = {
         canopy_competition: 'Experimento cargado: gira el sol con Vector [4] para despertar los helechos',
         reef_current: 'Experimento cargado: arrastra Vector [4] en el agua para orientar los corales',
-        arid_oasis: 'Experimento cargado: pulsa [H] Heatmap para ver las raíces buscando el abono'
+        arid_oasis: 'Experimento cargado: observa cómo las raíces exploran el sustrato'
       };
       this.showToast('🧪 ' + (hints[exp.id] || exp.label), 'positive');
     }
@@ -820,9 +813,8 @@
       const tools = [
         [CONFIG.TOOLS.SEED, '🌰 Semilla', 'positive', 'Plantar semilla de la especie activa [1]'],
         [CONFIG.TOOLS.OBSTACLE, '🪨 Obstáculo', 'danger', 'Pintar rocas que proyectan sombra [2]'],
-        [CONFIG.TOOLS.FERTILIZER, '💧 Fertilizar', '', 'Añadir nutrientes al sustrato o agua [3]'],
-        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '', 'Arrastrar para orientar el sol o la corriente [4]'],
-        [CONFIG.TOOLS.PRUNE, '✂️ Podar', 'danger', 'Eliminar una rama o la corona seleccionada [5 / P]']
+        [CONFIG.TOOLS.VECTOR, '🧭 Vector', '', 'Arrastrar para orientar el sol o la corriente [3]'],
+        [CONFIG.TOOLS.PRUNE, '✂️ Podar', 'danger', 'Eliminar una rama o la corona seleccionada [4 / P]']
       ];
       this.refs.toolButtons = {};
       tools.forEach(([tool, label, variant, tip]) => {
@@ -854,10 +846,10 @@
       if (this.refs.quickPlayBtn) this.refs.quickPlayBtn.textContent = txt;
     }
 
-    _syncHeatmapControls() {
-      const on = Boolean(this.appState.showHeatmap);
-      if (this.refs.heatmapCheckbox) this.refs.heatmapCheckbox.checked = on;
-      if (this.refs.quickHeatmapBtn) this.refs.quickHeatmapBtn.classList.toggle('active', on);
+    _syncShadowMapControls() {
+      const on = Boolean(this.appState.showShadowMap);
+      if (this.refs.shadowMapCheckbox) this.refs.shadowMapCheckbox.checked = on;
+      if (this.refs.quickShadowMapBtn) this.refs.quickShadowMapBtn.classList.toggle('active', on);
     }
 
     _simControls() {
@@ -893,17 +885,17 @@
       return wrap;
     }
 
-    _heatmapToggle() {
+    _shadowMapToggle() {
       const wrap = document.createElement('label');
       wrap.className = 'hud-check';
-      wrap.title = 'Muestra concentración de nutrientes (magenta) y zonas de sombra [H]';
+      wrap.title = 'Muestra las zonas de sombra [H]';
       const cb = document.createElement('input');
       cb.type = 'checkbox';
-      cb.checked = this.appState.showHeatmap;
-      cb.addEventListener('change', () => { this.appState.showHeatmap = cb.checked; });
-      this.refs.heatmapCheckbox = cb;
+      cb.checked = this.appState.showShadowMap;
+      cb.addEventListener('change', () => { this.appState.showShadowMap = cb.checked; });
+      this.refs.shadowMapCheckbox = cb;
       const span = document.createElement('span');
-      span.textContent = 'Mostrar Heatmap';
+      span.textContent = 'Mostrar mapa de sombras';
       wrap.append(cb, span);
       return wrap;
     }

@@ -24,7 +24,7 @@
 //   addNutrients(cx,cy,amount)        setFlowVector(cx,cy,fx,fy)
 //   paintObstacle(cx,cy,value)        clearCanopyOpacity()   recomputeLight()
 //   update(dt,appState)  reset(biomeId)
-//   drawTerrain()  drawHeatmap()
+//   drawTerrain()  drawShadowMap()
 //   exportOverrides() / importOverrides(data)
 
 (function (global) {
@@ -743,10 +743,8 @@
       }
       this._drawNightVeil();
       this._drawObstacles();
-      // Subtle atmospheric shadow veil + organic fertilizer pockets visible even
-      // without enabling the Heatmap (deterministic, flicker-free, cheap).
+      // Subtle atmospheric shadow veil, visible even without the shadow map.
       this._drawAmbientShadows();
-      this._drawFertilizerPockets();
       this._drawSurfaceLine();
       if (this.biomeId === B.FOREST) {
         this._drawGrassTufts(this._surfaceRow() * this.cell);
@@ -768,7 +766,7 @@
     /**
      * Renders a subtle cool shadow veil over AIR/WATER and topsoil cells where
      * trees or rocks attenuate incident light (`light < 0.72`), making canopy
-     * shade competition and sun rotation immediately legible without Heatmap.
+     * shade competition and sun rotation immediately legible without the shadow map.
      */
     _drawAmbientShadows() {
       const cell = this.cell;
@@ -783,40 +781,6 @@
           const alpha = Math.min(48, Math.floor(shade * 72));
           fill(15, 23, 42, alpha);
           rect(x * cell, y * cell, cell, cell);
-        }
-      }
-    }
-
-    /**
-     * Highlights nutrient-enriched pockets (`>= 0.72`) with soft organic patches
-     * and deterministic mineral/humus granules in SOIL/SAND (or cyan plankton
-     * shimmer in WATER) so fertilization is clearly visible without Heatmap.
-     */
-    _drawFertilizerPockets() {
-      const S = CONFIG.SUBSTRATES;
-      const cell = this.cell;
-      noStroke();
-      for (let y = 0; y < this.rows; y++) {
-        for (let x = 0; x < this.cols; x++) {
-          const c = this.cells[this._idx(x, y)];
-          if (!c || c.isObstacle) continue;
-          if (c.substrateType === S.WATER) {
-            if (c.nutrients < 0.45) continue;
-            const a = Math.min(70, Math.floor((c.nutrients - 0.45) * 130));
-            fill(165, 243, 252, a);
-            rect(x * cell, y * cell, cell, cell);
-            continue;
-          }
-          if (c.substrateType !== S.SOIL && c.substrateType !== S.SAND) continue;
-          if (c.nutrients < 0.72) continue;
-          const strength = Math.min(1, (c.nutrients - 0.72) / 0.28);
-          fill(187, 247, 208, Math.floor(32 + strength * 68));
-          rect(x * cell + 1, y * cell + 1, cell - 2, cell - 2, 2);
-          const h = this._cellHash(x, y, 79);
-          if (h > 0.45) {
-            fill(74, 222, 128, Math.floor(90 + strength * 110));
-            rect(x * cell + ((h * 29) % 6) + 2, y * cell + ((h * 53) % 6) + 2, 2, 2);
-          }
         }
       }
     }
@@ -1301,45 +1265,31 @@
       }
     }
 
-    drawHeatmap() {
+    drawShadowMap() {
       noStroke();
       for (let y = 0; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
-          // High-contrast overlay on light backdrop: magenta = nutrients, slate = shadow.
-          // Moderate alpha keeps terrain legible underneath.
-          if (c.nutrients > 0.02) {
-            fill(190, 24, 93, Math.floor(c.nutrients * 150)); // magenta
-            rect(x * this.cell, y * this.cell, this.cell, this.cell);
-          }
           if (c.light < 0.85) {
-            // Shadow veil: darkens low-light regions with translucent slate.
             fill(30, 41, 59, Math.floor((1 - c.light) * 90));
             rect(x * this.cell, y * this.cell, this.cell, this.cell);
           }
         }
       }
-      this._drawHeatmapLegend();
-    }
-
-    _drawHeatmapLegend() {
       push();
       const lx = 12;
       const ly = 12;
       stroke(26, 26, 26);
       strokeWeight(2);
       fill(255, 255, 255, 230);
-      rect(lx, ly, 150, 50, 4);
+      rect(lx, ly, 106, 34, 4);
       noStroke();
-      fill(190, 24, 93);
-      rect(lx + 10, ly + 12, 14, 10);
       fill(30, 41, 59);
-      rect(lx + 10, ly + 30, 14, 10);
+      rect(lx + 10, ly + 12, 14, 10);
       fill(26, 26, 26);
       textSize(11);
       textAlign(LEFT, CENTER);
-      text('Nutrientes', lx + 32, ly + 17);
-      text('Sombra (menos luz)', lx + 32, ly + 35);
+      text('Sombra', lx + 32, ly + 17);
       pop();
     }
 

@@ -8,7 +8,7 @@
 //     activeSpeciesId      string  (species ID belonging to the active biome)
 //     activeTool           string  (CONFIG.TOOLS)
 //     isPaused             boolean
-//     showHeatmap          boolean
+//     showShadowMap        boolean
 //     growthSpeed          number  [0.25 .. 2.0]  default 1.0
 //     tropismStrength      number  [0.0 .. 1.0]   default 0.5
 //     nutrientAvailability number  [0.0 .. 1.0]   default 0.7
@@ -35,7 +35,7 @@
       this._activeSpeciesId = this._firstSpeciesOf(this._activeBiomeId);
       this._activeTool = CONFIG.TOOLS.SEED;
       this._isPaused = false;
-      this._showHeatmap = false;
+      this._showShadowMap = false;
       this._growthSpeed = 1.0;
       this._tropismStrength = 0.5;
       this._nutrientAvailability = 0.7;
@@ -106,12 +106,12 @@
       this._notify('isPaused');
     }
 
-    get showHeatmap() { return this._showHeatmap; }
-    set showHeatmap(v) {
+    get showShadowMap() { return this._showShadowMap; }
+    set showShadowMap(v) {
       const next = Boolean(v);
-      if (next === this._showHeatmap) return;
-      this._showHeatmap = next;
-      this._notify('showHeatmap');
+      if (next === this._showShadowMap) return;
+      this._showShadowMap = next;
+      this._notify('showShadowMap');
     }
 
     get growthSpeed() { return this._growthSpeed; }

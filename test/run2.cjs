@@ -253,7 +253,7 @@ section('R4', 'Cuota y Ciclo de Partículas');
   for (let i = 0; i < 500; i++) {
     particleSystem.emitAmbient('FOREST');
     if (i % 5 === 0) particleSystem.emitSeedPlant(100, 100, 'CORAL_REEF');
-    if (i % 7 === 0) particleSystem.emitBrushEffect(200, 200, 'FERTILIZER');
+    if (i % 7 === 0) particleSystem.emitBrushEffect(200, 200, 'OBSTACLE');
     if (i % 11 === 0) particleSystem.emitBrushEffect(300, 300, 'OBSTACLE');
     assert(particleSystem.particles.length <= MAX, `cuota respetada en iter ${i} (got ${particleSystem.particles.length})`) || i;
     if (particleSystem.particles.length > MAX) break;

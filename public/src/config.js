@@ -61,7 +61,6 @@
     TOOLS: {
       SEED: 'SEED',
       OBSTACLE: 'OBSTACLE',
-      FERTILIZER: 'FERTILIZER',
       VECTOR: 'VECTOR',
       PRUNE: 'PRUNE'
     },

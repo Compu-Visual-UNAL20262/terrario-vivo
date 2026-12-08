@@ -70,15 +70,14 @@
     }
 
     /**
-     * Emits brush feedback particles for FERTILIZER and OBSTACLE tools.
+     * Emits brush feedback particles for the OBSTACLE tool.
      * @param {number} x @param {number} y @param {string} tool CONFIG.TOOLS.*
      */
     emitBrushEffect(x, y, tool) {
       const Tl = T();
       let col = [250, 204, 21];
       let shape = 'pixel';
-      if (tool === Tl.FERTILIZER) col = Math.random() < 0.5 ? [74, 222, 128] : [250, 204, 21];
-      else if (tool === Tl.OBSTACLE) { col = [120, 116, 110]; shape = 'shard'; }
+      if (tool === Tl.OBSTACLE) { col = [120, 116, 110]; shape = 'shard'; }
       else return; // SEED/VECTOR do not emit brush shards
 
       const n = 8;

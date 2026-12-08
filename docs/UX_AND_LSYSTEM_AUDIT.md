@@ -108,16 +108,16 @@ Headless measurement across `120` simulation ticks on the `960×600` canvas (`48
 ### Findings
 - **Vertical Sidebar Overflow (`style.css:35-72`, `UIManager.js:32-67`):** Stacking 8 full sections inside `#hud-root` caused the right column to exceed `1,150 px` height next to a fixed `600 px` canvas, leaving a huge empty area beneath the canvas on desktop monitors and pushing `Simulación` and `Parámetros` below the fold on laptops.
 - **Cold Empty Start (`sketch.js:56-98`):** Visiting the root URL with neither `#scene=` nor `?id=` rendered a bare terrain rectangle with `0` plants—giving first-time evaluators no immediate visual payoff or hint of ecological interaction.
-- **Interaction Friction:** Frequent actions (switching brushes, pausing/stepping, toggling Heatmap, loading the 3 experiments) required scrolling the sidebar; keyboard shortcuts, ecological parameter tooltips, and toast confirmations were absent.
+- **Interaction Friction:** Frequent actions (switching brushes, pausing/stepping, toggling the shadow map, loading the 3 experiments) required scrolling the sidebar; keyboard shortcuts, ecological parameter tooltips, and toast confirmations were absent.
 
 ### Remediation Architecture
 - **Balanced `600 px` Split Layout + Under-Canvas Quick Dock (`UIManager.js`, `style.css`):**
-  - Wrap `#canvas-root` visual column or attach a compact Neo-Brutalist **Quick Control Bar** directly underneath `#canvas-root` (`width: 960px`, zero edits to `public/index.html`) exposing `Play/Pause`, `Step`, `Reset`, the **4 Brushes** (`1–4`), `Heatmap` (`H`), and 1-click **3 Experiments**.
+  - Wrap `#canvas-root` visual column or attach a compact Neo-Brutalist **Quick Control Bar** directly underneath `#canvas-root` (`width: 960px`, zero edits to `public/index.html`) exposing `Play/Pause`, `Step`, `Reset`, the **4 Brushes** (`1–4`), the shadow map (`H`), and 1-click **3 Experiments**.
   - Align `#hud-root` height with the left stage (`height: 648px` matching canvas + quick bar on desktop, with clean internal scroll and compact **2-tab switcher**: `"🎛️ Control"` vs. `"🧬 Gramática & Galería"`), eliminating the giant vertical imbalance while keeping every `this.refs.*` node mounted in the DOM for test compatibility.
 - **Living First-Run Experience (`sketch.js` + `UIManager.js`):** When opened in a browser without `#scene=` or `?id=`, automatically boot `canopy_competition` (with a dismissible floating welcome pill / toast guiding the user to click to plant or drag `Vector` to rotate the sun), while leaving `new SimulationEngine(...)` clean and empty for all headless Node tests.
 - **Keyboard Shortcuts, Ecological Tooltips & Neo-Brutalist Toasts (`UIManager.js`):**
-  - Global `keydown` listener (ignoring `<input>`, `<textarea>`, `<select>`): `Space` (Play/Pause), `1`/`2`/`3`/`4` (Brushes), `H` (Heatmap), `R` (Reset), `Escape` (close AI/Gallery modals).
-  - Clear single-line Spanish `title` tooltips on sliders (`Velocidad`, `Tropismo`, `Nutrientes`) and telemetry badges (`Dormantes (sombra)`, `Sin nutrientes`, `Bloqueados`, `Crecidos`, `Bifurcados`).
+  - Global `keydown` listener (ignoring `<input>`, `<textarea>`, `<select>`): `Space` (Play/Pause), `1`/`2`/`3`/`4` (Brushes), `H` (shadow map), `R` (Reset), `Escape` (close AI/Gallery modals).
+  - Clear single-line Spanish `title` tooltips on sliders (`Velocidad`, `Tropismo`) and telemetry badges (`Dormantes (sombra)`, `Energía baja`, `Bloqueados`, `Crecidos`, `Bifurcados`).
   - Non-intrusive Neo-Brutalist toast notification in the bottom-right corner of the canvas stage for key events (experiment loaded with interactive tip, AI species ready to plant, scene link copied, reset).
 
 ---
@@ -143,7 +143,7 @@ Headless measurement across `120` simulation ticks on the `960×600` canvas (`48
 | **2. Continuous Root Pumping & Photosynthesis** | `public/src/lsystem/LSystemEngine.js`, `public/src/core/SimulationEngine.js`, `public/src/config.js` | `@owner Nicolas`, `@owner Ángel` | **R3**: `forest_canopy` reaches `>= 180 px` height & `>= 90 px` span without starving in healthy soil |
 | **3. Differential Tropisms & Canopy Shade** | `public/src/lsystem/LSystemEngine.js`, `public/src/core/SimulationEngine.js` | `@owner Nicolas`, `@owner Ángel` | **R3**: Wide crowns shade understory ferns into `DORMANT`; rotating `lightDir` awakens them |
 | **4. Botanical Scale & Rich Incremental Render** | `public/src/lsystem/Ecosystems.js`, `public/src/lsystem/TurtleRenderer.js` | `@owner Nicolas` | **R3, R4**: Bark/foliage clusters, fern pinnae, corals, saguaro cactus (`>= 100 px`), rock lichen, subtle roots; zero `plantLayer` mutation in `drawAll()` |
-| **5. Biome Atmospheric Depth & Shadows** | `public/src/environment/EnvironmentGrid.js` | `@owner Deivid` | **R4**: Deterministic multi-layer backdrops, grass/stalactites/reef silhouettes, ambient shadows & fertilizer cues |
+| **5. Biome Atmospheric Depth & Shadows** | `public/src/environment/EnvironmentGrid.js` | `@owner Deivid` | **R4**: Deterministic multi-layer backdrops, grass/stalactites/reef silhouettes & ambient shadows |
 | **6. Balanced Layout, Dock, Shortcuts & First-Run** | `public/src/ui/UIManager.js`, `public/style.css`, `public/sketch.js` | `@owner Ariadna`, `@owner Ángel` | **R5, R6**: `600 px`-aligned layout + quick bar, first-run scene, `Space`/`1-4`/`H`/`R`/`Esc`, tooltips, toasts, 100% test pass |
 
 ---

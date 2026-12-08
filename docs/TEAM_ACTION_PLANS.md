@@ -66,7 +66,7 @@ All five P0 action items plus the hybrid short-link & deterministic replay archi
    - Implement `simEngine.pruneAt(px, py, radius)` returning `{ prunedCount, cutSegments, freedNutrients }` — severing targeted aerial segments from matching plants, subtracting pruned canopy opacity, immediately invoking `envGrid.recomputeLight()` to awaken shaded understory plants, and firing `turtleRenderer.rebuildAll(this.plants)` implemented by Nicolas (engine falls back to `clearLayer()` + `buildGeometry()` replay until it exists).
    - Support erasing rocks cleanly in `BrushTool` / `EnvironmentGrid.paintObstacle(cx, cy, false)` (e.g., Shift+Click or right-click toggle on `OBSTACLE`, plus recomputing light).
 4. **Responsive Pointer Coordinate Mapping (`sketch.js` joint contract with Farid):**
-   - Replace raw `mouseX` / `mouseY` canvas checks in [`public/sketch.js`](../public/sketch.js) with a display-to-logical scaling mapper (`(clientX - rect.left) * (CONFIG.CANVAS_WIDTH / rect.width)`) using `canvasEl.getBoundingClientRect()`. This guarantees pixel-accurate `SEED`, `OBSTACLE`, `FERTILIZER`, `PRUNE`, `VECTOR`, and Cell Probe sampling when Farid scales `#canvas-root` CSS dimensions on laptops, tablets, and phones.
+   - Replace raw `mouseX` / `mouseY` canvas checks in [`public/sketch.js`](../public/sketch.js) with a display-to-logical scaling mapper (`(clientX - rect.left) * (CONFIG.CANVAS_WIDTH / rect.width)`) using `canvasEl.getBoundingClientRect()`. This guarantees pixel-accurate `SEED`, `OBSTACLE`, `PRUNE`, `VECTOR`, and Cell Probe sampling when Farid scales `#canvas-root` CSS dimensions on laptops, tablets, and phones.
 5. **Performance Stress Benchmark & Production Resilience (`test/` & `api/`):**
    - Add a headless CPU benchmark verifying `SimulationEngine.runTick(0.25) < 4 ms` under `50` simultaneous mature plants (`> 5,000` segments).
    - Audit `api/terrariums/index.js` for optional cursor pagination (`?cursor=`) and structured latency logging.
@@ -135,7 +135,7 @@ Farid delivered the `1440×600` wide-world expansion, multi-device responsive la
 - ✅ **Wide World (`1440×600` / `144×60` cells):** Updated [`public/src/config.js`](../public/src/config.js) (`2.4:1` aspect ratio), added `_decorScaleX()` in [`EnvironmentGrid.js`](../public/src/environment/EnvironmentGrid.js) so backdrop hills/reefs/dunes scale cleanly without altering physics, and updated [`test/benchmark_angel.cjs`](../test/benchmark_angel.cjs) to read `CONFIG` dynamically.
 - ✅ **Fluid Responsive Layout & Touch Ergonomics:** `_syncCanvasCssVars()` + 3-tier breakpoints in [`public/style.css`](../public/style.css) (desktop, tablet, phone) with `touch-action: none` on canvas and `_setupRotatePrompt()` asking portrait mobile users to rotate to landscape.
 - ✅ **Fullscreen Mode (`[F]`):** `_setupTheaterMode()` / `_toggleNativeFullscreen()` in [`public/sketch.js`](../public/sketch.js).
-- ✅ **Official Pixel-Art Game HUD (`body.pixel-hud`):** Top simulation controls, bottom inventory hotbar `1–4`, round Heatmap button, collapsible wood/paper side panel with hanging biome sign and species slots (`public/assets/{fonts,icons,ui}` with Silkscreen & Pixelify Sans OFL licenses).
+- ✅ **Official Pixel-Art Game HUD (`body.pixel-hud`):** Top simulation controls, bottom inventory hotbar `1–4`, round shadow-map button, collapsible wood/paper side panel with hanging biome sign and species slots (`public/assets/{fonts,icons,ui}` with Silkscreen & Pixelify Sans OFL licenses).
 
 ---
 

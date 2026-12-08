@@ -1418,7 +1418,7 @@ body.is-theater .theater-dock {
 /* =========================================================================
    Pixel HUD (official interface) — everything under body.pixel-hud
    Full-bleed terrarium, floating playback controls on top, inventory hotbar
-   at the bottom, round heatmap button and a cream side panel that overlays
+   at the bottom, round shadow-map button and a cream side panel that overlays
    the terrarium. The rules above remain the fallback layout.
    Assets: assets/ui = StationSupply "Pixel Farming UI" free sample (see
    assets/ui/LICENSE.txt), assets/icons = custom, Silkscreen font = SIL OFL.
@@ -1624,7 +1624,6 @@ body.pixel-hud .qb-hotbar .tool-btn.active::before {
 
 body.pixel-hud .tool-btn[data-tool="SEED"]::before { background-image: url("./assets/icons/tool_seed.png"); }
 body.pixel-hud .tool-btn[data-tool="OBSTACLE"]::before { background-image: url("./assets/icons/tool_rock.png"); }
-body.pixel-hud .tool-btn[data-tool="FERTILIZER"]::before { background-image: url("./assets/icons/tool_fertilizer.png"); }
 body.pixel-hud .tool-btn[data-tool="VECTOR"]::before { background-image: url("./assets/icons/tool_vector.png"); }
 body.pixel-hud .tool-btn[data-tool="PRUNE"]::before { background-image: url("./assets/icons/tool_scissors.png"); }
 
@@ -1642,8 +1641,8 @@ body.pixel-hud .qb-hotbar .tool-btn kbd {
   border: 0;
 }
 
-/* ---------- Round heatmap button (bottom right) ---------- */
-body.pixel-hud .qb-heatmap {
+/* ---------- Round shadow-map button (bottom right) ---------- */
+body.pixel-hud .qb-shadow-map {
   position: fixed;
   right: 18px;
   bottom: calc(18px + env(safe-area-inset-bottom, 0px));
@@ -1666,12 +1665,12 @@ body.pixel-hud .qb-heatmap {
   transition: right 0.22s ease, background 0.12s;
 }
 
-body.pixel-hud .qb-heatmap::before {
-  content: "Heatmap";
+body.pixel-hud .qb-shadow-map::before {
+  content: "Sombras";
   font: 10px/1 var(--pixel-font);
 }
 
-body.pixel-hud .qb-heatmap kbd {
+body.pixel-hud .qb-shadow-map kbd {
   display: block;
   margin: 0;
   padding: 0;
@@ -1681,10 +1680,10 @@ body.pixel-hud .qb-heatmap kbd {
   border: 0;
 }
 
-body.pixel-hud .qb-heatmap kbd::before { content: "["; }
-body.pixel-hud .qb-heatmap kbd::after { content: "]"; }
+body.pixel-hud .qb-shadow-map kbd::before { content: "["; }
+body.pixel-hud .qb-shadow-map kbd::after { content: "]"; }
 
-body.pixel-hud .qb-heatmap.active {
+body.pixel-hud .qb-shadow-map.active {
   background: var(--accent);
   color: var(--ink);
   border-color: var(--ink);
@@ -1791,7 +1790,7 @@ body.pixel-hud.pixel-panel-open .terrario-toast {
   max-width: calc(100vw - var(--pixel-panel-w) - 32px);
 }
 
-body.pixel-hud.pixel-panel-open .qb-heatmap {
+body.pixel-hud.pixel-panel-open .qb-shadow-map {
   right: calc(var(--pixel-panel-w) + 18px);
 }
 
@@ -1808,12 +1807,12 @@ body.pixel-hud.pixel-panel-open .qb-heatmap {
     font-size: 10px;
   }
 
-  body.pixel-hud .qb-heatmap {
+  body.pixel-hud .qb-shadow-map {
     width: 58px;
     height: 58px;
   }
 
-  body.pixel-hud .qb-heatmap::before {
+  body.pixel-hud .qb-shadow-map::before {
     font-size: 8px;
   }
 }
@@ -1840,7 +1839,7 @@ body.pixel-hud.pixel-panel-open .qb-heatmap {
     bottom: auto;
   }
 
-  body.pixel-hud .qb-heatmap {
+  body.pixel-hud .qb-shadow-map {
     bottom: calc(100px + env(safe-area-inset-bottom, 0px));
   }
 }
@@ -1851,7 +1850,7 @@ body.pixel-hud.pixel-panel-open .qb-heatmap {
   body.pixel-hud .pxl-panel-tab,
   body.pixel-hud .qb-playback,
   body.pixel-hud .qb-hotbar,
-  body.pixel-hud .qb-heatmap {
+  body.pixel-hud .qb-shadow-map {
     transition: none;
   }
 }

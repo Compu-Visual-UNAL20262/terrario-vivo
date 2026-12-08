@@ -364,20 +364,20 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
       'R4'
     );
 
-    // Verify drawTerrain() and drawHeatmap() execute cleanly without Math.random()
+    // Verify drawTerrain() and drawShadowMap() execute cleanly without Math.random()
     const origRandom = w.Math.random;
     let randomCalls = 0;
     w.Math.random = () => { randomCalls += 1; return origRandom(); };
     let terrainOk = true;
     try {
       envGrid.drawTerrain();
-      envGrid.drawHeatmap();
+      envGrid.drawShadowMap();
     } catch (e) {
       terrainOk = false;
       console.error(`  drawTerrain error in ${biomeId}:`, e);
     }
     w.Math.random = origRandom;
-    assert(terrainOk, `${biomeId}: drawTerrain() & drawHeatmap() render without error`, 'R4');
+    assert(terrainOk, `${biomeId}: drawTerrain() & drawShadowMap() render without error`, 'R4');
     assert(randomCalls === 0, `${biomeId}: drawTerrain() uses 0 Math.random() calls per frame`, 'R4');
   }
 
@@ -451,8 +451,15 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   const ui = new w.UIManager({ appState, simEngine: sim, apiClient: api });
   ui.build();
 
-  assert(Boolean(ui.refs.quickBar && ui.refs.quickPlayBtn && ui.refs.quickHeatmapBtn),
+  assert(Boolean(ui.refs.quickBar && ui.refs.quickPlayBtn && ui.refs.quickShadowMapBtn),
     'UIManager builds under-canvas quick control bar', 'R5');
+  assert(!ui.refs.sliders.nutrientAvailability &&
+    !ui.refs.toolButtons.FERTILIZER &&
+    !ui.refs.quickToolButtons.FERTILIZER,
+    'nutrient controls and fertilizer brush are absent from the HUD', 'R5');
+  ui.updateProbe(100, 500);
+  assert(!ui.refs.probeBody.innerHTML.includes('Nutrientes'),
+    'cell probe excludes nutrient readings', 'R5');
   assert(Boolean(ui.refs.hudTabs && ui.refs.hudTabs.control && ui.refs.hudTabs.grammar),
     'UIManager builds compact Control / Gramática & Info tabs', 'R5');
 
@@ -466,17 +473,15 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(Boolean(ui.refs.sliders.tropismStrength.title), 'sliders expose ecological tooltip text', 'R5');
   assert(/title=/.test(ui.refs.grammarBadges.innerHTML), 'telemetry badges expose explanatory tooltips', 'R5');
 
-  // Verify keyboard shortcuts: 1-5 / P, Space, H, R, Esc
+  // Verify keyboard shortcuts: 1-4 / P, Space, H, R, Esc
   ui.handleKeyDown({ key: '2', code: 'Digit2' });
   assert(appState.activeTool === 'OBSTACLE', 'key [2] selects OBSTACLE brush', 'R5');
   ui.handleKeyDown({ key: '3', code: 'Digit3' });
-  assert(appState.activeTool === 'FERTILIZER', 'key [3] selects FERTILIZER brush', 'R5');
-  ui.handleKeyDown({ key: '4', code: 'Digit4' });
-  assert(appState.activeTool === 'VECTOR', 'key [4] selects VECTOR brush', 'R5');
+  assert(appState.activeTool === 'VECTOR', 'key [3] selects VECTOR brush', 'R5');
   ui.handleKeyDown({ key: '1', code: 'Digit1' });
   assert(appState.activeTool === 'SEED', 'key [1] selects SEED brush', 'R5');
-  ui.handleKeyDown({ key: '5', code: 'Digit5' });
-  assert(appState.activeTool === 'PRUNE', 'key [5] selects PRUNE brush', 'R5');
+  ui.handleKeyDown({ key: '4', code: 'Digit4' });
+  assert(appState.activeTool === 'PRUNE', 'key [4] selects PRUNE brush', 'R5');
   ui.handleKeyDown({ key: 'p', code: 'KeyP' });
   assert(appState.activeTool === 'PRUNE', 'key [P] selects PRUNE brush', 'R5');
   assert(Boolean(ui.refs.toolButtons['PRUNE']) && Boolean(ui.refs.quickToolButtons['PRUNE']),
@@ -487,14 +492,14 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(appState.isPaused === !pausedBefore, 'key [Space] toggles Play/Pause', 'R5');
 
   ui.handleKeyDown({ key: 'h', code: 'KeyH' });
-  assert(appState.showHeatmap === true, 'key [H] toggles Heatmap on', 'R5');
+  assert(appState.showShadowMap === true, 'key [H] toggles shadow map on', 'R5');
 
   // Shortcuts ignored while typing in <input> or <textarea>
   ui.handleKeyDown({ key: '1', code: 'Digit1' });
   ui.handleKeyDown({ key: '2', code: 'Digit2', target: { tagName: 'INPUT' } });
   assert(appState.activeTool === 'SEED', 'shortcuts ignored when typing inside <input>', 'R5');
   ui.handleKeyDown({ key: 'h', code: 'KeyH', target: { tagName: 'TEXTAREA' } });
-  assert(appState.showHeatmap === true, 'shortcuts ignored when typing inside <textarea>', 'R5');
+  assert(appState.showShadowMap === true, 'shortcuts ignored when typing inside <textarea>', 'R5');
 
   // Escape closes open AI and Gallery modals
   ui._openAiModal();
