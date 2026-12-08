@@ -1177,7 +1177,11 @@
         off.height = height;
         const ctx = off.getContext && off.getContext('2d');
         if (!ctx) return null;
-        ctx.drawImage(src, 0, 0, width, height);
+        // Crop the world (bottom CANVAS_HEIGHT rows): the canvas may carry a
+        // visual sky band above it (sketch.js skyExtra).
+        const sy = Math.max(0, (src.height || 0) - CONFIG.CANVAS_HEIGHT);
+        if (sy > 0) ctx.drawImage(src, 0, sy, src.width, src.height - sy, 0, 0, width, height);
+        else ctx.drawImage(src, 0, 0, width, height);
 
         // Prefer WebP; if unsupported the browser returns PNG -> fall back to JPEG.
         let url = off.toDataURL('image/webp', 0.65);

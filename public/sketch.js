@@ -19,6 +19,10 @@ let brushTool;
 let uiManager;
 
 let canvasEl = null; // actual <canvas> node used to filter pointer events
+// Visual sky band (logical px) drawn ABOVE the 1440x600 world so the stage
+// fills the screen proportion. The world is drawn with translate(0, skyExtra);
+// physics, scenes and pointer coordinates stay in world space.
+let skyExtra = 0;
 let lastMs = 0;
 // Last pointer client position (window-level), used to map the hover cursor and
 // Cell Probe when the canvas is displayed at a CSS size other than 960x600.
@@ -155,7 +159,9 @@ function draw() {
 
   // Strict render order
   background(230, 244, 252); // light sky backdrop matching theme (~#e6f4fc)
-  envGrid.drawTerrain();                       // 1. terrain
+  push();
+  translate(0, skyExtra); // world space starts below the visual sky band
+  envGrid.drawTerrain();                       // 1. terrain (+ sky band at y < 0)
   if (appState.showHeatmap) envGrid.drawHeatmap(); // 2. optional heatmap
   simEngine.draw();                            // 3. plants (cached buffer)
   particleSystem.draw();                       // 4. particles
@@ -180,6 +186,7 @@ function draw() {
       brushTool.drawCursor(pt.x, pt.y, { erase: _shiftHeld() });
     }
   }
+  pop();
 
   // 6. sync HUD metrics + environmental cell probe under cursor
   uiManager.sync();
@@ -192,7 +199,7 @@ function _syncCanvasCssVars() {
   const root = typeof document !== 'undefined' && document.documentElement;
   if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
   root.style.setProperty('--canvas-max-w', CONFIG.CANVAS_WIDTH + 'px');
-  root.style.setProperty('--canvas-aspect', String(CONFIG.CANVAS_WIDTH / CONFIG.CANVAS_HEIGHT));
+  root.style.setProperty('--canvas-aspect', String(CONFIG.CANVAS_WIDTH / (CONFIG.CANVAS_HEIGHT + skyExtra)));
 }
 
 // --- Theater / fullscreen mode (Farid) ---------------------------------------
@@ -410,6 +417,9 @@ function _setupPixelHud() {
 
     // 6. Portrait phones: ask to rotate to landscape.
     _setupRotatePrompt();
+
+    // 7. Grow the canvas with a visual sky band so it fills the screen.
+    _applySkyExtension();
   } catch (e) {
     console.warn('[sketch] HUD pixel no disponible:', e);
   }
@@ -688,6 +698,40 @@ async function _rotateToLandscape() {
   }
 }
 
+// --- Visual sky band (Farid) -------------------------------------------------
+// The world is 1440x600 (2.4:1) but screens are rarely that wide. Instead of
+// leaving an empty band, the canvas grows upward by `skyExtra` logical px so
+// its proportion matches the viewport; EnvironmentGrid paints that band as
+// real sky (gradient, sun, clouds, beams, night, weather). Recomputed on
+// resize / fullscreen. Capped so portrait screens do not explode the canvas.
+const SKY_EXTRA_MAX = 600;
+
+function _computeSkyExtra() {
+  if (!pixelHud.enabled || typeof window === 'undefined') return 0;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  if (!(vw > 0 && vh > 0)) return 0;
+  const neededH = CONFIG.CANVAS_WIDTH * (vh / vw); // logical height at full width
+  return Math.max(0, Math.min(SKY_EXTRA_MAX, Math.round(neededH - CONFIG.CANVAS_HEIGHT)));
+}
+
+function _applySkyExtension() {
+  const next = _computeSkyExtra();
+  if (next === skyExtra && canvasEl && canvasEl.height === CONFIG.CANVAS_HEIGHT + next) return;
+  skyExtra = next;
+  if (typeof resizeCanvas === 'function') resizeCanvas(CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT + skyExtra);
+  if (envGrid && typeof envGrid.setSkyExtension === 'function') envGrid.setSkyExtension(skyExtra);
+  _syncCanvasCssVars();
+  if (pixelHud.enabled) _schedulePixelSky();
+}
+
+let _skyResizeTimer = null;
+/** p5 hook: window resized (also fired by entering/leaving fullscreen). */
+function windowResized() {
+  if (_skyResizeTimer) clearTimeout(_skyResizeTimer);
+  _skyResizeTimer = setTimeout(_applySkyExtension, 120);
+}
+
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
 
 /**
@@ -702,7 +746,7 @@ async function _rotateToLandscape() {
  * @returns {{x: number, y: number}}
  */
 function _toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) {
-  const fallback = { x: fallbackX, y: fallbackY };
+  const fallback = { x: fallbackX, y: fallbackY - skyExtra }; // p5 mouse is in canvas pixels
   if (!el || typeof el.getBoundingClientRect !== 'function') return fallback;
   const src = _pointerSource(event);
   if (!src) return fallback;
@@ -710,7 +754,7 @@ function _toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) {
   if (!rect || !(rect.width > 0) || !(rect.height > 0)) return fallback;
   return {
     x: (src.clientX - rect.left) * (CONFIG.CANVAS_WIDTH / rect.width),
-    y: (src.clientY - rect.top) * (CONFIG.CANVAS_HEIGHT / rect.height)
+    y: (src.clientY - rect.top) * ((CONFIG.CANVAS_HEIGHT + skyExtra) / rect.height) - skyExtra
   };
 }
 

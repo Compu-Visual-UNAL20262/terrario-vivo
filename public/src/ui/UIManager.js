@@ -1299,7 +1299,12 @@
         out.width = CONFIG.CANVAS_WIDTH;
         out.height = CONFIG.CANVAS_HEIGHT;
         const ctx = out.getContext && out.getContext('2d');
-        if (ctx && ctx.drawImage) ctx.drawImage(src, 0, 0, out.width, out.height);
+        // Crop the world (bottom CANVAS_HEIGHT rows): skip the visual sky band.
+        const sy = Math.max(0, (src.height || 0) - CONFIG.CANVAS_HEIGHT);
+        if (ctx && ctx.drawImage) {
+          if (sy > 0) ctx.drawImage(src, 0, sy, src.width, src.height - sy, 0, 0, out.width, out.height);
+          else ctx.drawImage(src, 0, 0, out.width, out.height);
+        }
         const url = typeof out.toDataURL === 'function'
           ? out.toDataURL('image/png')
           : null;
