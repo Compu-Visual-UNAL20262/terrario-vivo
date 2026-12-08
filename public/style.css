@@ -1626,6 +1626,7 @@ body.pixel-hud .tool-btn[data-tool="SEED"]::before { background-image: url("./as
 body.pixel-hud .tool-btn[data-tool="OBSTACLE"]::before { background-image: url("./assets/icons/tool_rock.png"); }
 body.pixel-hud .tool-btn[data-tool="FERTILIZER"]::before { background-image: url("./assets/icons/tool_fertilizer.png"); }
 body.pixel-hud .tool-btn[data-tool="VECTOR"]::before { background-image: url("./assets/icons/tool_vector.png"); }
+body.pixel-hud .tool-btn[data-tool="PRUNE"]::before { background-image: url("./assets/icons/tool_scissors.png"); }
 
 /* Slot number in the top-left corner (visible on touch screens too). */
 body.pixel-hud .qb-hotbar .tool-btn kbd {
