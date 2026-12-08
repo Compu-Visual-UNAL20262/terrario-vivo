@@ -859,49 +859,92 @@
     }
 
     // ------------------------------------------------------------------
-    // Sea Fan Coral: pixelated lattice branches + crisp pixel polyps
+    // Sea Fan Coral: organic reticulated lattice + soft magenta shade + 2x2/3x3 polyps
     // ------------------------------------------------------------------
     _drawCoralFanSegment(g, ctx, s, stemHex, leafHex, termHex, maxBranch) {
       const t = Math.min(1, s.depth / Math.max(1, maxBranch - 1));
       const col = this._lerpHex(stemHex, leafHex, t);
-      const darkRim = this._shadeHex(stemHex, 0.42);
+      const softRim = this._shadeHex(stemHex, 0.54);
       const w = Math.max(1.3, s.width || 2.2);
       const r = w >= 4.2 ? 1 : 0;
 
+      if (s.depth === 0) {
+        const bx = this._gx(s.x1);
+        const by = this._gy(s.y1);
+        this._span(g, ctx, bx - 3, by, 7, 'rgba(18, 28, 38, 0.25)');
+        this._span(g, ctx, bx - 2, by, 5, softRim);
+        this._span(g, ctx, bx - 1, by - 1, 3, stemHex);
+      }
+
       if (s.depth >= 2) {
-        const mx = (s.x1 + s.x2) * 0.5;
-        const my = (s.y1 + s.y2) * 0.5;
-        const ang = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
-        const span = 4.5;
+        const dx = s.x2 - s.x1;
+        const dy = s.y2 - s.y1;
+        const ang = Math.atan2(dy, dx);
+        const px = -Math.sin(ang);
+        const py = Math.cos(ang);
+        const bridgeCol = this._rgba(leafHex, 0.55);
+        const h = this._segHash(s);
+        const span = 4.0 + (h % 3);
+        // Two staggered organic micro-bridges across fan ribs
+        const u1 = 0.35;
+        const u2 = 0.72;
         this._pixelLine1(
           g, ctx,
-          mx - Math.sin(ang) * span, my + Math.cos(ang) * span,
-          mx + Math.sin(ang) * span, my - Math.cos(ang) * span,
-          this._rgba(leafHex, 0.68)
+          s.x1 + dx * u1 - px * span, s.y1 + dy * u1 - py * span,
+          s.x1 + dx * u1 + px * span, s.y1 + dy * u1 + py * span,
+          bridgeCol
         );
+        if (s.depth >= 3) {
+          this._pixelLine1(
+            g, ctx,
+            s.x1 + dx * u2 - px * (span * 0.75), s.y1 + dy * u2 - py * (span * 0.75),
+            s.x1 + dx * u2 + px * (span * 0.75), s.y1 + dy * u2 + py * (span * 0.75),
+            bridgeCol
+          );
+        }
       }
-      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, col, w >= 2.2 ? darkRim : null);
 
-      if (s.depth >= 3) {
-        this._drawPolyp(g, ctx, (s.x1 + s.x2) * 0.5, (s.y1 + s.y2) * 0.5, termHex, darkRim, false);
+      if (r === 0) {
+        if (w >= 2.0) this._pixelLine1(g, ctx, s.x1, s.y1 + PX, s.x2, s.y2 + PX, softRim);
+        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, col);
+      } else {
+        this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, col, softRim);
+      }
+
+      if (s.depth >= 3 && (this._segHash(s) & 1) === 0) {
+        this._drawPolyp(g, ctx, (s.x1 + s.x2) * 0.5, (s.y1 + s.y2) * 0.5, termHex, softRim, false);
       }
       if (s.isTerminal) {
-        this._drawPolyp(g, ctx, s.x2, s.y2, termHex, darkRim, true);
+        this._drawPolyp(g, ctx, s.x2, s.y2, termHex, softRim, true);
       }
     }
 
     // ------------------------------------------------------------------
-    // Staghorn Coral: pixelated amber branches + calcified tips
+    // Staghorn Coral: amber -> golden branches, 1px top highlight & 3x3 tips
     // ------------------------------------------------------------------
     _drawCoralBranchSegment(g, ctx, s, stemHex, leafHex, termHex, maxBranch) {
       const t = Math.min(1, s.depth / Math.max(1, maxBranch - 1));
       const col = this._lerpHex(stemHex, leafHex, t);
-      const darkRim = this._shadeHex(stemHex, 0.42);
-      const hi = this._lerpHex(leafHex, '#ffffff', 0.45);
+      const darkRim = this._shadeHex(stemHex, 0.45);
+      const hi = this._lerpHex(leafHex, '#fef08a', 0.55);
       const w = Math.max(2.2, s.width || 3.2);
       const r = w >= 4.0 ? 1 : 0;
 
-      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, col, darkRim);
+      if (s.depth === 0) {
+        const bx = this._gx(s.x1);
+        const by = this._gy(s.y1);
+        this._span(g, ctx, bx - 3, by, 7, 'rgba(18, 28, 38, 0.25)');
+        this._span(g, ctx, bx - 2, by, 5, darkRim);
+        this._span(g, ctx, bx - 1, by - 1, 3, stemHex);
+      }
+
+      if (r === 0) {
+        this._pixelLine1(g, ctx, s.x1, s.y1 + PX, s.x2, s.y2 + PX, darkRim);
+        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, col);
+      } else {
+        this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, col, darkRim);
+      }
+      // Crisp 1px virtual highlight along upper edge
       this._pixelLine1(g, ctx, s.x1, s.y1 - PX, s.x2, s.y2 - PX, hi);
 
       if (s.isTerminal) {
@@ -951,19 +994,22 @@
     }
 
     // ------------------------------------------------------------------
-    // Shared pixel-art terminal ornaments (polyps & blossoms)
+    // Shared pixel-art terminal ornaments (2x2 & 3x3 polyps, blossoms)
     // ------------------------------------------------------------------
     _drawPolyp(g, ctx, x, y, col, darkRim, large = false) {
       const gx = this._gx(x);
       const gy = this._gy(y);
       if (large) {
-        this._pixelDisc(g, ctx, gx, gy, 1, darkRim);
-        this._plot(g, ctx, gx, gy, col);
-        this._plot(g, ctx, gx - 1, gy, col);
-        this._plot(g, ctx, gx, gy - 1, '#ffffff');
+        // 3x3 virtual pixel calcified tip / polyp with dark bottom/side edge & bright core
+        this._span(g, ctx, gx - 1, gy + 1, 3, darkRim);
+        this._span(g, ctx, gx - 1, gy, 3, col);
+        this._span(g, ctx, gx - 1, gy - 1, 3, col);
+        this._plot(g, ctx, gx, gy, '#ffffff');
       } else {
-        this._plot(g, ctx, gx, gy, col);
-        this._plot(g, ctx, gx, gy - 1, '#ffffff');
+        // 2x2 virtual pixel mid-branch polyp cluster
+        this._span(g, ctx, gx, gy, 2, col);
+        this._plot(g, ctx, gx, gy - 1, col);
+        this._plot(g, ctx, gx + 1, gy - 1, '#ffffff');
       }
     }
 

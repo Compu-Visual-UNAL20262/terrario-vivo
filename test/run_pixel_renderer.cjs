@@ -162,6 +162,33 @@ function isMultipleOfPx(v) {
     tr.buildGeometry(fernPlant, [{ x1: 400, y1: 460, x2: 414, y2: 446, width: 2, depth: 2, isRoot: false, isTerminal: true, leafDetached: true }]);
     check(recFernFull._events.length > recFernBare._events.length + 25,
       `forest_pioneer draws dense pinnae (${recFernFull._events.length} vs bare ${recFernBare._events.length})`);
+
+    // Fase 3: corals ignore leafSenescenceStage and render both fan & branch cleanly
+    for (const spId of ['coral_fan', 'coral_branch']) {
+      const coralPlant = {
+        speciesId: spId,
+        maxBranchDepth: 7,
+        preset: {
+          id: spId,
+          terminal: 'polyp',
+          flowAlignment: spId === 'coral_fan' ? 'perpendicular' : 'oblique',
+          colorStem: spId === 'coral_fan' ? '#e11d48' : '#d97706',
+          colorLeaf: spId === 'coral_fan' ? '#fb7185' : '#fbbf24',
+          colorTerminal: spId === 'coral_fan' ? '#ffe4e6' : '#fef08a'
+        }
+      };
+      const segs = [
+        { x1: 300, y1: 480, x2: 300, y2: 455, width: 5, depth: 0, isRoot: false, isTerminal: false, leafSenescenceStage: 0 },
+        { x1: 300, y1: 455, x2: 318, y2: 432, width: 2.5, depth: 3, isRoot: false, isTerminal: true, leafSenescenceStage: 0 }
+      ];
+      const segsSen = segs.map((s) => ({ ...s, leafSenescenceStage: 3 }));
+      const r0 = makeRecordingGraphics(1440, 600);
+      const r3 = makeRecordingGraphics(1440, 600);
+      tr.plantLayer = r0; tr.buildGeometry(coralPlant, segs);
+      tr.plantLayer = r3; tr.buildGeometry(coralPlant, segsSen);
+      check(r0._events.length > 15 && JSON.stringify(r0._events) === JSON.stringify(r3._events),
+        `${spId}: renders cleanly and ignores leafSenescenceStage`);
+    }
   }
 
   console.log('\n[P2] rebuildAll after pruning removes stale segments');
