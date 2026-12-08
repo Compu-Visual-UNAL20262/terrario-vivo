@@ -341,7 +341,7 @@ function _modalOpen() {
 // classes, so every `uiManager.refs.*` reference keeps working. All styling
 // hangs off `body.pixel-hud`; if this setup ever fails, the page keeps the
 // base responsive layout and the theater mode as a fallback.
-const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null, signText: null, speciesWrap: null };
+const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null, skyInterval: null, signText: null, speciesWrap: null };
 const PIXEL_PANEL_OPEN_MIN_WIDTH = 1200; // panel starts open on wide desktop screens >= 1200 px
 
 function _setupPixelHud() {
@@ -449,35 +449,53 @@ function _syncPixelFullscreenBtn() {
   btn.classList.toggle('active', on);
 }
 
-/** Paints the page background with the terrarium's top-edge sky color. */
+/**
+ * Paints the page background (the band above/below the 2.4:1 terrarium) with
+ * the terrarium's own top-edge sky and bottom-edge ground colors.
+ * Sampled on biome change and then once per second, so it follows the
+ * day/night cycle and climate presets. Transparent pixels (canvas not drawn
+ * yet) are ignored, so the band never turns black.
+ */
+const PIXEL_SKY_REFRESH_MS = 1000;
+
 function _schedulePixelSky() {
   if (pixelHud.skyTimer) clearTimeout(pixelHud.skyTimer);
   pixelHud.skyTimer = setTimeout(_samplePixelSky, 150); // wait for the next frames
+  if (!pixelHud.skyInterval && typeof setInterval === 'function') {
+    pixelHud.skyInterval = setInterval(_samplePixelSky, PIXEL_SKY_REFRESH_MS);
+  }
+}
+
+/** Average opaque color of one canvas row between 35% and 65% of the width. */
+function _sampleCanvasRow(ctx, w, y) {
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let x = Math.floor(w * 0.35); x < w * 0.65; x += Math.max(1, Math.floor(w / 30))) {
+    const d = ctx.getImageData(x, y, 1, 1).data;
+    if (d[3] < 250) continue; // not drawn yet / transparent
+    r += d[0]; g += d[1]; b += d[2]; n += 1;
+  }
+  return n ? `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})` : null;
 }
 
 function _samplePixelSky() {
   try {
+    if (typeof document !== 'undefined' && document.hidden) return; // background tab
     const ctx = canvasEl && canvasEl.getContext && canvasEl.getContext('2d');
     if (!ctx) return;
     const w = canvasEl.width;
     const h = canvasEl.height;
-    let r = 0, g = 0, b = 0, n = 0;
-    let gr = 0, gg = 0, gb = 0;
-    for (let x = Math.floor(w * 0.35); x < w * 0.65; x += Math.max(1, Math.floor(w / 30))) {
-      const top = ctx.getImageData(x, 1, 1, 1).data;
-      r += top[0]; g += top[1]; b += top[2];
-      if (h > 4) {
-        const bot = ctx.getImageData(x, h - 2, 1, 1).data;
-        gr += bot[0]; gg += bot[1]; gb += bot[2];
-      }
-      n += 1;
+    const sky = _sampleCanvasRow(ctx, w, 1);
+    if (!sky) {
+      // Canvas not painted yet: try again shortly instead of painting black.
+      if (pixelHud.skyTimer) clearTimeout(pixelHud.skyTimer);
+      pixelHud.skyTimer = setTimeout(_samplePixelSky, 250);
+      return;
     }
-    if (!n) return;
-    const skyStr = `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
-    document.body.style.setProperty('--pixel-sky', skyStr);
+    const style = document.body.style;
+    if (style.getPropertyValue('--pixel-sky') !== sky) style.setProperty('--pixel-sky', sky);
     if (h > 4) {
-      const groundStr = `rgb(${Math.round(gr / n)}, ${Math.round(gg / n)}, ${Math.round(gb / n)})`;
-      document.body.style.setProperty('--pixel-ground', groundStr);
+      const ground = _sampleCanvasRow(ctx, w, h - 2);
+      if (ground && style.getPropertyValue('--pixel-ground') !== ground) style.setProperty('--pixel-ground', ground);
     }
   } catch (_) { /* tainted or unavailable canvas: keep the default sky/ground */ }
 }

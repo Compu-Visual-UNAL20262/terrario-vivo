@@ -2491,3 +2491,42 @@ body.pixel-hud #hud-root .climate-presets .hud-btn {
   border-image-width: 12px 10px;
   font-size: 11px;
 }
+
+/* =========================================================================
+   Pixel HUD — seamless sky band
+   The 2.4:1 terrarium rarely matches the screen proportion, so the page
+   background above it is painted with the terrarium's own sky color
+   (sketch.js samples it every second). A short fade at the canvas top edge
+   hides the seam where sun rays and clouds end.
+   ========================================================================= */
+body.pixel-hud #canvas-root::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 7%;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--pixel-sky), transparent);
+  transition: background 0.6s ease;
+}
+
+/* Portrait / square screens center the terrarium: fade the bottom edge too. */
+@media (max-aspect-ratio: 1 / 1) {
+  body.pixel-hud #canvas-root::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 5%;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(0deg, var(--pixel-ground), transparent);
+  }
+}
+
+body.pixel-hud {
+  transition: background-color 0.6s ease;
+}
