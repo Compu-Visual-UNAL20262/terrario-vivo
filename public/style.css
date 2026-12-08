@@ -3541,3 +3541,16 @@ body.pixel-hud #hud-root .grammar-rules {
   }
   body.pixel-hud #hud-root { top: calc(var(--pxl-hang-bottom, 110px) + 8px); }
 }
+
+/* Plant inspection on: no hotbar slot looks selected (see _setupInspectorHotbar). */
+body.pixel-hud.pixel-inspecting .qb-hotbar .tool-btn.active {
+  background-image: url("./assets/ui/slot_normal.png");
+}
+
+body.pixel-hud.pixel-inspecting .qb-hotbar .tool-btn.active:hover {
+  background-image: url("./assets/ui/slot_hover.png");
+}
+
+body.pixel-hud.pixel-inspecting .qb-hotbar .tool-btn.active::before {
+  transform: none;
+}

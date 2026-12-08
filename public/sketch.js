@@ -415,6 +415,9 @@ function _setupPixelHud() {
 
     // 8. Species drawer that slides out of slot 1 (Semilla).
     _setupSeedDrawer();
+
+    // 9. Plant inspection and hotbar tools exclude each other.
+    _setupInspectorHotbar();
   } catch (e) {
     console.warn('[sketch] HUD pixel no disponible:', e);
   }
@@ -802,6 +805,46 @@ function _speciesIconUrl(id) {
 function _seedSlot() {
   const refs = (uiManager && uiManager.refs) || {};
   return (refs.quickToolButtons || {})[CONFIG.TOOLS.SEED] || null;
+}
+
+/**
+ * Plant inspection and the hotbar tools are mutually exclusive. While the
+ * inspector is on, no hotbar slot looks selected (body.pixel-inspecting) and
+ * the seed drawer closes; picking any slot (click, Enter, or keys 1-5 / P)
+ * turns the inspector off so that tool works right away, even when it is the
+ * tool that was already active (that case fires no activeTool change).
+ */
+function _setupInspectorHotbar() {
+  const exitInspector = () => {
+    if (appState.inspectorEnabled) appState.inspectorEnabled = false;
+  };
+  const syncInspecting = () => {
+    const on = Boolean(appState.inspectorEnabled);
+    document.body.classList.toggle('pixel-inspecting', on);
+    if (on && seedDrawer.open) _setSeedDrawer(false);
+  };
+
+  // Capture phase: runs before the slot's own click handler sets the tool.
+  const hotbar = document.querySelector('.qb-hotbar');
+  if (hotbar) {
+    hotbar.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('.tool-btn')) exitInspector();
+    }, true);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    const t = e.target;
+    const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^[1-5]$/.test(e.key) || e.key === 'p' || e.key === 'P') exitInspector();
+  });
+
+  appState.subscribe((_s, key) => {
+    if (key === 'inspectorEnabled') syncInspecting();
+    if (key === 'activeTool') exitInspector();
+  });
+  syncInspecting();
 }
 
 function _setupSeedDrawer() {
