@@ -1786,10 +1786,18 @@ body.pixel-hud .pxl-panel-tab:hover {
   background: var(--accent);
 }
 
-/* Panel open: tab, controls and hotbar shift to the visible area; wide screens also shrink stage. */
-@media (min-width: 1200px) {
+/* Panel open: the panel OVERLAYS the terrarium; the stage keeps its full
+   size (--stage-w stays 100vw). Only the floating controls re-center in the
+   part of the screen that stays visible (--visible-w), and the hotbar slots
+   are sized to fit there. */
+body.pixel-hud {
+  --visible-w: var(--stage-w);
+}
+
+@media (min-width: 768px) {
   body.pixel-hud.pixel-panel-open {
-    --stage-w: calc(100vw - var(--pixel-panel-w));
+    --visible-w: calc(100vw - var(--pixel-panel-w));
+    --slot-size: clamp(54px, calc((var(--visible-w) - 160px) / 5.6), 102px);
   }
 }
 
@@ -1800,8 +1808,8 @@ body.pixel-hud.pixel-panel-open .pxl-panel-tab {
 body.pixel-hud.pixel-panel-open .qb-playback,
 body.pixel-hud.pixel-panel-open .qb-hotbar,
 body.pixel-hud.pixel-panel-open .terrario-toast {
-  left: calc(var(--stage-w) / 2);
-  max-width: calc(var(--stage-w) - 32px);
+  left: calc(var(--visible-w) / 2);
+  max-width: calc(var(--visible-w) - 32px);
 }
 
 body.pixel-hud.pixel-panel-open .qb-heatmap {
