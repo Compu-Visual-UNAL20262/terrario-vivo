@@ -219,6 +219,24 @@ function isMultipleOfPx(v) {
     ]);
     check(recLichen._events.some((e) => e.fill === '#d9f99d') && recLichen._events.some((e) => e.fill === '#84cc16'),
       'arid_lichen renders dithered thallus lobes and apothecia');
+
+    // Fase 5: AI custom species extreme colors (#ffffff and #000000) + 7x7 & 5x5 flowers
+    for (const hex of ['#ffffff', '#000000']) {
+      const recExt = makeRecordingGraphics(1440, 600);
+      tr.plantLayer = recExt;
+      tr.buildGeometry({
+        speciesId: 'ai_ext_' + hex,
+        maxBranchDepth: 6,
+        preset: { id: 'ai_ext_' + hex, isCustom: true, terminal: 'flower', colorStem: hex, colorLeaf: hex, colorTerminal: hex, colorRoot: hex }
+      }, [
+        { x1: 180, y1: 480, x2: 180, y2: 440, width: 8, depth: 0, isRoot: false, isTerminal: false },
+        { x1: 180, y1: 440, x2: 205, y2: 410, width: 3.2, depth: 4, isRoot: false, isTerminal: true },
+        { x1: 180, y1: 440, x2: 162, y2: 415, width: 2.0, depth: 5, isRoot: false, isTerminal: true }
+      ]);
+      const distinctCols = new Set(recExt._events.map((e) => e.fill));
+      check(distinctCols.size >= 3, `AI extreme color ${hex} preserves >= 3 distinct shading tones (got ${distinctCols.size})`);
+      check(recExt._events.some((e) => e.fill === '#facc15'), `AI floral ${hex} renders yellow blossom centers`);
+    }
   }
 
   console.log('\n[P2] rebuildAll after pruning removes stale segments');

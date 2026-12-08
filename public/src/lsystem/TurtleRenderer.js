@@ -502,13 +502,24 @@
       const key = leafHex + '|' + termHex;
       let pal = this._paletteCache.get(key);
       if (pal) return pal;
-      pal = {
-        O: this._shadeHex(leafHex, 0.36),
-        D: this._shadeHex(leafHex, 0.62),
-        M: leafHex,
-        H: this._lerpHex(leafHex, termHex, 0.65),
-        S: this._lerpHex(termHex, '#ffffff', 0.28)
-      };
+
+      const [lr, lg, lb] = this._parseHex(leafHex);
+      const [tr, tg, tb] = this._parseHex(termHex);
+      const lSum = lr + lg + lb;
+      const tSum = tr + tg + tb;
+
+      const mid = lSum < 36 ? this._lerpHex(leafHex, '#334155', 0.22) : leafHex;
+      const dark = lSum < 36
+        ? this._lerpHex(leafHex, '#1e293b', 0.35)
+        : (lSum > 700 ? this._lerpHex(leafHex, '#64748b', 0.42) : this._shadeHex(leafHex, 0.62));
+      const rim = lSum < 36
+        ? '#0f172a'
+        : (lSum > 700 ? this._lerpHex(leafHex, '#334155', 0.68) : this._shadeHex(leafHex, 0.36));
+      const hiTarget = tSum < 36 ? '#94a3b8' : termHex;
+      const hi = this._lerpHex(mid, hiTarget, 0.65);
+      const spec = tSum > 720 ? '#ffffff' : this._lerpHex(hiTarget, '#ffffff', 0.28);
+
+      pal = { O: rim, D: dark, M: mid, H: hi, S: spec };
       this._paletteCache.set(key, pal);
       return pal;
     }
@@ -665,7 +676,10 @@
             if (!s.leafDetached && s.depth >= Math.max(2, maxBranch - 2)) {
               this._drawFoliageCluster(g, ctx, s, foliage, terminalFoliage, 0.72);
             }
-            if (s.isTerminal) this._drawFlower(g, ctx, s.x2, s.y2, term);
+            if (s.isTerminal) {
+              const bigFlower = (s.width || 2) >= 2.8 || (this._segHash(s) & 1) === 0;
+              this._drawFlower(g, ctx, s.x2, s.y2, term, bigFlower);
+            }
           } else {
             const minFoliageDepth = Math.min(4, Math.max(2, maxBranch - 2));
             if (!s.leafDetached && (s.depth >= minFoliageDepth || s.isTerminal)) {
@@ -691,10 +705,14 @@
     _drawRoot(g, ctx, s, rootHex) {
       const col = this._rgba(rootHex, 0.78);
       this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, col);
-      if ((s.width || 1.5) >= 1.4) {
+      const w = s.width || 1.5;
+      if (w >= 1.4) {
         const mx = (s.x1 + s.x2) * 0.5;
         const my = (s.y1 + s.y2) * 0.5;
         this._plot(g, ctx, this._gx(mx), this._gy(my), 'rgba(253, 230, 138, 0.42)');
+        if (w >= 2.8) {
+          this._plot(g, ctx, this._gx(s.x1 * 0.7 + s.x2 * 0.3), this._gy(s.y1 * 0.7 + s.y2 * 0.3), 'rgba(253, 230, 138, 0.36)');
+        }
       }
     }
 
@@ -703,9 +721,11 @@
     // ------------------------------------------------------------------
     _drawWoodyBranch(g, ctx, s, stemHex, leafHex, maxBranch) {
       const w = Math.max(1.5, s.width || 2);
-      const deepOutline = this._shadeHex(stemHex, 0.36);
-      const darkBark = this._shadeHex(stemHex, 0.64);
-      const lightBark = this._shadeHex(stemHex, 1.28);
+      const [sr, sg, sb] = this._parseHex(stemHex);
+      const sSum = sr + sg + sb;
+      const deepOutline = sSum > 700 ? '#475569' : (sSum < 36 ? '#0f172a' : this._shadeHex(stemHex, 0.36));
+      const darkBark = sSum > 700 ? '#94a3b8' : (sSum < 36 ? '#1e293b' : this._shadeHex(stemHex, 0.64));
+      const lightBark = sSum < 36 ? '#64748b' : (sSum > 700 ? '#ffffff' : this._shadeHex(stemHex, 1.28));
 
       if (s.depth === 0) {
         const bx = this._gx(s.x1);
@@ -1111,9 +1131,13 @@
     _drawFlower(g, ctx, x, y, col, large = false) {
       const gx = this._gx(x);
       const gy = this._gy(y);
+      const [r, gr, b] = this._parseHex(col);
+      const sum = r + gr + b;
+      const outline = sum > 700 ? '#475569' : (sum < 36 ? '#0f172a' : this._shadeHex(col, 0.42));
+      const petal = sum < 36 ? '#1e293b' : col;
       const palette = {
-        O: this._shadeHex(col, 0.42),
-        P: col,
+        O: outline,
+        P: petal,
         C: '#facc15'
       };
       const stamp = large ? FLOWER_STAMP_7 : FLOWER_STAMP;
