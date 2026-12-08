@@ -297,7 +297,9 @@
       if (s.isRoot) return false;
       const envGrid = this.envGrid;
       const baseOp = plant.preset?.segmentOpacity ?? 0.25;
-      const opacity = Math.min(1, baseOp + (s.width || 2) * 0.02);
+      const stemOpacity = Math.min(1, baseOp + (s.width || 2) * 0.02);
+      // Bare leafless twigs cast far less shade than foliated branches so sunlight can reach the mid-crown.
+      const opacity = s.leafDetached ? stemOpacity * 0.20 : stemOpacity;
       envGrid.addOpacity(s.x1, s.y1, s.x2, s.y2, opacity);
       const castsFoliageCrown = baseOp >= 0.35 && plant.preset?.terminal === 'leaf';
       if (castsFoliageCrown && s.depth >= 3 && !s.leafDetached) {

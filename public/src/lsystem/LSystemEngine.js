@@ -1205,6 +1205,10 @@
       let leafBearingCount = 0;
       let attachedCount = 0;
       let sunlitAttached = 0;
+      // Use previous tick's sunlit-crown flag (and current top light) so mid-crown
+      // branches (depth >= 5) inside an open sunlit tree can regrow leaves instead
+      // of being permanently locked bare by self-shading from depth 7.
+      const hadSunlitCrown = Boolean(this._hasSunlitCrown);
 
       for (const segment of this.segments) {
         const leafBearing = segment.leafBearing ??
@@ -1222,7 +1226,8 @@
             const light = snapshot?.readLightAtPixel
               ? snapshot.readLightAtPixel(segment.x2, segment.y2)
               : (snapshot?.readAtPixel ? (snapshot.readAtPixel(segment.x2, segment.y2)?.light ?? 1) : 1);
-            if (light >= minLight * 1.15) {
+            const crownDiffuseOk = hadSunlitCrown && segment.depth >= 5 && this.energy >= 0.35;
+            if (light >= minLight * 1.15 || crownDiffuseOk) {
               segment.leafDetached = false;
               segment.leafDetachedTicks = 0;
               segment.leafAgeTicks = 0;
@@ -1246,7 +1251,8 @@
           : (snapshot?.readAtPixel ? (snapshot.readAtPixel(segment.x2, segment.y2)?.light ?? 1) : 1);
 
         segment.leafAgeTicks = (segment.leafAgeTicks || 0) + SENESCENCE_INTERVAL;
-        const lowLight = light < minLight;
+        const crownDiffuseOk = hadSunlitCrown && segment.depth >= 5 && this.energy >= 0.35;
+        const lowLight = light < minLight && !crownDiffuseOk;
         const depleted = this.energy < (this.preset.energyCost || 0.035) * 0.45;
         if (lowLight || depleted) {
           segment.leafStressTicks = (segment.leafStressTicks || 0) + SENESCENCE_INTERVAL;
@@ -1277,6 +1283,8 @@
           if (light > 0.6) sunlitAttached += 1;
         }
       }
+
+      this._hasSunlitCrown = sunlitAttached > 0;
 
       // Mature energy balance: sunlit canopy recovers via photosynthesis while
       // shaded or bare plants slowly expend maintenance energy.

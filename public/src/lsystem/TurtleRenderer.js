@@ -709,13 +709,11 @@
         this._span(g, ctx, bx - 5, by + 1, 11, 'rgba(18, 32, 16, 0.18)');
         this._plot(g, ctx, bx - 8, by, 'rgba(18, 32, 16, 0.14)');
         this._plot(g, ctx, bx + 8, by, 'rgba(18, 32, 16, 0.14)');
-        // Flared root buttress collar
+        // Gradual flared root buttress collar (smoothly joins depth-0 14px trunk)
         this._span(g, ctx, bx - 4, by, 9, deepOutline);
         this._span(g, ctx, bx - 4, by - 1, 9, deepOutline);
-        this._span(g, ctx, bx - 3, by - 2, 7, deepOutline);
         this._span(g, ctx, bx - 3, by, 6, stemHex);
         this._span(g, ctx, bx - 3, by - 1, 6, stemHex);
-        this._span(g, ctx, bx - 2, by - 2, 4, stemHex);
         this._plot(g, ctx, bx - 3, by, lightBark);
         this._plot(g, ctx, bx - 2, by - 1, lightBark);
         this._plot(g, ctx, bx + 2, by, darkBark);
@@ -732,24 +730,15 @@
         return;
       }
 
-      if (s.depth === 4) {
-        this._pixelLine1(g, ctx, s.x1, s.y1 + PX, s.x2, s.y2 + PX, darkBark);
-        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, stemHex);
-        return;
-      }
-
-      const r = w >= 7 ? 2 : (w >= 4.0 ? 1 : 0);
+      // Smooth 2px-step trunk & bough taper (14px -> 12px -> 10px -> 8px -> 6px -> 2-4px)
+      const r = w >= 10.5 ? 2.5 : (w >= 8.0 ? 2.0 : (w >= 6.0 ? 1.5 : (w >= 4.6 ? 1.0 : (w >= 3.6 ? 0.5 : 0))));
       if (r === 0) {
         this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, w >= 3.0 ? darkBark : stemHex);
         return;
       }
-      if (r === 1) {
-        this._pixelLine1(g, ctx, s.x1 - PX, s.y1, s.x2 - PX, s.y2, deepOutline);
-        this._pixelLine1(g, ctx, s.x1 + PX, s.y1, s.x2 + PX, s.y2, deepOutline);
-        this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, stemHex);
-        return;
-      }
-      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, stemHex, deepOutline, lightBark, darkBark);
+      const hi = r >= 1.5 ? lightBark : null;
+      const sh = r >= 1.5 ? darkBark : null;
+      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, stemHex, deepOutline, hi, sh);
 
       if (r >= 2 && (this._segHash(s) & 1) === 0) {
         const mx = this._gx((s.x1 + s.x2) * 0.5);
