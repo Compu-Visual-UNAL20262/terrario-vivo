@@ -54,6 +54,25 @@ terrario sheet --species forest_canopy --frames 1,8,21 --out sheet/ --png sheet.
 ### B2b — PNG rasterization — SHIPPED (see above)
 Implemented via `@resvg/resvg-js` as an optional dependency.
 
-### B4 — Live grammar editor
-Depends on the A4 UIManager split (see `docs/PHASE_A_UIMANAGER_SPLIT.md`).
-Reuses the existing Grammar Inspector + `api/_lib/validators.js` clamping.
+### B4 — Live grammar editor — SHIPPED
+`public/src/ui/GrammarEditor.js` (a decoupled panel module per
+`docs/PHASE_A_UIMANAGER_SPLIT.md`, instantiated by `UIManager`, not a full
+split) plus `public/src/lsystem/GrammarValidator.js` (pure, browser+Node
+validation/clamping mirroring `api/_lib/validators.js` without the zod dep).
+
+Launched from the Grammar Inspector ("🧬 Editor de Gramática"). Edits axiom,
+rules (`F`/`X`), angle, step length, max/root depth, growth cadence, min light,
+shade opacity, terminal kind and the four palette colors. Live validation
+(alphabet `F X + - [ ] &`, F/X keys only, ≤28 chars/production, balanced
+brackets, numeric bounds) toggles the action buttons and shows inline errors
+BEFORE anything runs. Actions:
+- **Aplicar como especie** — sanitizes, registers a `custom_edit_*` species,
+  selects it and arms the SEED tool.
+- **Previsualizar en terrario** — registers + plants one specimen and grows it a
+  fixed tick count (deterministic preview).
+- **Exportar preview SVG** — reuses the B1 pipeline over the live scene.
+- **Exportar especie (JSON)** — downloads the bounded preset.
+
+Scripts are now 17 (index.html / core loader / harness / `[R6]`). Tests:
+`test/run_grammar_editor.cjs` (30 checks: validation, clamping, simulation
+apply, deterministic preview, JSON + SVG export) and `[R5]` launcher assertion.

@@ -481,6 +481,9 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
 
   // SVG vector export button + working export over the live scene.
   assert(Boolean(ui.refs.saveSvgBtn), 'UIManager builds the SVG vector export button', 'R5');
+  // Live grammar editor panel (Phase B4) is wired and exposes its launcher.
+  assert(Boolean(ui._grammarEditor && ui._grammarEditor.refs.openBtn),
+    'UIManager wires the live Grammar Editor launcher', 'R5');
   {
     sim.spawnPlant(480, 560, 'forest_canopy');
     for (let i = 0; i < 20; i++) sim.stepOnce();
@@ -560,17 +563,19 @@ console.log('\n[R6] Architectural Integrity');
     './src/lsystem/LSystemEngine.js',
     './src/lsystem/SegmentStyle.js',
     './src/lsystem/SvgExport.js',
+    './src/lsystem/GrammarValidator.js',
     './src/lsystem/TurtleRenderer.js',
     './src/ui/ParticleSystem.js',
     './src/core/ApiClient.js',
     './src/core/SimulationEngine.js',
     './src/environment/BrushTool.js',
+    './src/ui/GrammarEditor.js',
     './src/ui/UIManager.js',
     './sketch.js'
   ];
   assert(
-    scripts.length === 15 && scripts.every((s, i) => s === expectedOrder[i]),
-    `public/index.html preserves exact 15 <script defer> order (got ${scripts.length})`,
+    scripts.length === 17 && scripts.every((s, i) => s === expectedOrder[i]),
+    `public/index.html preserves exact 17 <script defer> order (got ${scripts.length})`,
     'R6'
   );
 
@@ -587,9 +592,11 @@ console.log('\n[R6] Architectural Integrity');
     ['public/src/lsystem/LSystemEngine.js', 'Nicolas'],
     ['public/src/lsystem/SegmentStyle.js', 'Nicolas'],
     ['public/src/lsystem/SvgExport.js', 'Nicolas'],
+    ['public/src/lsystem/GrammarValidator.js', 'Nicolas'],
     ['public/src/lsystem/TurtleRenderer.js', 'Nicolas'],
     ['public/src/ui/AppState.js', 'Ariadna'],
     ['public/src/ui/ParticleSystem.js', 'Ariadna'],
+    ['public/src/ui/GrammarEditor.js', 'Ariadna'],
     ['public/src/ui/UIManager.js', 'Ariadna']
   ];
   for (const [rel, owner] of ownedFiles) {

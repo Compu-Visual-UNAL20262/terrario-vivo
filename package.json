@@ -12,7 +12,7 @@
     "dev:ai-mock": "LOCAL_AI_MOCK=1 node scripts/dev-server.mjs",
     "dev:static": "python3 -m http.server 8000 --directory public",
     "dev:vercel": "vercel dev --listen 3000",
-    "test": "node test/run.cjs && node test/run2.cjs && node test/run_api.cjs && node test/run_ai.cjs && node test/verify_fixes.cjs && node test/verify_redesign.cjs && node test/run_local_dev.cjs && node test/run_topology.cjs && node test/run_core_headless.cjs && node test/run_export.cjs && node test/run_spritesheet.cjs && node test/run_raster.cjs && node test/run_cli.cjs && node --expose-gc test/benchmark_angel.cjs",
+    "test": "node test/run.cjs && node test/run2.cjs && node test/run_api.cjs && node test/run_ai.cjs && node test/verify_fixes.cjs && node test/verify_redesign.cjs && node test/run_local_dev.cjs && node test/run_topology.cjs && node test/run_core_headless.cjs && node test/run_export.cjs && node test/run_spritesheet.cjs && node test/run_raster.cjs && node test/run_grammar_editor.cjs && node test/run_cli.cjs && node --expose-gc test/benchmark_angel.cjs",
     "deploy": "vercel --prod"
   },
   "engines": {

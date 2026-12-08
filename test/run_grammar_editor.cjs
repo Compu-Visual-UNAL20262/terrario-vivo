@@ -1,0 +1,153 @@
+// Phase B4 — live grammar editor: validation, clamping, simulation apply,
+// preview determinism, and export. Runs headlessly via the test harness.
+'use strict';
+
+const { bootSimWorld, makeGraphics } = require('./harness.cjs');
+
+let passed = 0;
+let failed = 0;
+function check(cond, msg) {
+  if (cond) { passed++; return; }
+  failed++;
+  console.error('  ✗ ' + msg);
+}
+
+function makeUi(biomeId = 'FOREST') {
+  const w = bootSimWorld();
+  const appState = new w.AppState();
+  const envGrid = new w.EnvironmentGrid();
+  const lsystemEngine = new w.LSystemEngine();
+  const turtleRenderer = new w.TurtleRenderer();
+  turtleRenderer.plantLayer = makeGraphics(1440, 600);
+  turtleRenderer._ready = true;
+  const particleSystem = new w.ParticleSystem();
+  const sim = new w.SimulationEngine({ envGrid, appState, lsystemEngine, turtleRenderer, particleSystem });
+  appState.activeBiomeId = biomeId;
+  sim.reset(biomeId);
+  const api = new w.ApiClient();
+  const ui = new w.UIManager({ appState, simEngine: sim, apiClient: api });
+  ui.build();
+  return { w, appState, sim, ui };
+}
+
+console.log('\n[GE1] GrammarValidator: validation rules');
+{
+  const { w } = makeUi();
+  const V = w.GrammarValidator;
+  check(Boolean(V), 'GrammarValidator is exposed on window');
+
+  check(V.validateGrammar({ axiom: 'X', rules: { X: 'F[+X][-X]FX', F: 'FF' } }).ok,
+    'a well-formed grammar validates');
+  check(!V.validateGrammar({ axiom: '', rules: { F: 'FF' } }).ok, 'empty axiom is rejected');
+  check(!V.validateGrammar({ axiom: 'X', rules: {} }).ok, 'no rules is rejected');
+  check(!V.validateGrammar({ axiom: 'XZ9', rules: { X: 'F' } }).ok, 'axiom with foreign symbols is rejected');
+  check(!V.validateGrammar({ axiom: 'X', rules: { X: 'F[+X' } }).ok, 'unbalanced brackets are rejected');
+  check(!V.validateGrammar({ axiom: 'X', rules: { Q: 'FF' } }).ok, 'rule keys other than F/X are rejected');
+  check(!V.validateGrammar({ axiom: 'X', rules: { X: 'F'.repeat(40) } }).ok,
+    `a production over ${V.LIMITS.RULE_MAX} chars is rejected`);
+  check(V.bracketsBalanced('F[+F[-F]]F') && !V.bracketsBalanced('F]['), 'bracketsBalanced detects mismatches');
+}
+
+console.log('\n[GE2] GrammarValidator: clamping / sanitize');
+{
+  const { w } = makeUi();
+  const V = w.GrammarValidator;
+  const dirty = {
+    label: '  My Tree  ', axiom: 'X!!', rules: { X: 'F[+X]@#', F: 'FF', Q: 'bad' },
+    angle: 999, segmentLength: -5, maxDepth: 42, rootDepth: 10, branchProb: 5,
+    minLight: 2, growthIntervalTicks: 99, segmentOpacity: 9,
+    terminal: 'bogus', colorStem: 'notacolor', colorLeaf: '#abc'
+  };
+  const s = V.sanitize(dirty, 'FOREST');
+  check(s.axiom === 'X', 'axiom is stripped to valid symbols');
+  check(s.rules.X === 'F[+X]' && s.rules.F === 'FF' && !('Q' in s.rules), 'rules cleaned; foreign keys dropped');
+  check(s.angle <= 55 && s.segmentLength >= 5 && s.maxDepth <= 7 && s.rootDepth <= 4, 'numerics clamped to bounds');
+  check(s.branchProb <= 0.65 && s.minLight <= 0.55 && s.growthIntervalTicks <= 3 && s.segmentOpacity <= 0.55,
+    'probabilistic/aesthetic fields clamped');
+  check(s.branchDepth === s.maxDepth, 'branchDepth synchronized with maxDepth');
+  check(s.terminal === 'leaf', 'invalid terminal falls back to a biome default');
+  check(/^#[0-9a-f]{6}$/.test(s.colorStem) && s.colorLeaf === '#aabbcc', 'colors normalized to #rrggbb');
+
+  const reef = V.sanitize({ axiom: 'F', rules: { F: 'F[+F]' }, rootDepth: 3 }, 'CORAL_REEF');
+  check(reef.rootDepth === 0, 'CORAL_REEF forces rootDepth 0');
+}
+
+console.log('\n[GE3] GrammarEditor: construction + live validation feedback');
+{
+  const { ui } = makeUi();
+  const ed = ui._grammarEditor;
+  check(Boolean(ed), 'UIManager instantiates a GrammarEditor');
+  ed.open();
+  // Valid defaults -> apply/preview enabled.
+  let res = ed._revalidate();
+  check(res.ok && ed.refs.applyBtn.disabled === false, 'valid defaults enable the action buttons');
+  // Break the axiom -> disabled + error feedback.
+  ed.refs.axiom.value = 'X[[[';
+  res = ed._revalidate();
+  check(!res.ok && ed.refs.applyBtn.disabled === true, 'invalid grammar disables actions');
+  check(/✗/.test(ed.refs.feedback.textContent), 'feedback shows an error marker');
+  ed.refs.axiom.value = 'X';
+  check(ed._revalidate().ok, 'fixing the axiom re-validates');
+}
+
+console.log('\n[GE4] apply as custom species + plant it');
+{
+  const { ui, sim, appState } = makeUi('FOREST');
+  const ed = ui._grammarEditor;
+  ed.open();
+  ed.refs.label.value = 'Editor Fern';
+  ed.refs.axiom.value = 'X';
+  ed.refs.ruleX.value = 'F[+X][-X]FX';
+  ed.refs.ruleF.value = 'FF';
+  ed.refs.numbers.maxDepth.value = '5';
+  ed._revalidate();
+  const preset = ed.applyAsSpecies();
+  check(Boolean(preset) && preset.id && preset.biomeId === 'FOREST', 'applyAsSpecies returns a registered preset');
+  check(appState.activeSpeciesId === preset.id, 'the new species becomes the active selection');
+  check(Boolean(sim.lsystemEngine && ui.appState), 'sim wiring intact');
+  // It is registered and plantable.
+  const plant = sim.spawnPlant(480, 560, preset.id);
+  check(Boolean(plant), 'the custom species can be planted');
+  for (let i = 0; i < 25; i++) sim.stepOnce();
+  check(sim.metrics.totalSegments > 10, `the edited grammar grows in simulation (${sim.metrics.totalSegments} segs)`);
+}
+
+console.log('\n[GE5] preview is deterministic');
+{
+  const run = () => {
+    const { ui, sim } = makeUi('FOREST');
+    const ed = ui._grammarEditor;
+    ed.open();
+    ed.refs.axiom.value = 'X';
+    ed.refs.ruleX.value = 'F[+X][-X]FX';
+    ed.refs.ruleF.value = 'FF';
+    ed._revalidate();
+    const plant = ed.preview(30);
+    return plant.segments.map((s) => `${s.x1},${s.y1},${s.x2},${s.y2}`).join('|');
+  };
+  check(run() === run(), 'two previews of the same grammar are geometry-identical');
+}
+
+console.log('\n[GE6] export edited grammar: species JSON + scene SVG');
+{
+  const { ui, sim } = makeUi('FOREST');
+  const ed = ui._grammarEditor;
+  ed.open();
+  ed.refs.label.value = 'Export Me';
+  ed.refs.axiom.value = 'X';
+  ed.refs.ruleX.value = 'F[+X][-X]FX';
+  ed.refs.ruleF.value = 'FF';
+  ed._revalidate();
+  const json = ed.exportSpeciesJson();
+  check(json && json.axiom === 'X' && json.rules.X === 'F[+X][-X]FX' && json.branchDepth === json.maxDepth,
+    'exportSpeciesJson returns a valid, bounded preset');
+
+  // Plant + grow, then SVG export reflects the edited grammar.
+  ed.preview(30);
+  const svg = ed.exportPreviewSvg();
+  check(typeof svg === 'string' && svg.startsWith('<?xml') && /<line/.test(svg),
+    'exportPreviewSvg serializes the edited plant to SVG');
+}
+
+console.log(`\n============================\nPASS checks: ${passed}  FAIL checks: ${failed}`);
+if (failed > 0) process.exit(1);

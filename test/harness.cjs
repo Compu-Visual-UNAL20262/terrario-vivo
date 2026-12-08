@@ -108,11 +108,13 @@ function bootSimWorld() {
     'src/lsystem/LSystemEngine.js',
     'src/lsystem/SegmentStyle.js',
     'src/lsystem/SvgExport.js',
+    'src/lsystem/GrammarValidator.js',
     'src/lsystem/TurtleRenderer.js',
     'src/ui/ParticleSystem.js',
     'src/core/ApiClient.js',
     'src/core/SimulationEngine.js',
     'src/environment/BrushTool.js',
+    'src/ui/GrammarEditor.js',
     'src/ui/UIManager.js'
   ]);
   return w;

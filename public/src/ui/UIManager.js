@@ -32,6 +32,10 @@
       this._toastTimer = null;
       this._shareCache = { sig: null, url: null };
       this._onKeyDown = (e) => this.handleKeyDown(e);
+      // Live L-System grammar editor panel (Phase B4), decoupled module.
+      this._grammarEditor = (typeof window !== 'undefined' && window.GrammarEditor)
+        ? new window.GrammarEditor(this)
+        : null;
     }
 
     /** Builds the HUD DOM tree, under-canvas quick dock, and keyboard shortcuts once. */
@@ -1304,6 +1308,10 @@
       this.refs.grammarBadges = badges;
 
       wrap.append(specs, rulesTitle, rules, legend, teleTitle, badges);
+      // Live grammar editor launcher (decoupled GrammarEditor module).
+      if (this._grammarEditor) {
+        wrap.append(this._grammarEditor.buildButton());
+      }
       return wrap;
     }
 
