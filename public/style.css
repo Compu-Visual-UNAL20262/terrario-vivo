@@ -2902,8 +2902,10 @@ body.pixel-hud .pxl-seed-drawer-row {
 }
 
 /* Bare icon, no slot frame, resting slightly tilted like loose items.
-   Tilt uses the individual `rotate` property and the slide-in uses
-   `translate`, so neither animation overrides the other. */
+   The icon lives in ::before, which is the ONLY part that tilts and shakes;
+   the button itself never rotates, so the name label (::after) stays still.
+   The slide-in animates the button's `translate`, the shake the icon's
+   `rotate`, so neither overrides the other. */
 body.pixel-hud .pxl-drawer-slot {
   --tilt: -6deg;
   position: relative;
@@ -2912,13 +2914,20 @@ body.pixel-hud .pxl-drawer-slot {
   height: var(--drawer-icon);
   padding: 0;
   border: 0;
+  background: none;
   cursor: pointer;
+  animation: pxl-drawer-slot-in 0.2s steps(3, end) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+
+body.pixel-hud .pxl-drawer-slot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: var(--icon) center / contain no-repeat;
   image-rendering: pixelated;
   rotate: var(--tilt);
   filter: drop-shadow(0 2px 0 rgba(44, 24, 30, 0.45));
-  animation: pxl-drawer-slot-in 0.2s steps(3, end) both;
-  animation-delay: calc(var(--i, 0) * 40ms);
 }
 
 body.pixel-hud .pxl-drawer-slot:nth-child(4n + 2) { --tilt: 5deg; }
@@ -2931,16 +2940,16 @@ body.pixel-hud .pxl-drawer-slot.pxl-drawer-add { --tilt: 4deg; }
   to { opacity: 1; translate: 0 0; }
 }
 
-/* Hover: one short shake when the pointer arrives, then it rests again.
-   The slide-in stays first in the list so it never replays. */
 body.pixel-hud .pxl-drawer-slot:hover,
 body.pixel-hud .pxl-drawer-slot:focus-visible {
-  animation:
-    pxl-drawer-slot-in 0.2s steps(3, end) both,
-    pxl-drawer-shake 0.32s steps(6, end) 1;
-  animation-delay: calc(var(--i, 0) * 40ms), 0s;
   z-index: 1;
   outline: none;
+}
+
+/* Hover: one short shake of the icon only, then it rests again. */
+body.pixel-hud .pxl-drawer-slot:hover::before,
+body.pixel-hud .pxl-drawer-slot:focus-visible::before {
+  animation: pxl-drawer-shake 0.32s steps(6, end) 1;
 }
 
 @keyframes pxl-drawer-shake {
@@ -2952,14 +2961,14 @@ body.pixel-hud .pxl-drawer-slot:focus-visible {
 }
 
 /* Selected species: a yellow pixel outline that follows the icon's shape. */
-body.pixel-hud .pxl-drawer-slot.active {
+body.pixel-hud .pxl-drawer-slot.active::before {
   filter:
     drop-shadow(2px 0 0 #ffd166) drop-shadow(-2px 0 0 #ffd166)
     drop-shadow(0 2px 0 #ffd166) drop-shadow(0 -2px 0 #ffd166)
     drop-shadow(0 2px 0 rgba(44, 24, 30, 0.45));
 }
 
-body.pixel-hud .pxl-drawer-slot:active {
+body.pixel-hud .pxl-drawer-slot:active::before {
   translate: 0 2px;
 }
 
@@ -2969,7 +2978,7 @@ body.pixel-hud .pxl-drawer-slot::after {
   position: absolute;
   left: 50%;
   bottom: calc(100% + var(--drawer-border, 12px) + 10px);
-  transform: translateX(-50%) rotate(calc(-1 * var(--tilt, 0deg)));
+  transform: translateX(-50%);
   width: max-content;
   max-width: 220px;
   padding: 3px 8px;
@@ -2991,8 +3000,8 @@ body.pixel-hud .pxl-drawer-slot:focus-visible::after {
 }
 
 /* "+" slot: dimmed when the AI is not configured (still clickable: explains why). */
-body.pixel-hud .pxl-drawer-add.is-disabled {
-  filter: grayscale(0.8) brightness(0.92);
+body.pixel-hud .pxl-drawer-add.is-disabled::before {
+  filter: grayscale(0.8) brightness(0.92) drop-shadow(0 2px 0 rgba(44, 24, 30, 0.45));
 }
 
 /* Slot 1 shows the active species as a corner badge. */
@@ -3019,8 +3028,8 @@ body.pixel-hud .qb-hotbar .tool-btn[data-tool="SEED"]::after {
 @media (prefers-reduced-motion: reduce) {
   body.pixel-hud .pxl-seed-drawer:not([hidden]),
   body.pixel-hud .pxl-drawer-slot,
-  body.pixel-hud .pxl-drawer-slot:hover,
-  body.pixel-hud .pxl-drawer-slot:focus-visible {
+  body.pixel-hud .pxl-drawer-slot:hover::before,
+  body.pixel-hud .pxl-drawer-slot:focus-visible::before {
     animation: none;
   }
 }
