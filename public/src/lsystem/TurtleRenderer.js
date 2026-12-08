@@ -63,15 +63,22 @@
       const terminalKind = preset.terminal || 'leaf';
       const maxBranch = plant?.maxBranchDepth || preset.maxDepth || preset.branchDepth || 5;
       const flowAlign = preset.flowAlignment || 'none';
-      const isLichen =
-        speciesId === 'arid_lichen' ||
-        Boolean(preset.isAnchorable && (plant?.maxRootDepth ?? preset.rootDepth ?? 0) === 0 && preset.biomeId === 'ARID_CAVE');
-      const isCactus =
-        speciesId === 'arid_cactus' ||
-        (terminalKind === 'flower' && maxBranch >= 6 && preset.biomeId === 'ARID_CAVE');
-      const isFern =
-        speciesId === 'forest_pioneer' ||
-        (terminalKind === 'leaf' && maxBranch <= 5 && !preset.isCustom);
+      // Shared morphology classification (same source of truth as the SVG /
+      // sprite exporters, so canvas and exports never diverge).
+      const SS = global.SegmentStyle;
+      const kind = SS ? SS.classifyPlant(plant) : null;
+      const isLichen = kind
+        ? kind === 'lichen'
+        : (speciesId === 'arid_lichen' ||
+           Boolean(preset.isAnchorable && (plant?.maxRootDepth ?? preset.rootDepth ?? 0) === 0 && preset.biomeId === 'ARID_CAVE'));
+      const isCactus = kind
+        ? kind === 'cactus'
+        : (speciesId === 'arid_cactus' ||
+           (terminalKind === 'flower' && maxBranch >= 6 && preset.biomeId === 'ARID_CAVE'));
+      const isFern = kind
+        ? kind === 'fern'
+        : (speciesId === 'forest_pioneer' ||
+           (terminalKind === 'leaf' && maxBranch <= 5 && !preset.isCustom));
 
       g.push();
       for (const s of newSegments) {

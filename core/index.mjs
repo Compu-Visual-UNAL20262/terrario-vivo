@@ -26,6 +26,7 @@ const CORE_FILES = [
   'src/lsystem/Ecosystems.js',
   'src/environment/EnvironmentGrid.js',
   'src/lsystem/LSystemEngine.js',
+  'src/lsystem/SegmentStyle.js',
   'src/lsystem/TurtleRenderer.js',
   'src/ui/ParticleSystem.js',
   'src/core/SimulationEngine.js'

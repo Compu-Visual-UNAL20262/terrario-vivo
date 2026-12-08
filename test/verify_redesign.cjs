@@ -548,6 +548,7 @@ console.log('\n[R6] Architectural Integrity');
     './src/lsystem/Ecosystems.js',
     './src/environment/EnvironmentGrid.js',
     './src/lsystem/LSystemEngine.js',
+    './src/lsystem/SegmentStyle.js',
     './src/lsystem/TurtleRenderer.js',
     './src/ui/ParticleSystem.js',
     './src/core/ApiClient.js',
@@ -557,8 +558,8 @@ console.log('\n[R6] Architectural Integrity');
     './sketch.js'
   ];
   assert(
-    scripts.length === 13 && scripts.every((s, i) => s === expectedOrder[i]),
-    `public/index.html preserves exact 13 <script defer> order (got ${scripts.length})`,
+    scripts.length === 14 && scripts.every((s, i) => s === expectedOrder[i]),
+    `public/index.html preserves exact 14 <script defer> order (got ${scripts.length})`,
     'R6'
   );
 
@@ -573,6 +574,7 @@ console.log('\n[R6] Architectural Integrity');
     ['public/src/environment/BrushTool.js', 'Deivid'],
     ['public/src/lsystem/Ecosystems.js', 'Nicolas'],
     ['public/src/lsystem/LSystemEngine.js', 'Nicolas'],
+    ['public/src/lsystem/SegmentStyle.js', 'Nicolas'],
     ['public/src/lsystem/TurtleRenderer.js', 'Nicolas'],
     ['public/src/ui/AppState.js', 'Ariadna'],
     ['public/src/ui/ParticleSystem.js', 'Ariadna'],
