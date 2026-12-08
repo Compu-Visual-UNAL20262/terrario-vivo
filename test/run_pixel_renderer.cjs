@@ -189,6 +189,36 @@ function isMultipleOfPx(v) {
       check(r0._events.length > 15 && JSON.stringify(r0._events) === JSON.stringify(r3._events),
         `${spId}: renders cleanly and ignores leafSenescenceStage`);
     }
+
+    // Fase 4: arid_cactus 3-rib + cream spines + 7x7 flower & arid_lichen rock-hugging
+    const cactusPlant = {
+      speciesId: 'arid_cactus',
+      maxBranchDepth: 7,
+      preset: { id: 'arid_cactus', biomeId: 'ARID_CAVE', terminal: 'flower', colorStem: '#15803d', colorLeaf: '#22c55e', colorTerminal: '#fb7185' }
+    };
+    const recCactus = makeRecordingGraphics(1440, 600);
+    tr.plantLayer = recCactus;
+    tr.buildGeometry(cactusPlant, [
+      { x1: 500, y1: 480, x2: 500, y2: 450, width: 12, depth: 0, isRoot: false, isTerminal: false },
+      { x1: 500, y1: 450, x2: 500, y2: 420, width: 10, depth: 2, isRoot: false, isTerminal: true }
+    ]);
+    const hasCreamSpine = recCactus._events.some((e) => e.fill === '#fef3c7');
+    const hasYellowCenter = recCactus._events.some((e) => e.fill === '#facc15');
+    check(hasCreamSpine && hasYellowCenter, 'arid_cactus renders cream spines and 7x7 yellow-centered blossom');
+
+    const lichenPlant = {
+      speciesId: 'arid_lichen',
+      maxBranchDepth: 4,
+      maxRootDepth: 0,
+      preset: { id: 'arid_lichen', biomeId: 'ARID_CAVE', isAnchorable: true, rootDepth: 0, terminal: 'polyp', colorStem: '#0d9488', colorLeaf: '#84cc16', colorTerminal: '#d9f99d' }
+    };
+    const recLichen = makeRecordingGraphics(1440, 600);
+    tr.plantLayer = recLichen;
+    tr.buildGeometry(lichenPlant, [
+      { x1: 700, y1: 440, x2: 710, y2: 432, width: 3, depth: 2, isRoot: false, isTerminal: true }
+    ]);
+    check(recLichen._events.some((e) => e.fill === '#d9f99d') && recLichen._events.some((e) => e.fill === '#84cc16'),
+      'arid_lichen renders dithered thallus lobes and apothecia');
   }
 
   console.log('\n[P2] rebuildAll after pruning removes stale segments');

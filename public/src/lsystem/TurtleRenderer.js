@@ -215,6 +215,16 @@
     '..O.O..'
   ]);
 
+  const FLOWER_STAMP_7 = compileStamp([
+    '..O.O..',
+    '.OPPPO.',
+    'OPPCPPO',
+    'OPCCCPO',
+    'OPPCPPO',
+    '.OPPPO.',
+    '..O.O..'
+  ]);
+
   // 3x3 pixel fruit (apple/berry) nestled in mature canopy clusters
   const FRUIT_STAMP = compileStamp([
     '.P.',
@@ -640,7 +650,7 @@
 
         if (isCactus) {
           this._drawCactusSegment(g, ctx, s, stem, leaf);
-          if (s.isTerminal) this._drawFlower(g, ctx, s.x2, s.y2, term);
+          if (s.isTerminal) this._drawFlower(g, ctx, s.x2, s.y2, term, true);
         } else if (isLichen) {
           this._drawLichenSegment(g, ctx, s, stem, leaf, term);
         } else if (isFern) {
@@ -953,7 +963,7 @@
     }
 
     // ------------------------------------------------------------------
-    // Columnar Saguaro Cactus: pixel ribs, dark green rim & spines
+    // Columnar Saguaro Cactus: 3 vertical ribs, cream/brown spines & 7x7 crown blossom
     // ------------------------------------------------------------------
     _drawCactusSegment(g, ctx, s, stemHex, leafHex) {
       const w = Math.max(9.5, s.width || 12);
@@ -964,31 +974,116 @@
       const nx = -Math.sin(ang);
       const ny = Math.cos(ang);
 
-      const darkRim = this._shadeHex(stemHex, 0.36);
-      const shadowRib = this._shadeHex(stemHex, 0.70);
+      const darkRim = this._shadeHex(stemHex, 0.34);
+      const shadowRib = this._shadeHex(stemHex, 0.72);
 
-      const mx = (s.x1 + s.x2) * 0.5;
-      const my = (s.y1 + s.y2) * 0.5;
-      const spineOut = (r + 1.5) * PX;
-      this._plot(g, ctx, this._gx(mx - nx * spineOut), this._gy(my - ny * spineOut), '#451a03');
-      this._plot(g, ctx, this._gx(mx + nx * spineOut), this._gy(my + ny * spineOut), '#451a03');
+      if (s.depth === 0) {
+        const bx = this._gx(s.x1);
+        const by = this._gy(s.y1);
+        this._span(g, ctx, bx - 5, by, 11, 'rgba(38, 24, 8, 0.25)');
+        this._span(g, ctx, bx - 4, by + 1, 9, 'rgba(38, 24, 8, 0.16)');
+      }
 
-      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, r, stemHex, darkRim, leafHex, shadowRib);
+      // 1-2px cream & warm brown spines protruding along ribs
+      for (const u of [0.32, 0.68]) {
+        const sx = s.x1 + dx * u;
+        const sy = s.y1 + dy * u;
+        const out1 = (r + 1.3) * PX;
+        const out2 = (r + 2.1) * PX;
+        this._plot(g, ctx, this._gx(sx - nx * out1), this._gy(sy - ny * out1), '#451a03');
+        this._plot(g, ctx, this._gx(sx - nx * out2), this._gy(sy - ny * out2), '#fef3c7');
+        this._plot(g, ctx, this._gx(sx + nx * out1), this._gy(sy + ny * out1), '#451a03');
+        this._plot(g, ctx, this._gx(sx + nx * out2), this._gy(sy + ny * out2), '#fef3c7');
+      }
+
+      // 3-rib pixel scanline capsule (mid left, bright center rib, shadow right)
+      const ax = this._gx(s.x1);
+      const ay = this._gy(s.y1);
+      const bx = this._gx(s.x2);
+      const by = this._gy(s.y2);
+      const rIn = r + 0.2;
+      const rOut = r + 1.1;
+      const minY = Math.min(ay, by) - Math.ceil(rOut);
+      const maxY = Math.max(ay, by) + Math.ceil(rOut);
+      const cdx = bx - ax;
+      const cdy = by - ay;
+      const clen = Math.hypot(cdx, cdy);
+      const hasQuad = clen > 1e-4;
+      const ux = hasQuad ? (-cdy / clen) : 0;
+      const uy = hasQuad ? (cdx / clen) : 0;
+
+      const ip0x = ax + ux * rIn, ip0y = ay + uy * rIn;
+      const ip1x = bx + ux * rIn, ip1y = by + uy * rIn;
+      const ip2x = bx - ux * rIn, ip2y = by - uy * rIn;
+      const ip3x = ax - ux * rIn, ip3y = ay - uy * rIn;
+
+      const op0x = ax + ux * rOut, op0y = ay + uy * rOut;
+      const op1x = bx + ux * rOut, op1y = by + uy * rOut;
+      const op2x = bx - ux * rOut, op2y = by - uy * rOut;
+      const op3x = ax - ux * rOut, op3y = ay - uy * rOut;
+
+      const inSpan = this._inSpan;
+      const outSpan = this._outSpan;
+
+      for (let y = minY; y <= maxY; y++) {
+        const hasIn = capsuleSpanAtRow(ax, ay, bx, by, rIn, y, ip0x, ip0y, ip1x, ip1y, ip2x, ip2y, ip3x, ip3y, hasQuad, inSpan);
+        const hasOut = capsuleSpanAtRow(ax, ay, bx, by, rOut, y, op0x, op0y, op1x, op1y, op2x, op2y, op3x, op3y, hasQuad, outSpan);
+        if (hasOut) {
+          if (!hasIn) {
+            this._span(g, ctx, outSpan[0], y, outSpan[1] - outSpan[0] + 1, darkRim);
+            continue;
+          }
+          if (outSpan[0] < inSpan[0]) this._span(g, ctx, outSpan[0], y, inSpan[0] - outSpan[0], darkRim);
+          if (outSpan[1] > inSpan[1]) this._span(g, ctx, inSpan[1] + 1, y, outSpan[1] - inSpan[1], darkRim);
+        }
+        if (!hasIn) continue;
+        const ix0 = inSpan[0];
+        const ix1 = inSpan[1];
+        const width = ix1 - ix0 + 1;
+        if (width >= 5) {
+          const mid = ix0 + (width >> 1);
+          this._span(g, ctx, ix0, y, mid - ix0, stemHex);
+          this._plot(g, ctx, mid, y, leafHex);
+          this._span(g, ctx, mid + 1, y, ix1 - mid, shadowRib);
+        } else if (width >= 3) {
+          this._plot(g, ctx, ix0, y, stemHex);
+          this._span(g, ctx, ix0 + 1, y, width - 2, leafHex);
+          this._plot(g, ctx, ix1, y, shadowRib);
+        } else {
+          this._span(g, ctx, ix0, y, width, stemHex);
+        }
+      }
     }
 
     // ------------------------------------------------------------------
-    // Crustose Rock Lichen: pixelated thallus lobes & nodules
+    // Crustose Rock Lichen: rock-hugging dithered thallus & apothecia
     // ------------------------------------------------------------------
     _drawLichenSegment(g, ctx, s, stemHex, leafHex, termHex) {
-      const darkRim = this._shadeHex(stemHex, 0.40);
-      this._drawCapsule(g, ctx, s.x1, s.y1, s.x2, s.y2, 0, stemHex, darkRim);
+      const darkRim = this._shadeHex(stemHex, 0.44);
+      this._pixelLine1(g, ctx, s.x1, s.y1 + PX, s.x2, s.y2 + PX, darkRim);
+      this._pixelLine1(g, ctx, s.x1, s.y1, s.x2, s.y2, stemHex);
 
+      // Dithered crustose thallus lobes hugging the rock surface
+      const h = this._segHash(s);
       const mx = this._gx((s.x1 + s.x2) * 0.5);
       const my = this._gy((s.y1 + s.y2) * 0.5);
-      this._span(g, ctx, mx - 1, my, 3, leafHex);
+      const lobeCol = (h & 1) === 0 ? leafHex : stemHex;
+      const altCol = (h & 1) === 0 ? stemHex : leafHex;
+      this._plot(g, ctx, mx - 1, my, lobeCol);
+      this._plot(g, ctx, mx, my, altCol);
+      this._plot(g, ctx, mx + 1, my, lobeCol);
+      this._plot(g, ctx, mx, my - 1, leafHex);
+      if ((h & 2) === 0) {
+        this._plot(g, ctx, mx - 1, my - 1, termHex);
+      }
+
+      // Cup-like lime apothecia nodules on outer lobes/terminals
       if (s.isTerminal || s.depth >= 2) {
         const tx = this._gx(s.x2);
         const ty = this._gy(s.y2);
+        this._span(g, ctx, tx - 1, ty + 1, 3, darkRim);
+        this._span(g, ctx, tx - 1, ty, 3, leafHex);
+        this._plot(g, ctx, tx, ty - 1, termHex);
         this._plot(g, ctx, tx, ty, termHex);
       }
     }
@@ -1013,7 +1108,7 @@
       }
     }
 
-    _drawFlower(g, ctx, x, y, col) {
+    _drawFlower(g, ctx, x, y, col, large = false) {
       const gx = this._gx(x);
       const gy = this._gy(y);
       const palette = {
@@ -1021,7 +1116,9 @@
         P: col,
         C: '#facc15'
       };
-      this._stampCompiled(g, ctx, gx, gy, FLOWER_STAMP, palette, 'fl|' + col, false);
+      const stamp = large ? FLOWER_STAMP_7 : FLOWER_STAMP;
+      const prefix = large ? 'fl7|' : 'fl|';
+      this._stampCompiled(g, ctx, gx, gy, stamp, palette, prefix + col, false);
     }
 
     /** Clears the entire cached plant buffer (called on scene reset). */
