@@ -118,6 +118,9 @@
               if (paint || n > 0) this.envGrid.recomputeLight();
               return n;
             })();
+          if (paint && changed > 0) {
+            this.simEngine.applyRockImpact?.(cx, cy, this.radius);
+          }
           if (paint || changed > 0) {
             this.simEngine.recordEnvAction?.('o', cx, cy, paint ? 1 : 0, this.radius);
             if (this.particles) this.particles.emitBrushEffect(x, y, tool);

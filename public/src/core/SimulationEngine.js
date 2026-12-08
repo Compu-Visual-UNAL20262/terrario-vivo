@@ -500,6 +500,149 @@
     }
 
     /**
+     * Enforces physical rock impact on existing plants after painting ROCK cells:
+     * crushes non-lithophyte plants whose base is buried, prunes aerial subtrees
+     * intersecting rock, and severs buried root segments / rootNodes.
+     * @returns {{ crushedPlants: number, cutSegments: number }}
+     */
+    applyRockImpact(cx, cy, radius = 2) {
+      const out = { crushedPlants: 0, cutSegments: 0 };
+      if (!this.plants.length) return out;
+      const envGrid = this.envGrid;
+      const cell = envGrid.cell;
+      const px = (cx + 0.5) * cell;
+      const py = (cy + 0.5) * cell;
+      const rPx = (radius + 0.5) * cell;
+      let changed = false;
+
+      for (const plant of this.plants) {
+        if (!plant.alive) continue;
+        const anchors = plant.preset?.anchorSubstrates;
+        const isRockAnchor = Array.isArray(anchors) && anchors.includes(CONFIG.SUBSTRATES.ROCK);
+        const baseCell = envGrid.getCellAt(plant.x, plant.y);
+
+        if (baseCell && baseCell.isObstacle && !isRockAnchor) {
+          plant.alive = false;
+          plant.growing = false;
+          out.cutSegments += (plant.segments || []).length;
+          plant.segments = [];
+          plant.apices = [];
+          plant.rootNodes = [];
+          out.crushedPlants += 1;
+          changed = true;
+          continue;
+        }
+
+        const segs = Array.isArray(plant.segments) ? plant.segments : [];
+        const aerialHits = [];
+        for (let i = 0; i < segs.length; i++) {
+          const s = segs[i];
+          if (s.isRoot) continue;
+          const tip = envGrid.getCellAt(s.x2, s.y2);
+          const mid = envGrid.getCellAt((s.x1 + s.x2) * 0.5, (s.y1 + s.y2) * 0.5);
+          const start = envGrid.getCellAt(s.x1, s.y1);
+          const isAnchorCollar = isRockAnchor && s.x1 === plant.x && s.y1 === plant.y;
+          const hit = isAnchorCollar
+            ? Boolean((tip && tip.isObstacle) || (mid && mid.isObstacle))
+            : Boolean((start && start.isObstacle) || (mid && mid.isObstacle) || (tip && tip.isObstacle));
+          if (hit) aerialHits.push(i);
+        }
+
+        if (aerialHits.length > 0) {
+          const removed = typeof plant.pruneBranch === 'function'
+            ? plant.pruneBranch(aerialHits, { x: px, y: py, radius: rPx, fromRock: true })
+            : this._pruneSubtreeFallback(plant, aerialHits, px, py, rPx);
+          const cnt = Array.isArray(removed) ? removed.length : Math.max(0, Number(removed) || 0);
+          if (cnt > 0) {
+            out.cutSegments += cnt;
+            changed = true;
+          }
+        }
+
+        const rootCut = this._pruneBuriedRoots(plant);
+        if (rootCut > 0) {
+          out.cutSegments += rootCut;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        if (out.crushedPlants > 0) {
+          this.plants = this.plants.filter((p) => p.alive);
+        }
+        this.rebuildCanopyOpacity();
+        envGrid.recomputeLight();
+        if (!this._replaying) {
+          this._rebuildPlantLayer();
+          if (out.cutSegments > 0) this.particleSystem?.emitPruneEffect?.(px, py, out);
+        }
+        this._recomputeAggregateMetrics();
+      }
+      return out;
+    }
+
+    /** Severs root segments intersecting rocks (plus descendants) and updates rootNodes. */
+    _pruneBuriedRoots(plant) {
+      const segs = Array.isArray(plant.segments) ? plant.segments : [];
+      const envGrid = this.envGrid;
+      const rootHits = [];
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (!s.isRoot) continue;
+        const tip = envGrid.getCellAt(s.x2, s.y2);
+        const mid = envGrid.getCellAt((s.x1 + s.x2) * 0.5, (s.y1 + s.y2) * 0.5);
+        if ((tip && tip.isObstacle) || (mid && mid.isObstacle)) rootHits.push(i);
+      }
+      if (!rootHits.length && !plant.rootNodes?.length) return 0;
+
+      const removedIdx = new Set(rootHits);
+      if (rootHits.length > 0) {
+        const key = (px, py) => px + ',' + py;
+        const byOrigin = new Map();
+        for (let i = 0; i < segs.length; i++) {
+          const s = segs[i];
+          if (!s.isRoot) continue;
+          const k = key(s.x1, s.y1);
+          let list = byOrigin.get(k);
+          if (!list) { list = []; byOrigin.set(k, list); }
+          list.push(i);
+        }
+        const queue = rootHits.slice();
+        while (queue.length) {
+          const idx = queue.pop();
+          const children = byOrigin.get(key(segs[idx].x2, segs[idx].y2));
+          if (children) for (const c of children) if (!removedIdx.has(c)) { removedIdx.add(c); queue.push(c); }
+        }
+        const deadRootTips = new Set();
+        const kept = [];
+        for (let i = 0; i < segs.length; i++) {
+          if (removedIdx.has(i)) deadRootTips.add(key(segs[i].x2, segs[i].y2));
+          else kept.push(segs[i]);
+        }
+        for (const s of kept) if (s.isRoot) deadRootTips.delete(key(s.x2, s.y2));
+        plant.segments = kept;
+        plant.apices = (plant.apices || []).filter((a) => {
+          if (a.kind !== 'root') return true;
+          if (deadRootTips.has(key(a.x, a.y))) return false;
+          return !envGrid.getCellAt(a.x, a.y)?.isObstacle;
+        });
+        plant.moduleCount = Math.max(1, (plant.moduleCount || 1) - removedIdx.size);
+        if (plant.apices.length === 0) plant.growing = false;
+      }
+
+      if (Array.isArray(plant.rootNodes) && plant.rootNodes.length) {
+        const liveRootTips = new Set(
+          (plant.segments || []).filter((s) => s.isRoot).map((s) => `${s.x2},${s.y2}`)
+        );
+        plant.rootNodes = plant.rootNodes.filter((rn) =>
+          !envGrid.getCellAt(rn.x, rn.y)?.isObstacle &&
+          (removedIdx.size === 0 || liveRootTips.has(`${rn.x},${rn.y}`))
+        );
+      }
+      return removedIdx.size;
+    }
+
+    /**
      * Returns pruned litter to the first open substrate cell below (x, y) in the
      * cut column and its two neighbors.
      * @returns {number} Nutrients actually added (after the [0, 1] cell clamp).
@@ -942,7 +1085,10 @@
       if (kind === 'p') {
         this.pruneAt(ev[2], ev[3], ev[4]);
       } else if (kind === 'o') {
-        this.envGrid.paintObstacleCircle?.(ev[2], ev[3], Boolean(ev[4]), ev[5] ?? 2);
+        const paint = Boolean(ev[4]);
+        const r = ev[5] ?? 2;
+        const changed = this.envGrid.paintObstacleCircle?.(ev[2], ev[3], paint, r);
+        if (paint && changed > 0) this.applyRockImpact(ev[2], ev[3], r);
       } else if (kind === 'f') {
         this.envGrid.applyFertilizerCircle?.(ev[2], ev[3], ev[4] ?? 2);
       } else if (kind === 'l') {

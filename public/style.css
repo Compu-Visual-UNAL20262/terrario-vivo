@@ -260,8 +260,11 @@ input[type="range"] {
 
 .hud-metrics div {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
   background: var(--metric-bg);
   border: 2px solid var(--ink);
   border-radius: 4px;
@@ -1435,13 +1438,15 @@ body.is-theater .theater-dock {
 
 body.pixel-hud {
   --pixel-panel-w: 340px;
+  --stage-w: 100vw;
   --pixel-sky: #bfe8ff;
+  --pixel-ground: #663414;
   --pixel-cream: #f5efe6;
   --pixel-card: #fffaf2;
   --pixel-wood: #5a3a1e;
   --pixel-font: "Silkscreen", "Press Start 2P", ui-monospace, monospace;
-  --slot-size: 102px;   /* 3x the 34px slot art: crisp nearest-neighbour scaling */
-  --slot-icon: 48px;    /* 3x the 16px icon grid */
+  --slot-size: clamp(54px, calc((var(--stage-w) - 160px) / 5.6), 102px);
+  --slot-icon: calc(var(--slot-size) * 0.47);
   --ctl-icon: 32px;     /* 2x the 16px icon grid */
   overflow: hidden;
   background: var(--pixel-sky);
@@ -1452,7 +1457,7 @@ body.pixel-hud .theater-dock {
   display: none;
 }
 
-/* ---------- Stage: terrarium anchored to the bottom, sky fills the rest ---------- */
+/* ---------- Stage: terrarium anchored to the bottom, sky fills above ---------- */
 body.pixel-hud #app-layout {
   position: fixed;
   inset: 0;
@@ -1465,16 +1470,18 @@ body.pixel-hud #canvas-root {
   position: absolute;
   top: auto;
   bottom: 0;
-  left: 0;
-  right: 0;
-  margin-inline: auto;
-  width: min(100vw, calc(100vh * var(--canvas-aspect)));
-  width: min(100vw, calc(100dvh * var(--canvas-aspect)));
+  left: calc(var(--stage-w) / 2);
+  right: auto;
+  transform: translateX(-50%);
+  margin: 0;
+  width: min(var(--stage-w), calc(100vh * var(--canvas-aspect)));
+  width: min(var(--stage-w), calc(100dvh * var(--canvas-aspect)));
   max-width: none;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   background: transparent;
+  transition: left 0.22s ease, width 0.22s ease;
 }
 
 /* Toasts float centered right below the top controls. */
@@ -1632,11 +1639,11 @@ body.pixel-hud .tool-btn[data-tool="PRUNE"]::before { background-image: url("./a
 body.pixel-hud .qb-hotbar .tool-btn kbd {
   display: block;
   position: absolute;
-  top: 21px;
-  left: 22px;
+  top: calc(var(--slot-size) * 0.2);
+  left: calc(var(--slot-size) * 0.21);
   margin: 0;
   padding: 0;
-  font: 14px/1 var(--pixel-font);
+  font: clamp(9px, calc(var(--slot-size) * 0.14), 14px) / 1 var(--pixel-font);
   color: var(--pixel-wood);
   background: none;
   border: 0;
@@ -1779,7 +1786,13 @@ body.pixel-hud .pxl-panel-tab:hover {
   background: var(--accent);
 }
 
-/* Panel open: tab, controls and hotbar shift to the visible area. */
+/* Panel open: tab, controls and hotbar shift to the visible area; wide screens also shrink stage. */
+@media (min-width: 1200px) {
+  body.pixel-hud.pixel-panel-open {
+    --stage-w: calc(100vw - var(--pixel-panel-w));
+  }
+}
+
 body.pixel-hud.pixel-panel-open .pxl-panel-tab {
   right: var(--pixel-panel-w);
 }
@@ -1787,8 +1800,8 @@ body.pixel-hud.pixel-panel-open .pxl-panel-tab {
 body.pixel-hud.pixel-panel-open .qb-playback,
 body.pixel-hud.pixel-panel-open .qb-hotbar,
 body.pixel-hud.pixel-panel-open .terrario-toast {
-  left: calc((100vw - var(--pixel-panel-w)) / 2);
-  max-width: calc(100vw - var(--pixel-panel-w) - 32px);
+  left: calc(var(--stage-w) / 2);
+  max-width: calc(var(--stage-w) - 32px);
 }
 
 body.pixel-hud.pixel-panel-open .qb-heatmap {
@@ -1797,17 +1810,6 @@ body.pixel-hud.pixel-panel-open .qb-heatmap {
 
 /* ---------- Smaller screens ---------- */
 @media (max-width: 1023.98px) {
-  body.pixel-hud {
-    --slot-size: 68px;   /* 2x slot art */
-    --slot-icon: 32px;
-  }
-
-  body.pixel-hud .qb-hotbar .tool-btn kbd {
-    top: 14px;
-    left: 15px;
-    font-size: 10px;
-  }
-
   body.pixel-hud .qb-heatmap {
     width: 58px;
     height: 58px;
@@ -1833,21 +1835,26 @@ body.pixel-hud.pixel-panel-open .qb-heatmap {
   }
 }
 
-/* Portrait screens: terrarium right below the top controls, hotbar under it. */
+/* Portrait / square screens: center terrarium vertically between sky (top) and ground (bottom). */
 @media (max-aspect-ratio: 1 / 1) {
+  body.pixel-hud {
+    background: linear-gradient(180deg, var(--pixel-sky) 0 50%, var(--pixel-ground) 50% 100%);
+  }
+
   body.pixel-hud #canvas-root {
-    top: 72px;
+    top: 50%;
     bottom: auto;
+    transform: translate(-50%, -50%);
   }
 
   body.pixel-hud .qb-heatmap {
-    bottom: calc(100px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   body.pixel-hud,
-  body.pixel-hud #hud-root,
+  body.pixel-hud #canvas-root,
   body.pixel-hud .pxl-panel-tab,
   body.pixel-hud .qb-playback,
   body.pixel-hud .qb-hotbar,
@@ -2483,17 +2490,4 @@ body.pixel-hud #hud-root .climate-presets .hud-btn {
   border-width: 12px 10px;
   border-image-width: 12px 10px;
   font-size: 11px;
-}
-
-@media (max-width: 1199.98px) {
-  body.pixel-hud.pixel-panel-open {
-    --slot-size: 68px;
-    --slot-icon: 32px;
-  }
-
-  body.pixel-hud.pixel-panel-open .qb-hotbar .tool-btn kbd {
-    top: 14px;
-    left: 15px;
-    font-size: 10px;
-  }
 }

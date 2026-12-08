@@ -1189,10 +1189,10 @@
         if (segment.isRoot || !leafBearing || segment.leafDetached) continue;
 
         segment.leafAgeTicks = (segment.leafAgeTicks || 0) + SENESCENCE_INTERVAL;
-        const cell = snapshot?.readAtPixel
-          ? snapshot.readAtPixel(segment.x2, segment.y2)
-          : null;
-        const lowLight = cell && cell.light < (this.preset.minLight || 0.16);
+        const light = snapshot?.readLightAtPixel
+          ? snapshot.readLightAtPixel(segment.x2, segment.y2)
+          : (snapshot?.readAtPixel ? (snapshot.readAtPixel(segment.x2, segment.y2)?.light ?? 1) : 1);
+        const lowLight = light < (this.preset.minLight || 0.16);
         const depleted = this.energy < (this.preset.energyCost || 0.035) * 0.45;
         if (lowLight || depleted) {
           segment.leafStressTicks = (segment.leafStressTicks || 0) + SENESCENCE_INTERVAL;
@@ -1311,7 +1311,7 @@
         cutBoundary.push(...kept.filter((s) => !s.isRoot).slice(-3));
       }
 
-      if (removed.length > 0) {
+      if (removed.length > 0 && !context.fromRock) {
         const interval = Math.max(1, this.preset.growthIntervalTicks || 1);
         const existingParents = new Set(
           this.apices.map((a) => a.parentSegId).filter((id) => typeof id === 'string')

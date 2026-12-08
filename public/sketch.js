@@ -342,7 +342,7 @@ function _modalOpen() {
 // hangs off `body.pixel-hud`; if this setup ever fails, the page keeps the
 // base responsive layout and the theater mode as a fallback.
 const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null, signText: null, speciesWrap: null };
-const PIXEL_PANEL_OPEN_MIN_WIDTH = 1024; // panel starts open on screens >= 1024 px
+const PIXEL_PANEL_OPEN_MIN_WIDTH = 1200; // panel starts open on wide desktop screens >= 1200 px
 
 function _setupPixelHud() {
   try {
@@ -460,15 +460,26 @@ function _samplePixelSky() {
     const ctx = canvasEl && canvasEl.getContext && canvasEl.getContext('2d');
     if (!ctx) return;
     const w = canvasEl.width;
+    const h = canvasEl.height;
     let r = 0, g = 0, b = 0, n = 0;
+    let gr = 0, gg = 0, gb = 0;
     for (let x = Math.floor(w * 0.35); x < w * 0.65; x += Math.max(1, Math.floor(w / 30))) {
-      const d = ctx.getImageData(x, 1, 1, 1).data;
-      r += d[0]; g += d[1]; b += d[2]; n += 1;
+      const top = ctx.getImageData(x, 1, 1, 1).data;
+      r += top[0]; g += top[1]; b += top[2];
+      if (h > 4) {
+        const bot = ctx.getImageData(x, h - 2, 1, 1).data;
+        gr += bot[0]; gg += bot[1]; gb += bot[2];
+      }
+      n += 1;
     }
     if (!n) return;
-    const rgbStr = `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
-    document.body.style.setProperty('--pixel-sky', rgbStr); // inline beats the body.pixel-hud default
-  } catch (_) { /* tainted or unavailable canvas: keep the default sky */ }
+    const skyStr = `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
+    document.body.style.setProperty('--pixel-sky', skyStr);
+    if (h > 4) {
+      const groundStr = `rgb(${Math.round(gr / n)}, ${Math.round(gg / n)}, ${Math.round(gb / n)})`;
+      document.body.style.setProperty('--pixel-ground', groundStr);
+    }
+  } catch (_) { /* tainted or unavailable canvas: keep the default sky/ground */ }
 }
 
 // --- Pixel HUD side panel (Farid) ---------------------------------------------

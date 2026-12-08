@@ -54,6 +54,10 @@
       this._substrateBottom = CONFIG.SUBSTRATES.SOIL;
       // Auxiliary buffer for double-buffered nutrient diffusion.
       this._nutrientBuffer = null;
+      // Offscreen static terrain cache (invalidated on light/rock/fertilizer edits).
+      this._terrainCache = null;
+      this._dirtyTerrain = true;
+      this._terrainTick = 0;
       this.reset(this.biomeId);
     }
 
@@ -214,6 +218,13 @@
         readAtPixel(px, py) {
           return copyCell(Math.floor(px / cellSize), Math.floor(py / cellSize));
         },
+        /** Zero-allocation scalar light lookup at pixel coordinates. */
+        readLightAtPixel(px, py) {
+          const cx = Math.floor(px / cellSize);
+          const cy = Math.floor(py / cellSize);
+          if (cx < 0 || cx >= cols || cy < 0 || cy >= rows) return 1;
+          return self.cells[cy * cols + cx].light;
+        },
         /**
          * Mean canopy `opacity` over a fixed (2R+1)^2 cell window centred on the
          * pixel (R = CONFIG.CANOPY_RADIUS_CELLS). Rocks are excluded so only plant
@@ -258,6 +269,7 @@
       const c = this.cells[this._idx(cx, cy)];
       c.nutrients = Math.min(1.0, c.nutrients + amount);
       if (amount > 0 && markFertilized) c._fertilized = true;
+      if (amount > 0) this._dirtyTerrain = true;
     }
 
     /** Sets absolute nutrient value in [0..1] (used by experiments/import). */
@@ -266,6 +278,7 @@
       const c = this.cells[this._idx(cx, cy)];
       c.nutrients = Math.max(0, Math.min(1.0, value));
       c._fertilized = c.nutrients >= 0.9;
+      this._dirtyTerrain = true;
     }
 
     /**
@@ -589,6 +602,7 @@
         }
       }
       this._dirtyLight = false;
+      this._dirtyTerrain = true;
     }
 
     /** Returns cell light with boundary clamping (above top edge => incident sun light). */
@@ -669,7 +683,8 @@
         }
       }
 
-      // (2) Buffer swap + substrate regeneration.
+      // (2) Buffer swap + substrate regeneration toward target equilibrium.
+      this._lastNutrientTarget = target;
       const regenSoil = 0.03 * dt * target;
       const regenSand = 0.006 * dt * target;
       const regenWater = 0.05 * dt * target; // marine current nutrient replenishment
@@ -682,19 +697,21 @@
           let n = buf[i];
           if (!c.isObstacle) {
             if (c.substrateType === SOIL) {
-              n += regenSoil;
+              if (n < target) n = Math.min(target, n + regenSoil);
             } else if (c.substrateType === SAND) {
-              n += regenSand;
+              if (n < target) n = Math.min(target, n + regenSand);
             } else if (c.substrateType === WATER) {
               // Marine current renews dissolved nutrients proportionally to flow magnitude.
               const mag = hypot(c.flowX, c.flowY);
               const flowMag = mag < 1 ? mag : 1;
-              n += regenWater * (0.3 + 0.7 * flowMag);
+              if (n < target) n = Math.min(target, n + regenWater * (0.3 + 0.7 * flowMag));
             }
           }
           c.nutrients = n < 0 ? 0 : (n > 1.0 ? 1.0 : n);
         }
       }
+      this._terrainTick = (this._terrainTick || 0) + 1;
+      if (this._terrainTick % 8 === 0) this._dirtyTerrain = true;
     }
 
     /** Returns true if two cells share the same diffusive medium. */
@@ -732,8 +749,48 @@
       return out;
     }
 
-    // --- Terrain rendering (layered atmospheric cross-sections, pixel-art aesthetic) ---
+    // --- Terrain rendering (layered atmospheric cross-sections, cached offscreen) ---
     drawTerrain() {
+      const B = CONFIG.BIOMES;
+      const canCache =
+        typeof drawingContext !== 'undefined' &&
+        drawingContext &&
+        drawingContext.canvas &&
+        typeof document !== 'undefined' &&
+        typeof document.createElement === 'function';
+
+      if (canCache) {
+        const src = drawingContext.canvas;
+        if (!this._terrainCache) {
+          this._terrainCache = document.createElement('canvas');
+        }
+        const cache = this._terrainCache;
+        if (this._dirtyTerrain || cache.width !== src.width || cache.height !== src.height) {
+          this._drawTerrainStatic();
+          if (cache.width !== src.width) cache.width = src.width;
+          if (cache.height !== src.height) cache.height = src.height;
+          const ctx = cache.getContext && cache.getContext('2d');
+          if (ctx) {
+            ctx.clearRect(0, 0, cache.width, cache.height);
+            ctx.drawImage(src, 0, 0);
+            this._dirtyTerrain = false;
+          }
+        } else {
+          drawingContext.drawImage(cache, 0, 0, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
+        }
+      } else {
+        this._drawTerrainStatic();
+      }
+
+      // Per-frame animated atmospheric overlays (never baked into static cache).
+      if (this.biomeId === B.FOREST) {
+        this._drawClouds();
+      } else if (this.biomeId === B.CORAL_REEF) {
+        this._drawCurrentStreaks(this._surfaceRow() * this.cell);
+      }
+    }
+
+    _drawTerrainStatic() {
       const B = CONFIG.BIOMES;
       switch (this.biomeId) {
         case B.CORAL_REEF: this._drawReef(); break;
@@ -795,12 +852,14 @@
     _drawFertilizerPockets() {
       const S = CONFIG.SUBSTRATES;
       const cell = this.cell;
+      const target = this._lastNutrientTarget ?? 0.7;
       noStroke();
       for (let y = 0; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
           if (!c || c.isObstacle) continue;
           if (c.substrateType === S.WATER) {
+            if (!c._fertilized && c.nutrients < Math.max(0.55, target + 0.08)) continue;
             if (c.nutrients < 0.45) continue;
             const a = Math.min(70, Math.floor((c.nutrients - 0.45) * 130));
             fill(165, 243, 252, a);
@@ -809,6 +868,7 @@
           }
           if (c.substrateType !== S.SOIL && c.substrateType !== S.SAND) continue;
           if (c.nutrients < 0.72) continue;
+          if (!c._fertilized && c.nutrients <= target + 0.06) continue;
           const strength = Math.min(1, (c.nutrients - 0.72) / 0.28);
           fill(187, 247, 208, Math.floor(32 + strength * 68));
           rect(x * cell + 1, y * cell + 1, cell - 2, cell - 2, 2);
@@ -959,7 +1019,6 @@
       fill(253, 224, 71, 150);
       circle(sunX, 68, 54);
 
-      this._drawClouds();
       this._drawForestHorizon(surfaceY);
       this._drawSunBeams(surfaceY, 28);
 
@@ -1108,9 +1167,6 @@
 
       // Distant soft reef ridge & coral head silhouettes on the horizon.
       this._drawReefHorizon(surfaceY);
-
-      // Animated marine current lines aligned with `(flowX, flowY)`.
-      this._drawCurrentStreaks(surfaceY);
 
       // Layered reef seabed sand + coralline sub-layer.
       noStroke();

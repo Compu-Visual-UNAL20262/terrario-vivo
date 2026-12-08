@@ -548,6 +548,45 @@ function countCalls(obj, method) {
     assert(c.substrateType === 'WATER' && c.flowX === 0.9 && c.flowY === -0.1 && sand.substrateType === 'SAND' && sand.isAnchorable,
       'reef erase restores WATER with the neighbor current; arid erase restores SAND', 'A5');
   }
+  {
+    // Rock impact on existing plants: pruning hit shoots/roots, crushing buried non-lithophytes,
+    // keeping rock-anchored lichens, and nutrient equilibrium capping at appState.nutrientAvailability.
+    const { w, sim, envGrid, brush, appState } = makeSim('FOREST');
+    for (let i = 0; i < 120; i++) envGrid.update(0.25, { nutrientAvailability: 0.7 });
+    const soilSample = envGrid.cells[52 * COLS + 50];
+    assert(soilSample.nutrients <= 0.75 && soilSample._fertilized === false,
+      `soil nutrients regenerate toward target 0.70 without saturating to 1.0 (got ${soilSample.nutrients.toFixed(3)})`, 'A5');
+
+    const tree = sim.spawnPlant(400, 480, 'forest_canopy');
+    const fern = sim.spawnPlant(700, 480, 'forest_pioneer');
+    for (let i = 0; i < 35; i++) sim.stepOnce();
+    const treeSegsBefore = tree.segments.length;
+    const topShoot = tree.segments.filter((s) => !s.isRoot).reduce((m, s) => (s.y2 < m.y2 ? s : m), tree.segments[0]);
+    const deepRoot = tree.segments.filter((s) => s.isRoot).reduce((m, s) => (s.y2 > m.y2 ? s : m), tree.segments[0]);
+
+    appState.activeTool = w.CONFIG.TOOLS.OBSTACLE;
+    brush.onPointerDown(topShoot.x2, topShoot.y2);
+    brush.onPointerUp(topShoot.x2, topShoot.y2);
+    assert(tree.alive && tree.segments.length < treeSegsBefore,
+      `painting rock over tree canopy prunes intersecting branches (${treeSegsBefore} -> ${tree.segments.length})`, 'A5');
+
+    brush.onPointerDown(deepRoot.x2, deepRoot.y2);
+    brush.onPointerUp(deepRoot.x2, deepRoot.y2);
+    assert(tree.rootNodes.every((rn) => !envGrid.getCellAt(rn.x, rn.y)?.isObstacle),
+      'painting rock over roots severs buried rootNodes', 'A5');
+
+    brush.onPointerDown(fern.x, fern.y);
+    brush.onPointerUp(fern.x, fern.y);
+    assert(!sim.plants.includes(fern), 'painting rock over non-lithophyte seed base crushes and removes the plant', 'A5');
+
+    // Replay preserves rock impact on existing plants
+    const scene = sim.exportScene();
+    const re = makeSim('FOREST');
+    re.sim.importScene(scene);
+    assert(re.sim.plants.length === sim.plants.length &&
+      re.sim.plants[0].segments.length === tree.segments.length,
+      `rock impact replays identically (${sim.plants.length} plants, ${tree.segments.length} segs)`, 'A5');
+  }
 
   // -------------------------------------------------------------------------
   // A6 — Responsive pointer mapping (sketch.js)
