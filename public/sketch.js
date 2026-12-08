@@ -542,7 +542,27 @@ function _setupPixelPanel() {
   signSub.className = 'pxl-sign-sub';
   signBody.append(signText, signSub);
   sign.append(mkArrow(-1, 'Bioma anterior'), signBody, mkArrow(1, 'Bioma siguiente'));
-  hud.insertBefore(sign, hud.firstChild);
+  // Sign + tab bar hang together outside the panel (fixed, top-right), tied
+  // with short ropes; the panel starts below them (--pxl-hang-bottom).
+  const hang = document.createElement('div');
+  hang.className = 'pxl-hang';
+  const tabsBar = hud.querySelector('.hud-tabs');
+  const ropes = document.createElement('div');
+  ropes.className = 'pxl-hang-ropes';
+  ropes.setAttribute('aria-hidden', 'true');
+  const ropeCount = tabsBar ? tabsBar.children.length : 0;
+  for (let i = 0; i < ropeCount; i++) ropes.appendChild(document.createElement('span'));
+  hang.append(sign);
+  if (tabsBar) hang.append(ropes, tabsBar);
+  hud.parentNode.insertBefore(hang, hud);
+  pixelHud.hang = hang;
+  const syncHang = () => {
+    const r = hang.getBoundingClientRect();
+    document.body.style.setProperty('--pxl-hang-bottom', `${Math.round(r.bottom)}px`);
+  };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(syncHang).observe(hang);
+  window.addEventListener('resize', syncHang);
+  syncHang();
   pixelHud.signText = signText;
   pixelHud.signSub = signSub;
   _syncPixelSign();

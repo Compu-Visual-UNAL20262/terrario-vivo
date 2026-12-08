@@ -3339,3 +3339,205 @@ body.pixel-hud #hud-root .plant-inspector-card {
 body.pixel-hud #canvas-root canvas {
   image-rendering: pixelated;
 }
+
+/* =========================================================================
+   Pixel HUD — panel v2: hanging sign + tabs, carved-wood sections
+   The biome sign and the 3 tabs hang from the top edge of the screen
+   (.pxl-hang, built in sketch.js) and the panel starts below them.
+   Sections are the same planks, recessed, with dark text everywhere
+   (>= 4.5:1 on the recess) and cream outlined titles.
+   ========================================================================= */
+body.pixel-hud {
+  --hang-top: 30px;                 /* gap between the screen top and the sign */
+  --recess: #c47e46;                /* carved section floor */
+  --raised: #e2a267;                /* tiles / chips / notes inside a section */
+  --raised-on: #f2c55c;             /* active tile / chip */
+  --carved-ink: #2c181e;            /* 5.1:1 on --recess, 7.6:1 on --raised */
+  --carved-muted: #3b2114;          /* 4.5:1 on --recess */
+}
+
+/* ---------- Hanging assembly ---------- */
+body.pixel-hud .pxl-hang {
+  position: fixed;
+  z-index: 46;
+  top: var(--hang-top);
+  right: 12px;
+  width: calc(var(--pixel-panel-w) - 24px);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(calc(100% + 24px));
+  visibility: hidden;
+  transition: transform 0.22s ease, visibility 0.22s;
+}
+
+body.pixel-hud.pixel-panel-open .pxl-hang {
+  transform: none;
+  visibility: visible;
+}
+
+body.pixel-hud #hud-root {
+  top: calc(var(--pxl-hang-bottom, 206px) + 14px);
+}
+
+body.pixel-hud .pxl-hang .pxl-sign {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+}
+
+/* Sign ropes reach the top edge of the screen. */
+body.pixel-hud .pxl-hang .pxl-sign::before,
+body.pixel-hud .pxl-hang .pxl-sign::after {
+  top: calc(-12px - var(--hang-top));
+  height: calc(var(--hang-top) + 2px);
+}
+
+/* Three short ropes tie each tab to the sign; both ends tuck behind the wood. */
+body.pixel-hud .pxl-hang-ropes {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  height: 36px;
+  margin: -10px 0 -12px;
+  pointer-events: none;
+}
+
+body.pixel-hud .pxl-hang-ropes span {
+  justify-self: center;
+  width: 6px;
+  height: 100%;
+  box-sizing: border-box;
+  background: var(--wood-dark);
+  border: 2px solid var(--wood-ink);
+}
+
+body.pixel-hud .pxl-hang .hud-tabs {
+  position: relative;
+  top: auto;
+  z-index: 2;
+  margin: 0;
+  padding: 0;
+  gap: 6px;
+  background: none;
+}
+
+/* Same look the tabs had inside #hud-root. */
+body.pixel-hud .pxl-hang .hud-tab-btn {
+  font: 400 18px/1 var(--pixel-font);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding: 0;
+  border-width: 12px 8px;
+  border-image-width: 12px 8px;
+  filter: drop-shadow(0 3px 0 rgba(44, 24, 30, 0.45));
+}
+
+/* ---------- Carved sections ---------- */
+body.pixel-hud #hud-root {
+  --paper: var(--recess);
+  --paper-light: var(--raised);
+  --paper-ink: var(--carved-ink);
+  --paper-muted: var(--carved-muted);
+}
+
+body.pixel-hud #hud-root .hud-section {
+  padding: 8px 10px 10px;
+  color: var(--carved-ink);
+  background:
+    repeating-linear-gradient(180deg,
+      rgba(255, 210, 150, 0.10) 0 2px,
+      transparent 2px 26px,
+      rgba(60, 30, 15, 0.13) 26px 30px),
+    var(--recess);
+  border: 2px solid #8a5230;
+  border-image: none;
+  filter: none;
+  box-shadow:
+    inset 4px 4px 0 rgba(44, 24, 30, 0.38),
+    inset -2px -2px 0 rgba(255, 214, 160, 0.35),
+    0 2px 0 rgba(255, 226, 180, 0.55);
+}
+
+/* Titles: cream with a full 1 px pixel outline, no dashed divider. */
+body.pixel-hud #hud-root .hud-section h3 {
+  color: #fff0cf;
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 8px;
+  text-shadow:
+    -1px 0 0 var(--wood-ink), 1px 0 0 var(--wood-ink),
+    0 -1px 0 var(--wood-ink), 0 1px 0 var(--wood-ink),
+    2px 2px 0 var(--wood-ink);
+}
+
+/* Every label / secondary text in dark ink (several were slate-blue or light brown). */
+body.pixel-hud #hud-root .hud-field label,
+body.pixel-hud #hud-root .hud-row-label,
+body.pixel-hud #hud-root .hud-tip-icon,
+body.pixel-hud #hud-root .hud-switch,
+body.pixel-hud #hud-root .probe-title,
+body.pixel-hud #hud-root .probe-empty,
+body.pixel-hud #hud-root .probe-body,
+body.pixel-hud #hud-root .grammar-specs .g-row span,
+body.pixel-hud #hud-root .grammar-subtitle,
+body.pixel-hud #hud-root .hud-note {
+  color: var(--carved-muted);
+}
+
+body.pixel-hud #hud-root .grammar-specs .g-row b,
+body.pixel-hud #hud-root .hud-metrics b {
+  color: var(--carved-ink);
+}
+
+/* Raised wood for everything that used to be cream paper. */
+body.pixel-hud #hud-root .hud-tile,
+body.pixel-hud #hud-root .challenge-item,
+body.pixel-hud #hud-root .hud-chip,
+body.pixel-hud #hud-root .hud-metrics div,
+body.pixel-hud #hud-root .plant-inspector-card,
+body.pixel-hud #hud-root .grammar-legend,
+body.pixel-hud #hud-root .hud-note,
+body.pixel-hud #hud-root .g-badge {
+  color: var(--carved-ink);
+  background: var(--raised);
+  border-color: #7a4527;
+}
+
+body.pixel-hud #hud-root .hud-tile.active,
+body.pixel-hud #hud-root .hud-chip.active,
+body.pixel-hud #hud-root .challenge-item.active,
+body.pixel-hud #hud-root .slider-val {
+  color: var(--carved-ink);
+  background: var(--raised-on);
+}
+
+/* Telemetry badges: one wood tone, meaning kept as a colored edge. */
+body.pixel-hud #hud-root .g-badge { border-left-width: 6px; }
+body.pixel-hud #hud-root .g-badge.g-grow { border-left-color: #3f8f3a; }
+body.pixel-hud #hud-root .g-badge.g-shade { border-left-color: #c99a1e; }
+body.pixel-hud #hud-root .g-badge.g-coral { border-left-color: #b4433f; }
+
+/* Production rules: dark carved slot instead of navy. */
+body.pixel-hud #hud-root .grammar-rules {
+  color: #fbe7c4;
+  background: #3a2218;
+}
+
+/* Short screens (phones in landscape): a compact hanging sign so the panel keeps room. */
+@media (max-height: 560px) {
+  body.pixel-hud { --hang-top: 8px; }
+  body.pixel-hud .pxl-hang .pxl-sign { padding: 0 6px; border-width: 8px; border-image-width: 8px; }
+  body.pixel-hud .pxl-hang .pxl-sign-sub { display: none; }
+  body.pixel-hud .pxl-hang .pxl-sign::before,
+  body.pixel-hud .pxl-hang .pxl-sign::after { top: calc(-8px - var(--hang-top)); }
+  body.pixel-hud .pxl-hang-ropes { height: 24px; margin: -8px 0 -10px; }
+  body.pixel-hud .pxl-hang .hud-tab-btn {
+    min-height: 34px;
+    font-size: 15px;
+    border-width: 8px 6px;
+    border-image-width: 8px 6px;
+  }
+  body.pixel-hud #hud-root { top: calc(var(--pxl-hang-bottom, 110px) + 8px); }
+}
