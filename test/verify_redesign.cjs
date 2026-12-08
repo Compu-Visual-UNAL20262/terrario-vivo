@@ -273,6 +273,17 @@ console.log('\n[R3] Energy Economy, Root Pumping & Real Botanical Scale');
   assert(mTree.span >= 90, `forest_canopy crown span >= 90 px (got ${mTree.span.toFixed(0)})`, 'R3');
   assert(tree.rootNodes.length >= 3, `consolidated plant.rootNodes registered (got ${tree.rootNodes.length})`, 'R3');
   assert(starvedEvents === 0, `forest_canopy completes crown with 0 Sin nutrientes events in healthy soil`, 'R3');
+  assert(tree.segments.every((s) => s.parentSegId !== s.id),
+    'segment parentSegId never self-references segment id', 'R3');
+
+  // Verify per-plant sequence PRNG uniqueness and deterministic resetSequence()
+  const seqSim = makeSim('FOREST');
+  const pA = seqSim.sim.spawnPlant(480, 420, 'forest_canopy');
+  const pB = seqSim.sim.spawnPlant(480, 420, 'forest_canopy');
+  assert(pA._rng !== pB._rng, 'sequential plants at same x get distinct PRNG seeds', 'R3');
+  seqSim.sim.lsystemEngine.resetSequence();
+  const pA2 = seqSim.sim.spawnPlant(480, 420, 'forest_canopy');
+  assert(pA2._rng === pA._rng, 'resetSequence() reproduces exact initial PRNG seed', 'R3');
 
   // Verify continuous root pumping replenishes depleted plant energy even after roots matured
   tree.energy = 0.1;
@@ -432,6 +443,18 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
   } else {
     assert(false, 'senescence test plant can be created', 'R4');
   }
+
+  // Mature foliage senescence continues cleanly during deterministic importScene() replay
+  const senOrig = makeSim('FOREST');
+  const senFern = senOrig.sim.spawnPlant(480, 420, 'forest_pioneer');
+  for (let tick = 0; tick < 210; tick++) senOrig.sim.stepOnce();
+  const detachedOrig = senFern.segments.filter((s) => s.leafDetached).length;
+  const senScene = senOrig.sim.exportScene();
+  const senReplay = makeSim('FOREST');
+  senReplay.sim.importScene(senScene);
+  const detachedReplay = senReplay.sim.plants[0].segments.filter((s) => s.leafDetached).length;
+  assert(detachedOrig > 0 && detachedReplay === detachedOrig,
+    `senescence replay reproduces detached leaf count after maturity (${detachedOrig} vs ${detachedReplay})`, 'R4');
 }
 
 // ---------------------------------------------------------------------------

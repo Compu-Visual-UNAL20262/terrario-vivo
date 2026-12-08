@@ -1086,7 +1086,8 @@
         for (let t = 0; t < targetTicks; t++) {
           if (t > 0) applyScheduledAt(t);
           this.runTick(CONFIG.TICK_INTERVAL_SECONDS);
-          if (this.metrics.growingCount === 0 && t >= maxScheduledTick && !this.appState.diurnalEnabled) {
+          if (this.metrics.growingCount === 0 && t >= maxScheduledTick &&
+              !this.appState.diurnalEnabled && !this._hasPendingSenescence()) {
             this.metrics.tickCount = targetTicks;
             break;
           }
@@ -1103,6 +1104,20 @@
       } finally {
         this._replaying = false;
       }
+    }
+
+    /** True when any living leaf-bearing plant still has attached leaves that can senesce. */
+    _hasPendingSenescence() {
+      for (const p of this.plants) {
+        if (!p.alive || typeof p.advanceSenescence !== 'function') continue;
+        if (p.preset?.terminal !== 'leaf' || !Array.isArray(p.segments)) continue;
+        for (const s of p.segments) {
+          const leafBearing = s.leafBearing ??
+            (p.speciesId === 'forest_pioneer' || s.depth >= 3 || s.isTerminal);
+          if (!s.isRoot && leafBearing && !s.leafDetached) return true;
+        }
+      }
+      return false;
     }
 
     // ------------------------------------------------------------------

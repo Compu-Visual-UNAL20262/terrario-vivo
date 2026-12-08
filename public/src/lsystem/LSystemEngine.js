@@ -136,7 +136,7 @@
       );
 
       // Deterministic per-plant PRNG seed for reproducible organic variation.
-      this._rng = ((_plantSeq * 2654435761) ^ (Math.round(x) * 73856093)) >>> 0;
+      this._rng = ((seq * 2654435761) ^ (Math.round(x) * 73856093)) >>> 0;
       this._segmentSeq = 0;
 
       // Normalized grammar definition for this plant.
@@ -1121,11 +1121,12 @@
           }
         }
 
+        const prevSegmentId = apex ? (apex._lastSegmentId || null) : null;
         const segmentId = p._segmentId || `S${this.id}_${++this._segmentSeq}`;
         if (apex) apex._lastSegmentId = segmentId;
         this.segments.push({
           id: segmentId,
-          parentSegId: p.parentSegId ?? apex._lastSegmentId ?? null,
+          parentSegId: p.parentSegId ?? prevSegmentId,
           x1: p.x1,
           y1: p.y1,
           x2: p.x2,
@@ -1312,9 +1313,12 @@
 
       if (removed.length > 0) {
         const interval = Math.max(1, this.preset.growthIntervalTicks || 1);
-        const existingParents = new Set(this.apices.map((a) => a.parentSegId));
+        const existingParents = new Set(
+          this.apices.map((a) => a.parentSegId).filter((id) => typeof id === 'string')
+        );
         for (const s of cutBoundary) {
-          if (existingParents.has(s.id)) continue;
+          if (typeof s.id === 'string' && existingParents.has(s.id)) continue;
+          if (this.apices.some((a) => a.kind === 'shoot' && a.x === s.x2 && a.y === s.y2)) continue;
           if (this.apices.length >= 8) break;
           this.apices.push({
             id: `${this.id}R${s.id || this.apices.length}`,
