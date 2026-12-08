@@ -41,6 +41,7 @@
 
       // Sticky 2-tab switcher inside #hud-root so sidebar matches 600px canvas height cleanly.
       this.root.appendChild(this._buildHudTabs());
+      this.root.appendChild(this._buildChallengeObjective());
 
       const SLIDER_TOOLTIPS = {
         growthSpeed: 'Ajusta el ritmo biológico de ticks por segundo sin alterar las reglas ecológicas.',
@@ -111,6 +112,7 @@
       // Sync reactive UI controls whenever AppState changes.
       this.appState.subscribe((_s, key) => {
         if (key === 'activeBiomeId') {
+          this._clearChallengeObjective();
           this._refreshSpeciesOptions();
           this._refreshGrammar();
           this._refreshAiModalBiome();
@@ -173,6 +175,26 @@
       return bar;
     }
 
+    _buildChallengeObjective() {
+      const objective = document.createElement('div');
+      objective.className = 'challenge-objective';
+      objective.setAttribute('role', 'status');
+      objective.setAttribute('aria-live', 'polite');
+      objective.style.display = 'none';
+      this.refs.challengeObjective = objective;
+      return objective;
+    }
+
+    _clearChallengeObjective() {
+      this._activeChallenge = null;
+      if (this.refs.challengeObjective) {
+        this.refs.challengeObjective.textContent = '';
+        this.refs.challengeObjective.style.display = 'none';
+      }
+      const items = this.refs.challengeStrip?.querySelectorAll?.('.challenge-item') || [];
+      Array.from(items).forEach((item) => item.classList.remove('active'));
+    }
+
     /** Switches visible sidebar tab while keeping all DOM nodes mounted for live sync. */
     switchHudTab(tabId) {
       if (!this._tabSections[tabId]) return;
@@ -223,6 +245,7 @@
       qReset.textContent = '🔄 Reset';
       qReset.title = 'Reiniciar el bioma actual [R]';
       qReset.addEventListener('click', () => {
+        this._clearChallengeObjective();
         this.simEngine.reset(this.appState.activeBiomeId);
         this.showToast('🔄 Bioma reiniciado', 'info');
       });
@@ -389,6 +412,7 @@
         this.appState.showHeatmap = !this.appState.showHeatmap;
         this.showToast(this.appState.showHeatmap ? '🗺️ Heatmap activado' : '🗺️ Heatmap oculto', 'info');
       } else if (key === 'r' || key === 'R') {
+        this._clearChallengeObjective();
         this.simEngine.reset(this.appState.activeBiomeId);
         this.showToast('🔄 Bioma reiniciado', 'info');
       }
@@ -409,6 +433,7 @@
       });
       sel.value = this.appState.activeBiomeId;
       sel.addEventListener('change', () => {
+        this._clearChallengeObjective();
         this.appState.activeBiomeId = sel.value;
         this.simEngine.reset(sel.value);
       });
@@ -938,6 +963,7 @@
         '<button type="button" class="challenge-item" data-challenge="oasis">🌵 Oasis Subterráneo</button>' +
         '<button type="button" class="challenge-item" data-challenge="reef">🪸 Arrecife en Equilibrio</button>';
       this._challengeCompleted = {};
+      this._activeChallenge = null;
       Array.from(wrap.children).forEach((btn) => {
         btn.addEventListener('click', () => this._loadChallenge(btn.dataset.challenge));
       });
@@ -952,27 +978,98 @@
       };
       const exp = map[id];
       if (exp) {
-        this.simEngine.loadExperiment(exp);
+        let loaded = this.simEngine.loadExperiment(exp);
+        if (!loaded) return false;
+        if (id === 'oasis' || id === 'reef') {
+          const scene = this.simEngine.exportScene();
+          scene.seeds = [];
+          loaded = this.simEngine.importScene(scene);
+          if (!loaded) return false;
+        }
+        this._activeChallenge = id;
+        this._challengeCompleted[id] = false;
+        const waterCell = this.simEngine.envGrid?.cells?.find((cell) =>
+          cell.substrateType === CONFIG.SUBSTRATES.WATER && !cell.isObstacle);
+        this._challengeBaseline = {
+          sunAngleDeg: this.simEngine.envGrid?.getLightAngleDeg?.() ?? 90,
+          tickCount: this.simEngine.getMetrics().tickCount,
+          plantIds: new Set((this.simEngine.plants || []).map((plant) => plant.id)),
+          flowX: waterCell?.flowX || 0,
+          flowY: waterCell?.flowY || 0
+        };
         this._refreshSpeciesOptions();
+        const items = this.refs.challengeStrip?.querySelectorAll?.('.challenge-item') || [];
+        Array.from(items).forEach((item) => {
+          item.classList.toggle('active', item.dataset.challenge === id);
+          if (item.dataset.challenge === id) item.classList.remove('completed');
+        });
+        const prompts = {
+          fern: 'Objetivo: gira el sol con Vector [4] para despertar un helecho bajo el dosel.',
+          oasis: 'Objetivo: siembra un cactus cerca de una bolsa fértil y ayúdalo a desarrollar raíces.',
+          reef: 'Objetivo: siembra ambos tipos de coral, cambia la corriente con Vector [4] y hazlos crecer.'
+        };
+        if (this.refs.challengeObjective) {
+          this.refs.challengeObjective.textContent = `🎯 ${prompts[id]}`;
+          this.refs.challengeObjective.style.display = 'block';
+        }
+        this.showToast(prompts[id], 'info');
+        this._refreshChallenges();
+        return true;
       }
+      return false;
     }
 
     _refreshChallenges() {
+      const active = this._activeChallenge;
+      if (!active || this._challengeCompleted[active]) return;
       const plants = this.simEngine.plants || [];
       const metrics = this.simEngine.getMetrics();
-      const goals = [
-        ['fern', plants.some((p) => p.speciesId === 'forest_pioneer' && p.segments?.length >= 8)],
-        ['oasis', plants.some((p) => p.speciesId === 'arid_cactus' && p.energy >= 0.8)],
-        ['reef', this.appState.activeBiomeId === 'CORAL_REEF' && metrics.plantCount >= 4]
-      ];
-      goals.forEach(([id, complete]) => {
-        if (!complete || this._challengeCompleted[id]) return;
-        this._challengeCompleted[id] = true;
-        const item = this.refs.challengeStrip?.querySelector?.(`[data-challenge="${id}"]`);
-        if (item) item.classList.add('completed');
-        this.simEngine.particleSystem?.emitConfetti?.();
-        this.showToast('🎉 ¡Reto ecológico completado!', 'positive');
-      });
+      let complete = false;
+      if (active === 'fern') {
+        const currentAngle = this.simEngine.envGrid?.getLightAngleDeg?.() ?? 90;
+        const sunWasRotated = Math.abs(currentAngle - this._challengeBaseline.sunAngleDeg) >= 4;
+        const advanced = metrics.tickCount > this._challengeBaseline.tickCount;
+        const fernAwoke = plants.some((p) =>
+          p.speciesId === 'forest_pioneer' &&
+          (p.tickEvents || []).some((event) => event.type === 'awake')
+        );
+        complete = sunWasRotated && advanced && fernAwoke;
+      } else if (active === 'oasis') {
+        complete = plants.some((p) =>
+          p.speciesId === 'arid_cactus' &&
+          !this._challengeBaseline.plantIds.has(p.id) &&
+          (p.rootNodes?.length || 0) >= 3 &&
+          p.energy >= 0.8
+        );
+      } else if (active === 'reef') {
+        const waterCell = this.simEngine.envGrid?.cells?.find((cell) =>
+          cell.substrateType === CONFIG.SUBSTRATES.WATER && !cell.isObstacle);
+        const flowChanged = waterCell && Math.hypot(
+          waterCell.flowX - this._challengeBaseline.flowX,
+          waterCell.flowY - this._challengeBaseline.flowY
+        ) >= 0.2;
+        const fan = plants.some((p) =>
+          p.speciesId === 'coral_fan' && (p.segments?.length || 0) >= 6
+        );
+        const branch = plants.some((p) =>
+          p.speciesId === 'coral_branch' && (p.segments?.length || 0) >= 6
+        );
+        complete = Boolean(flowChanged && fan && branch);
+      }
+      if (!complete) return;
+
+      this._challengeCompleted[active] = true;
+      if (this.refs.challengeObjective) {
+        this.refs.challengeObjective.textContent = '';
+        this.refs.challengeObjective.style.display = 'none';
+      }
+      const item = this.refs.challengeStrip?.querySelector?.(`[data-challenge="${active}"]`);
+      if (item) {
+        item.classList.add('completed');
+        item.classList.remove('active');
+      }
+      this.simEngine.particleSystem?.emitConfetti?.();
+      this.showToast('🎉 ¡Reto ecológico completado!', 'positive');
     }
 
     _syncEnvironmentalControls() {
@@ -1118,6 +1215,7 @@
     /** Loads a curated experiment, syncs UI state, and shows an actionable ecological toast. */
     _activateExperiment(exp) {
       if (!exp) return;
+      this._clearChallengeObjective();
       this.simEngine.loadExperiment(exp.id);
       this.appState.activeBiomeId = exp.biomeId;
       this._refreshSpeciesOptions();
@@ -1216,6 +1314,7 @@
       resetBtn.textContent = '🔄 Reset';
       resetBtn.title = 'Reiniciar el bioma actual [R]';
       resetBtn.addEventListener('click', () => {
+        this._clearChallengeObjective();
         this.simEngine.reset(this.appState.activeBiomeId);
         this.showToast('🔄 Bioma reiniciado', 'info');
       });

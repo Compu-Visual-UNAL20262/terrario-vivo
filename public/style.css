@@ -2441,3 +2441,29 @@ body.pixel-hud .pxl-species-name {
   background: #bbf7d0;
   text-decoration: line-through;
 }
+
+.challenge-item.active {
+  outline: 3px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.challenge-objective {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: 9px 11px;
+  border: 2px solid #1a1a1a;
+  background: #fff1a8;
+  color: #3b2414;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.4;
+  box-shadow: 3px 3px 0 #1a1a1a;
+}
+
+@media (max-width: 1499.98px) {
+  #hud-root .challenge-objective {
+    grid-column: 1 / -1;
+    align-self: stretch;
+  }
+}

@@ -223,6 +223,63 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(specHTML.includes(sp.axiom), 'muestra el axioma'));
   mark('R3', assert(/Tallo \/ Raíz/.test(specHTML), 'muestra profundidad Tallo / Raíz'));
 
+  // Challenges are opt-in and reef completion requires growth, not just its seed count.
+  const challengeEng = makeEngine('FOREST');
+  const challengeUi = new challengeEng.w.UIManager({
+    appState: challengeEng.appState,
+    simEngine: challengeEng.sim,
+    apiClient: null
+  });
+  challengeUi.build();
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._activeChallenge === null &&
+    Object.keys(challengeUi._challengeCompleted).length === 0,
+    'no se completa ningún reto al cargar la escena inicial'));
+  mark('R3', assert(challengeUi._loadChallenge('reef') === true,
+    'el reto de arrecife se activa al seleccionarlo'));
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeEng.sim.plants.length === 0 &&
+    challengeUi._challengeCompleted.reef !== true,
+    'el reto de arrecife carga el entorno sin corales y queda pendiente'));
+  mark('R3', assert(challengeUi.refs.challengeObjective.style.display === 'block',
+    'el objetivo activo aparece en la parte superior del panel'));
+  mark('R3', assert(challengeUi._loadChallenge('fern') === true,
+    'el reto del helecho se activa desde el panel de retos'));
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._challengeCompleted.fern !== true,
+    'el reto del helecho exige una acción posterior y no se completa al cargar'));
+  mark('R3', assert(challengeUi._loadChallenge('oasis') === true,
+    'el reto del oasis se activa desde el panel de retos'));
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeEng.sim.plants.length === 0 &&
+    challengeUi._challengeCompleted.oasis !== true,
+    'el reto del oasis carga el entorno sin cactus y queda pendiente'));
+  const challengeCactus = challengeEng.sim.spawnPlant(425, 560, 'arid_cactus');
+  challengeCactus.rootNodes = [{}, {}, {}];
+  challengeCactus.energy = 0.9;
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._challengeCompleted.oasis === true,
+    'el cactus nuevo completa el reto del oasis cuando desarrolla raíces y energía'));
+  mark('R3', assert(challengeUi.refs.challengeObjective.style.display === 'none',
+    'el objetivo superior se oculta al completar el reto'));
+  mark('R3', assert(challengeUi._loadChallenge('oasis') === true &&
+    challengeUi.refs.challengeObjective.style.display === 'block' &&
+    challengeUi._challengeCompleted.oasis !== true,
+    'al reiniciar un reto completado vuelve a mostrarse su objetivo'));
+  mark('R3', assert(challengeUi._loadChallenge('reef') === true,
+    'el reto del arrecife se puede volver a activar'));
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._challengeCompleted.reef !== true,
+    'el reto del arrecife sigue pendiente hasta sembrar y cambiar la corriente'));
+  challengeEng.envGrid.setAllWaterFlow(0.5, 0.5);
+  const fan = challengeEng.sim.spawnPlant(300, 560, 'coral_fan');
+  const branch = challengeEng.sim.spawnPlant(600, 560, 'coral_branch');
+  fan.segments = Array(6).fill({});
+  branch.segments = Array(6).fill({});
+  challengeUi._refreshChallenges();
+  mark('R3', assert(challengeUi._challengeCompleted.reef === true,
+    'cambiar la corriente y crecer ambos corales completa el reto del arrecife'));
+
   // Vector button changes the environment directly; the compass follows on HUD sync.
   const sunRangeFill = {};
   uiManager.refs.sunRange.style.setProperty = (name, value) => { sunRangeFill[name] = value; };
