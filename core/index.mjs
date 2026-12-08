@@ -122,6 +122,8 @@ export function createWorld(biomeId = 'FOREST') {
     exportScene: () => sim.exportScene(),
     importScene: (payload) => sim.importScene(payload),
     registerCustomSpecies: (bId, preset) => w.Ecosystems.registerCustomSpecies(bId, preset),
+    /** Lists species ids for a biome (native + custom). */
+    listSpecies: (bId = biomeId) => w.Ecosystems.getSpeciesByBiome(bId).map((s) => s.id),
     /** Layered SVG of the current plants. opts override width/height/background. */
     exportSvg: (opts = {}) => exportSvg(sim.plants, {
       width: w.CONFIG.CANVAS_WIDTH,

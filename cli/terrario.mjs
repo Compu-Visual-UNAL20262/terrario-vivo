@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+// Phase B3 — Terrario Vivo headless CLI.
+//
+// Thin wrapper over the headless SDK (core/index.mjs). Zero new dependencies.
+//
+// Commands:
+//   terrario species [--biome FOREST|CORAL_REEF|ARID_CAVE]
+//       Lists available species ids (native + any registered custom).
+//
+//   terrario grow [options]
+//       Grows a terrarium deterministically and writes output.
+//       --biome <id>           Biome (default FOREST). Ignored if --scene is given.
+//       --species <id>         Species to seed (default: first of the biome).
+//       --seed <x,y>           Seed position in px (repeatable). Default: canvas center on the surface.
+//       --scene <file.json>    Load a v1 scene instead of seeding manually.
+//       --ticks <n>            Growth ticks (default 80).
+//       --svg <file.svg>       Write a layered SVG.
+//       --out-scene <file>     Write the resulting v1 scene JSON.
+//       --bg <color>           SVG background (default: transparent).
+//       --width <px> --height <px>  Override SVG canvas size.
+//
+//   terrario version
+//
+// Examples:
+//   node cli/terrario.mjs species --biome CORAL_REEF
+//   node cli/terrario.mjs grow --species forest_canopy --ticks 120 --svg tree.svg
+//   node cli/terrario.mjs grow --scene scene.json --ticks 60 --svg out.svg
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { createWorld } from '../core/index.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+function readPkgVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8'));
+    return pkg.version || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+/** Minimal flag parser: --key value and repeatable --seed. Returns { _, flags, seeds }. */
+function parseArgs(argv) {
+  const flags = {};
+  const seeds = [];
+  const positional = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const key = a.slice(2);
+      const val = (i + 1 < argv.length && !argv[i + 1].startsWith('--')) ? argv[++i] : 'true';
+      if (key === 'seed') seeds.push(val);
+      else flags[key] = val;
+    } else {
+      positional.push(a);
+    }
+  }
+  return { positional, flags, seeds };
+}
+
+function fail(msg) {
+  process.stderr.write(`error: ${msg}\n`);
+  process.exit(1);
+}
+
+const BIOMES = ['FOREST', 'CORAL_REEF', 'ARID_CAVE'];
+
+function cmdSpecies(flags) {
+  const biome = flags.biome || 'FOREST';
+  if (!BIOMES.includes(biome)) fail(`unknown biome "${biome}" (expected ${BIOMES.join(' | ')})`);
+  const world = createWorld(biome);
+  const ids = world.listSpecies(biome);
+  process.stdout.write(`${biome}:\n`);
+  for (const id of ids) process.stdout.write(`  ${id}\n`);
+}
+
+function cmdGrow(flags, seedArgs) {
+  const ticks = flags.ticks !== undefined ? parseInt(flags.ticks, 10) : 80;
+  if (!Number.isFinite(ticks) || ticks < 0) fail(`--ticks must be a non-negative integer`);
+
+  let world;
+  let seededCount = 0;
+
+  if (flags.scene) {
+    const scenePath = resolve(process.cwd(), flags.scene);
+    let payload;
+    try {
+      payload = JSON.parse(readFileSync(scenePath, 'utf8'));
+    } catch (e) {
+      fail(`cannot read scene "${flags.scene}": ${e.message}`);
+    }
+    world = createWorld(payload.biomeId || 'FOREST');
+    const ok = world.importScene(payload);
+    if (!ok) fail(`invalid or unsupported scene version in "${flags.scene}"`);
+    seededCount = world.sim.plants.length;
+    // importScene already ran to its stored tickCount; grow extra ticks if asked.
+    if (ticks > 0 && !payload.tickCount) world.grow(ticks);
+  } else {
+    const biome = flags.biome || 'FOREST';
+    if (!BIOMES.includes(biome)) fail(`unknown biome "${biome}"`);
+    world = createWorld(biome);
+    const species = flags.species || world.listSpecies(biome)[0];
+    if (!world.listSpecies(biome).includes(species)) {
+      fail(`species "${species}" not found in ${biome} (have: ${world.listSpecies(biome).join(', ')})`);
+    }
+
+    const positions = seedArgs.length
+      ? seedArgs.map((s) => {
+          const [x, y] = s.split(',').map(Number);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) fail(`bad --seed "${s}" (expected x,y)`);
+          return [x, y];
+        })
+      : [[Math.round(world.config.CANVAS_WIDTH / 2), world.config.CANVAS_HEIGHT - 40]];
+
+    for (const [x, y] of positions) {
+      const p = world.spawn(x, y, species);
+      if (p) seededCount++;
+      else process.stderr.write(`warning: seed at ${x},${y} found no plantable surface, skipped\n`);
+    }
+    if (seededCount === 0) fail('no seeds were planted (no plantable surface)');
+    world.grow(ticks);
+  }
+
+  const segs = world.sim.metrics.totalSegments;
+  process.stdout.write(`grown: ${seededCount} plant(s), ${ticks} ticks, ${segs} segments\n`);
+
+  let wrote = false;
+  if (flags.svg) {
+    const opts = {};
+    if (flags.bg) opts.background = flags.bg;
+    if (flags.width) opts.width = parseInt(flags.width, 10);
+    if (flags.height) opts.height = parseInt(flags.height, 10);
+    const svg = world.exportSvg(opts);
+    writeFileSync(resolve(process.cwd(), flags.svg), svg);
+    process.stdout.write(`wrote SVG: ${flags.svg} (${svg.length} bytes)\n`);
+    wrote = true;
+  }
+  if (flags['out-scene']) {
+    const scene = world.exportScene();
+    writeFileSync(resolve(process.cwd(), flags['out-scene']), JSON.stringify(scene));
+    process.stdout.write(`wrote scene: ${flags['out-scene']}\n`);
+    wrote = true;
+  }
+  if (!wrote) process.stdout.write('(no --svg or --out-scene given; nothing written)\n');
+}
+
+function usage() {
+  process.stdout.write(
+    `terrario ${readPkgVersion()} — headless L-System terrarium CLI\n\n` +
+    `Usage:\n` +
+    `  terrario species [--biome <id>]\n` +
+    `  terrario grow [--biome <id>] [--species <id>] [--seed x,y]... [--scene f.json]\n` +
+    `                [--ticks n] [--svg out.svg] [--out-scene out.json] [--bg color]\n` +
+    `  terrario version\n`
+  );
+}
+
+function main() {
+  const argv = process.argv.slice(2);
+  const { positional, flags, seeds } = parseArgs(argv);
+  const cmd = positional[0];
+
+  switch (cmd) {
+    case 'species': return cmdSpecies(flags);
+    case 'grow': return cmdGrow(flags, seeds);
+    case 'version': return process.stdout.write(`${readPkgVersion()}\n`);
+    case undefined:
+    case 'help':
+    case '--help':
+      return usage();
+    default:
+      process.stderr.write(`unknown command "${cmd}"\n\n`);
+      usage();
+      process.exit(1);
+  }
+}
+
+main();
