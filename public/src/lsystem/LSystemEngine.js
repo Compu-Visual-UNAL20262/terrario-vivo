@@ -892,6 +892,42 @@
     }
 
     /**
+     * Steers high-order forest shoots away from a crowded neighboring crown.
+     * Density probes use the fixed-size snapshot lookup, never iterate plants.
+     * @returns {number|null} Adjusted heading, or null when no crown gap is detected.
+     */
+    _crownShynessSteering(apex, heading, snapshot, segLen, tropism) {
+      if (
+        this.biomeId !== 'FOREST' ||
+        this.preset.terminal !== 'leaf' ||
+        apex.depth < 3 ||
+        typeof snapshot.readCanopyDensity !== 'function'
+      ) return null;
+
+      const probe = Math.max(30, segLen * 1.65);
+      const sideOffset = 0.72;
+      const left = heading - sideOffset;
+      const right = heading + sideOffset;
+      const leftDensity = snapshot.readCanopyDensity(
+        apex.x + Math.cos(left) * probe,
+        apex.y + Math.sin(left) * probe
+      );
+      const rightDensity = snapshot.readCanopyDensity(
+        apex.x + Math.cos(right) * probe,
+        apex.y + Math.sin(right) * probe
+      );
+      const densityGap = Math.abs(leftDensity - rightDensity);
+
+      // Ignore the plant's own broadly even shade; react only to a clear edge.
+      if (densityGap < 0.035) return null;
+
+      const openSide = rightDensity < leftDensity ? 1 : -1;
+      const escapeHeading = heading + openSide * 0.62;
+      const gain = Math.min(0.62, 0.38 + 0.24 * tropism + Math.min(0.16, densityGap));
+      return normAngle(steer(heading, escapeHeading, gain));
+    }
+
+    /**
      * Differential shoot tropism:
      *   - Corals (`perpendicular` / `oblique`): strong alignment to marine current `(flowX, flowY)`
      *     while preserving branching spread so fans open broadly (`150-210 px`).
@@ -902,6 +938,10 @@
      *     boosted directional steering toward light / away from shadows.
      */
     _shootTropismSteering(apex, grammarHeading, droop, snapshot, segLen, tropism) {
+      const crownHeading = this._crownShynessSteering(
+        apex, grammarHeading, snapshot, segLen, tropism
+      );
+      if (crownHeading !== null) return { heading: crownHeading };
       if (tropism <= 0.001) return { heading: grammarHeading };
 
       const preset = this.preset;

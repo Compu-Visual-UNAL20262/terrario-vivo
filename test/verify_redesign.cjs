@@ -227,6 +227,37 @@ console.log('\n[R3] Energy Economy, Root Pumping & Real Botanical Scale');
       'auxin-inhibited buds reactivate when the leader stalls', 'R3');
   }
 
+  // Crown shyness uses local canopy density to steer high-order shoots into gaps.
+  const crowdedRightSnapshot = {
+    readCanopyDensity: (x) => x > 100 ? 0.4 : 0.02
+  };
+  const escapeHeading = auxinTree._crownShynessSteering(
+    { x: 100, y: 100, depth: 3 },
+    -Math.PI / 2,
+    crowdedRightSnapshot,
+    25,
+    0.5
+  );
+  assert(escapeHeading !== null && Math.cos(escapeHeading) < 0,
+    'high-order canopy shoot steers left, away from denser right-side crown', 'R3');
+  const integratedEscape = auxinTree._shootTropismSteering(
+    { x: 100, y: 100, depth: 3 },
+    -Math.PI / 2,
+    0,
+    crowdedRightSnapshot,
+    25,
+    0
+  );
+  assert(Math.cos(integratedEscape.heading) < 0,
+    'crown shyness affects growth proposals even when general tropism is zero', 'R3');
+  assert(auxinTree._crownShynessSteering(
+    { x: 100, y: 100, depth: 2 },
+    -Math.PI / 2,
+    crowdedRightSnapshot,
+    25,
+    0.5
+  ) === null, 'crown shyness leaves low-order trunk growth unchanged', 'R3');
+
   // 1. forest_canopy scale & sustainable energy in healthy soil
   const { sim, envGrid } = makeSim('FOREST');
   const tree = sim.spawnPlant(480, 300, 'forest_canopy');
