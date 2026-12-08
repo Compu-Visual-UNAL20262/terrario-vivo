@@ -28,6 +28,12 @@
       /** @type {any} p5.Graphics offscreen buffer */
       this.plantLayer = null;
       this._ready = false;
+      // Memoized color strings keyed by (hex|op|arg). Species palettes are a tiny
+      // bounded set, so the same ~5 base colors are otherwise re-parsed thousands
+      // of times per tick inside buildGeometry. Cleared on clearLayer().
+      this._colorCache = new Map();
+      // Cached RGB triplets for raw hex strings (feeds the three color helpers).
+      this._hexCache = new Map();
     }
 
     /** Allocates the offscreen buffer. Must be called inside/after p5 setup(). */
@@ -532,33 +538,51 @@
       }
     }
 
-    // --- Color utilities ---
+    // --- Color utilities (memoized: identical args reuse the same string) ---
     _lerpHex(a, b, t) {
+      const key = 'l|' + a + '|' + b + '|' + t;
+      let out = this._colorCache.get(key);
+      if (out !== undefined) return out;
       const ca = this._parseHex(a);
       const cb = this._parseHex(b);
       const r = Math.round(ca[0] + (cb[0] - ca[0]) * t);
       const g = Math.round(ca[1] + (cb[1] - ca[1]) * t);
       const bl = Math.round(ca[2] + (cb[2] - ca[2]) * t);
-      return `rgb(${r},${g},${bl})`;
+      out = `rgb(${r},${g},${bl})`;
+      this._colorCache.set(key, out);
+      return out;
     }
 
     _shadeHex(hex, factor) {
+      const key = 's|' + hex + '|' + factor;
+      let out = this._colorCache.get(key);
+      if (out !== undefined) return out;
       const [r, g, b] = this._parseHex(hex);
       const clamp = (v) => Math.max(0, Math.min(255, Math.round(v)));
-      return `rgb(${clamp(r * factor)},${clamp(g * factor)},${clamp(b * factor)})`;
+      out = `rgb(${clamp(r * factor)},${clamp(g * factor)},${clamp(b * factor)})`;
+      this._colorCache.set(key, out);
+      return out;
     }
 
     _rgba(hex, alpha) {
+      const key = 'a|' + hex + '|' + alpha;
+      let out = this._colorCache.get(key);
+      if (out !== undefined) return out;
       const [r, g, b] = this._parseHex(hex);
-      return `rgba(${r},${g},${b},${alpha})`;
+      out = `rgba(${r},${g},${b},${alpha})`;
+      this._colorCache.set(key, out);
+      return out;
     }
 
     _parseHex(hex) {
+      const cached = this._hexCache.get(hex);
+      if (cached !== undefined) return cached;
       let h = String(hex || '#22c55e').replace('#', '');
       if (h.length === 3) h = h.split('').map((c) => c + c).join('');
       const n = parseInt(h, 16);
-      if (Number.isNaN(n)) return [34, 197, 94];
-      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      const rgb = Number.isNaN(n) ? [34, 197, 94] : [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      this._hexCache.set(hex, rgb);
+      return rgb;
     }
   }
 
