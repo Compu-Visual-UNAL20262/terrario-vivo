@@ -82,7 +82,7 @@
 - **Acción de Farid en pantalla:** Cambia brevemente entre las pestañas `Ambiente` / `Observar` / `Jugar` del panel colgante y aplica un toque de abono con **`3`** para disparar partículas de feedback.
 - **Guión hablado:**
   > "...separamos completamente el estado de la interfaz mediante un patrón **reactivo de publicación-suscripción**. Cuando el usuario cambia un parámetro o pausa el tiempo, solo se actualiza lo necesario sin reconstruir los controles.
-  > Para dar vida al entorno —lluvia, polen, hojas que caen o confeti al completar retos— diseñamos un sistema de partículas con una **cola acotada de máximo 300 elementos**, asegurando que la riqueza visual nunca degrade el rendimiento."
+  > Para dar vida al entorno —lluvia, polen, hojas que caen y **fauna pixel-art** como mariposas que buscan hojas para posarse— diseñamos capas visuales estrictamente acotadas (máximo 300 partículas) para que la riqueza visual nunca degrade el rendimiento."
 - **Cue / Puente:** *"Pongamos a prueba todo este diseño frente a una crisis ecológica real: la lucha por la luz."*
 
 ---
@@ -122,7 +122,7 @@
 - **Acción de Farid en pantalla:** Con el **Inspector Biológico** abierto sobre el árbol podado, señala la línea de brotes (`activos / dormantes / auxina`). Luego va a la pestaña `Ambiente` y activa **`Lluvia fértil`** (y opcionalmente el **ciclo diurno**).
 - **Guión hablado:**
   > "El **Inspector Biológico** traduce la simulación interna a datos legibles: proporción raíz-tallo, energía acumulada y el estado de cada yema. Esos puntos violetas que aparecen son brotes **inhibidos por auxinas** —la hormona vegetal con la que el tallo principal frena a las ramas laterales—; al podar arriba, esa inhibición se rompe y el árbol rebrota por los costados.
-  > Desde `Ambiente` también podemos someter el ecosistema a **presets climáticos** como *Lluvia fértil*, que acelera la regeneración del suelo, o activar un **ciclo diurno** continuo donde el ángulo solar avanza suavemente y cae a un piso nocturno realista."
+  > Desde `Ambiente` también podemos someter el ecosistema a **presets climáticos** como *Lluvia fértil* o activar el **ciclo diurno**: noten cómo la fauna responde a la jornada —si llueve o cae la noche, las **mariposas** se retiran y emergen las **luciérnagas** entre el suelo, y si sembramos o podámos cerca, se espantan y huyen."
 - **Cue / Puente:** *"Pero un bosque templado es solo un escenario. ¿Qué ocurre cuando cambiamos por completo las leyes físicas del medio?"*
 
 ---
@@ -135,7 +135,7 @@
   2. Carga **`3. Oasis Subterráneo`**: pulsa **`H`** (capa `Nutr.`) para mostrar bolsas de nutrientes a la derecha de los cactus y cómo sus raíces se curvan hacia el abono.
 - **Guión hablado:**
   > **🎤 Interacción con el público:** *"En el **Arrecife de Coral** no hay viento sino corriente marina fuerte. Antes de que crezca: ¿hacia dónde creen que se orienta un coral abanico, **a favor de la corriente** o **atravesándola**?"* *(Pausa de 3–5 s; revela la respuesta en pantalla).*
-  > "Justo así: el *Coral Abanico* se alinea **perpendicular** al flujo para maximizar captura, mientras el *Coral Ramificado* crece oblicuo. Y en la **Cueva Árida**, el Escáner revela bolsas de nutrientes: las raíces del *Cactus Columnar* ejecutan **quimiotropismo**, desviándose hacia la derecha para alcanzarlas."
+  > "Justo así: el *Coral Abanico* se alinea **perpendicular** al flujo para maximizar captura, mientras abajo **cangrejos** caminan de lado refugiándose entre rocas y corales. Y en la **Cueva Árida**, el Escáner revela bolsas de nutrientes hacia donde las raíces del *Cactus* hacen **quimiotropismo**, acompañados de **escarabajos** en el suelo y **abejorros** buscando sus flores."
 - **Cue / Puente:** Farid pulsa **`H`** para apagar el escáner y dejar ver limpio el bioma.
 
 ---
@@ -143,8 +143,8 @@
 #### `[07:45 – 08:35]` · Nicolas (Cómo Logramos 60 FPS Visualmente)
 - **Acción de Farid en pantalla:** Mantiene la escena corriendo fluida (puede activar brevemente clima `Tormenta de arena` o `Vendaval` para que se aprecie el movimiento).
 - **Guión hablado:**
-  > "Renderizar cientos de ramas, partículas y texturas cuadro por cuadro colapsaría el navegador. Nuestro reto visual fue sostener **60 cuadros por segundo** con una estrategia de **dibujo incremental por capas**.
-  > Las plantas no se redibujan desde cero cada frame: mantenemos una capa cacheada a la que solo agregamos los segmentos recién nacidos, usando estampas precompiladas para hojas y flores. El vaivén del viento se aplica desplazando bandas horizontales de píxeles al componer la imagen, y el terreno se genera con una función determinista cacheada, evitando recalcular ruido o texturas innecesariamente."
+  > "Renderizar cientos de ramas, partículas, fauna y texturas cuadro por cuadro colapsaría el navegador. Nuestro reto visual fue sostener **60 cuadros por segundo** con una estrategia de **dibujo incremental por capas**.
+  > Las plantas no se redibujan desde cero cada frame: mantenemos una capa cacheada a la que solo agregamos los segmentos recién nacidos. Encima componemos el vaivén del viento por bandas horizontales y sprites diminutos de fauna sobre la misma grilla `PX = 2`, manteniendo un terreno determinista cacheado sin recalcular ruido."
 - **Cue / Puente:** *"Y del lado de la simulación física, esa misma disciplina nos permite escalar sin caídas."*
 
 ---
@@ -152,8 +152,8 @@
 #### `[08:35 – 09:40]` · Ángel (Escalabilidad a 50 Plantas y 1 Barrido de Luz)
 - **Acción de Farid en pantalla:** Planta un par de semillas extra con **`1`** o realiza una poda rápida con **`5`** para mostrar fluidez inmediata sin tirones.
 - **Guión hablado:**
-  > "Acotamos el mundo a un máximo seguro de **50 plantas y 1,500 módulos por individuo**. Para evitar cuellos de botella en la física, diseñamos tres optimizaciones clave:
-  > Primero, la difusión de nutrientes usa **doble buffer**, evitando crear memoria nueva en cada ciclo. Segundo, ejecutamos **como máximo un único barrido de luz por ciclo**, sin importar cuántas ramas nuevas aparecieron. Y tercero, en escenas densas regulamos la actualización de hojas caídas y usamos identificadores persistentes por segmento para que podar una rama elimine todo su subárbol en una sola pasada."
+  > "Acotamos el mundo a un máximo seguro de **50 plantas y 1,500 módulos por individuo**. Al sumar animalitos que buscan hojas, flores o refugios, el peligro era multiplicar el costo por cuadro buscando objetivos en toda la escena.
+  > Para evitar cuellos de botella, la fauna opera en modo **solo-lectura** sin tocar la física, con límites estrictos por especie, y refrescando sus objetivos y población por intervalos (cada medio segundo) en lugar de cada frame. A eso sumamos difusión de nutrientes en **doble buffer**, **un único barrido de luz por ciclo** y poda topológica en una sola pasada."
 - **Cue / Puente:** *"Hasta aquí vimos especies diseñadas por nosotros. ¿Qué pasa si el usuario quiere crear su propia biología desde cero?"*
 
 ---
@@ -205,9 +205,9 @@
 | Criterio de Rúbrica | Dónde y cómo queda demostrado |
 | :--- | :--- |
 | **1. Definición del problema / objetivo** | **Acto I (`00:00–01:40`):** Por qué las plantas procedurales clásicas son ciegas/estáticas y cómo Open L-Systems + física 2D cierran el lazo. |
-| **2. Reto técnico** | **Actos I, III y IV:** Aislamiento por *snapshot* inmutable en 6 pasos, render incremental a 60 FPS sin aleatoriedad descontrolada, 1 barrido de luz por ciclo, evaluación en vivo de retos ecológicos y sanitización estricta de IA. |
-| **3. Demostración de maestría técnica** | **Actos II, III y IV:** Escena 1 (*Competencia de Dosel*, Escáner `[H]`, latencia, `[4]` Vector, `[5]` Poda + auxinas), Escena 2 (*Arrecife* y *Cueva Árida* con quimiotropismo), Escena 3 (Reto Ecológico con confeti + Editor SVG 40 ciclos + IA segura + Galería Comunitaria). |
-| **4. Resultado final / Impacto visual** | Pantalla completa `[F]` al inicio y al cierre, HUD Pixel-Art inspirado en *Stardew Valley*, 3 biomas contrastantes, partículas acotadas, climas y ciclo diurno. |
+| **2. Reto técnico** | **Actos I, III y IV:** Aislamiento por *snapshot* inmutable en 6 pasos, render incremental a 60 FPS, fauna en modo solo-lectura con refresco por intervalos, 1 barrido de luz por ciclo, evaluación en vivo de retos y sanitización estricta de IA. |
+| **3. Demostración de maestría técnica** | **Actos II, III y IV:** Escena 1 (*Competencia de Dosel*, Escáner `[H]`, latencia, `[4]` Vector, `[5]` Poda + auxinas), Escena 2 (*Arrecife* con cangrejos y *Cueva Árida* con quimiotropismo, escarabajos y abejorros), Escena 3 (Reto Ecológico con confeti + Editor SVG 40 ciclos + IA segura + Galería Comunitaria). |
+| **4. Resultado final / Impacto visual** | Pantalla completa `[F]` al inicio y al cierre, HUD Pixel-Art inspirado en *Stardew Valley*, 3 biomas contrastantes, fauna interactiva por jornada/clima (mariposas, luciérnagas, cangrejos, escarabajos, abejorros), partículas acotadas y ciclo diurno. |
 | **5. Story Telling** | Hilo narrativo continuo (*de la fórmula ciega al ecosistema que compite, se adapta, se comparte y trasciende la web*) con 15 micro-relevos y **3 interacciones en vivo con el público**. |
 | **6. Manejo del tiempo (`15:00`)** | Exposición de **`14:05`** + **`00:55`** de margen = **`15:00` exactos**; participación equilibrada entre **3:20 y 3:50** por integrante. |
 | **Valor agregado (Conclusión)** | **Acto IV (`12:15–14:05`):** Para qué sirve, quién lo usa (docentes, estudios indie/videojuegos, divulgadores, diseño generativo) y comparativa frente a cómo se hace hoy en día. |
