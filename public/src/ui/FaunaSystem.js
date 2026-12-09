@@ -9,12 +9,15 @@
 // biome, schedule — plus one reusable behaviour:
 //   'flutter'  flies between targets (plant tips) and perches on them;
 //   'glow'     wanders slowly near the ground with a pulsing light;
-//   'crawl'    walks along the ground and over rocks, pauses, shelters by rocks.
+//   'crawl'    walks along the ground and over rocks, pauses, shelters by rocks;
+//   'swim'     schools: a leader roams the water (often around coral tips),
+//              followers keep formation, the marine current carries them.
 // Sprites are drawn on the same PX = 2 virtual grid as the plants.
 //
 // Contract (called from sketch.js):
 //   update(dt, world)  world = { biomeId, plants, climate, windX, windY, isNight,
-//                               surfaceY, groundAt(x) -> y of the walkable top (rocks included) }
+//                               surfaceY, groundAt(x) -> y of the walkable top (rocks included),
+//                               flowX, flowY (average marine current) }
 //   draw()             inside the world transform, after the particles
 //   scareAt(x, y)      creatures near a planting / pruning click fly off
 //   reset()
@@ -122,6 +125,41 @@
       shelterChance: 0.35
     },
 
+    clownfish: {
+      biome: 'CORAL_REEF',
+      schedule: 'any',
+      behaviour: 'swim',
+      palettes: [
+        { O: '#7c2d12', B: '#f97316', S: '#ffffff', E: '#0b0b0b', T: '#ea580c' }
+      ],
+      // facing right, tail beats (10x5)
+      frames: [
+        ['....OOOO..', 'O..OBSBBOO', 'OTOBSBBSEO', 'O..OBSBBOO', '....OOOO..'],
+        ['....OOOO..', '.O.OBSBBOO', '.TOBSBBSEO', '.O.OBSBBOO', '....OOOO..']
+      ],
+      faceVelocity: true,
+      schools: 2, school: [3, 4],
+      speed: 30, tailS: 0.16,
+      coralChance: 0.6             // how often the leader heads for a coral tip
+    },
+
+    bluetang: {
+      biome: 'CORAL_REEF',
+      schedule: 'any',
+      behaviour: 'swim',
+      palettes: [
+        { O: '#1e3a8a', B: '#2563eb', S: '#facc15', E: '#0b0b0b', T: '#facc15' }
+      ],
+      frames: [
+        ['....OOOO..', 'O..OBBBBOO', 'OTOBBBBBEO', 'O..OSSSSOO', '....OOOO..'],
+        ['....OOOO..', '.O.OBBBBOO', '.TOBBBBBEO', '.O.OSSSSOO', '....OOOO..']
+      ],
+      faceVelocity: true,
+      schools: 1, school: [2, 3],
+      speed: 42, tailS: 0.13,
+      coralChance: 0.3
+    },
+
     beetle: {
       biome: 'ARID_CAVE',
       schedule: 'any',
@@ -212,8 +250,10 @@
         const b = c.sp.behaviour;
         const alive = b === 'glow' ? this._updateGlow(c, dt, world)
           : b === 'crawl' ? this._updateCrawl(c, dt, world)
-            : this._updateFlutter(c, dt);
+            : b === 'swim' ? this._updateSwim(c, dt, world)
+              : this._updateFlutter(c, dt);
         if (alive) this.creatures[keep++] = c;
+        else c.gone = true;
       }
       this.creatures.length = keep;
     }
@@ -250,6 +290,16 @@
           for (let k = 0; k < Math.min(2, missing); k++) this._spawnGlow(id, world);
           continue;
         }
+        if (sp.behaviour === 'swim') {
+          const leaders = this.creatures.filter((c) => c.id === id && !c.leader && !c.leaving).length;
+          if (this._count(id) === 0) {
+            // Entering the reef: every school is already there.
+            for (let k = 0; k < sp.schools; k++) this._spawnSchool(id, world, true);
+          } else if (leaders < sp.schools && Math.random() < 0.25) {
+            this._spawnSchool(id, world, false);   // a lost school swims back in
+          }
+          continue;
+        }
         if (sp.behaviour === 'crawl') {
           const have = this._count(id);
           if (have === 0) {
@@ -277,6 +327,15 @@
         if (CONFIG.BIOMES[sp.biome] !== world.biomeId) continue;
         if (sp.behaviour === 'crawl') {
           this._targets[id] = this._findShelters(world);
+          continue;
+        }
+        if (sp.behaviour === 'swim') {
+          const tips = [];
+          for (const p of world.plants || []) {
+            if (!p || !p.alive || !Array.isArray(p.segments)) continue;
+            for (const seg of p.segments) if (!seg.isRoot && seg.isTerminal) tips.push({ x: seg.x2, y: seg.y2 });
+          }
+          this._targets[id] = tips;
           continue;
         }
         if (sp.behaviour !== 'flutter') continue;
@@ -537,12 +596,128 @@
     }
 
     // -------------------------------------------------------------------------
+    // 'swim' behaviour (reef fish schools)
+    // -------------------------------------------------------------------------
+    /** Water band where fish swim: below the top of the world, above the seabed. */
+    _waterBand(world) {
+      return [70, world.surfaceY - 28];
+    }
+
+    _spawnSchool(id, world, inside) {
+      const sp = SPECIES[id];
+      const W = CONFIG.CANVAS_WIDTH;
+      const [top, bottom] = this._waterBand(world);
+      const fromLeft = Math.random() < 0.5;
+      const x0 = inside ? rand(160, W - 160) : (fromLeft ? -20 : W + 20);
+      const y0 = rand(top + 20, bottom - 20);
+      const size = sp.school[0] + Math.floor(Math.random() * (sp.school[1] - sp.school[0] + 1));
+      const pal = pick(sp.palettes);
+      const make = (extra) => Object.assign({
+        id, sp, x: x0, y: y0, vx: fromLeft || inside ? sp.speed * 0.5 : -sp.speed * 0.5, vy: 0,
+        frame: 0, flap: rand(0, sp.tailS), phase: rand(0, 6.283), dart: 0, pal, leaving: false
+      }, extra);
+      const leader = make({ leader: null });
+      this._swimRetarget(leader, world);
+      this.creatures.push(leader);
+      for (let i = 1; i < size; i++) {
+        this.creatures.push(make({
+          leader,
+          offX: 14 + i * rand(10, 16),
+          offY: rand(-16, 16),
+          x: x0 - (fromLeft || inside ? 1 : -1) * i * 16,
+          y: y0 + rand(-10, 10)
+        }));
+      }
+    }
+
+    _swimRetarget(c, world) {
+      const W = CONFIG.CANVAS_WIDTH;
+      const [top, bottom] = this._waterBand(world);
+      const tips = this._targets[c.id] || [];
+      let tx;
+      let ty;
+      if (tips.length > 0 && Math.random() < c.sp.coralChance) {
+        const t = pick(tips);
+        tx = t.x + rand(-30, 30);
+        ty = t.y + rand(-20, 10);
+      } else {
+        tx = c.x + rand(-420, 420);
+        ty = rand(top, bottom);
+      }
+      c.tx = Math.max(30, Math.min(W - 30, tx));
+      c.ty = Math.max(top, Math.min(bottom, ty));
+    }
+
+    _updateSwim(c, dt, world) {
+      const sp = c.sp;
+      const W = CONFIG.CANVAS_WIDTH;
+      const [top, bottom] = this._waterBand(world);
+      const flowX = (world.flowX || 0) * 40;
+      const flowY = (world.flowY || 0) * 20;
+      c.phase += dt;
+      if (c.leader && (c.leader.gone || c.leader.leaving)) {
+        // The leader left: this fish takes over the school.
+        c.leader = null;
+        this._swimRetarget(c, world);
+      }
+
+      let wantVx;
+      let wantVy;
+      if (c.leaving) {
+        wantVx = (c.x < W * 0.5 ? -1 : 1) * sp.speed * 2;
+        wantVy = 0;
+      } else if (!c.leader) {
+        if (c.dart > 0) c.dart -= dt;
+        const dx = c.tx - c.x;
+        const dy = c.ty - c.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 12) this._swimRetarget(c, world);
+        const speed = sp.speed * (c.dart > 0 ? 2.4 : 1);
+        wantVx = dist > 0 ? (dx / dist) * speed : 0;
+        wantVy = dist > 0 ? (dy / dist) * speed * 0.6 : 0;
+      } else {
+        // Keep formation behind the leader, on the side it is swimming from.
+        const L = c.leader;
+        const dir = L.vx < 0 ? -1 : 1;
+        const gx = L.x - dir * c.offX;
+        const gy = L.y + c.offY + Math.sin(c.phase * 1.7) * 4;
+        wantVx = (gx - c.x) * 1.6;
+        wantVy = (gy - c.y) * 1.6;
+        const cap = sp.speed * 2.6;
+        const m = Math.hypot(wantVx, wantVy);
+        if (m > cap) { wantVx *= cap / m; wantVy *= cap / m; }
+      }
+      // Smooth turning, then swim + current + a gentle bob.
+      const k = Math.min(1, dt * (c.leader ? 3 : 2));
+      c.vx += (wantVx - c.vx) * k;
+      c.vy += (wantVy - c.vy) * k;
+      c.x += (c.vx + flowX) * dt;
+      c.y += (c.vy + flowY + Math.sin(c.phase * 2.1) * 5) * dt;
+      if (c.leaving) return c.x > -40 && c.x < W + 40;
+      c.y = Math.max(top, Math.min(bottom, c.y));
+      if (c.x < -30 || c.x > W + 30) {
+        // Swept off-screen by the current: swim back in.
+        c.x = Math.max(-30, Math.min(W + 30, c.x));
+        if (!c.leader) this._swimRetarget(c, world);
+      }
+      this._flapStep(c, dt, sp.tailS / (1 + Math.abs(c.vx) / 60));
+      return true;
+    }
+
+    // -------------------------------------------------------------------------
     // Interaction
     // -------------------------------------------------------------------------
     scareAt(x, y) {
       const W = CONFIG.CANVAS_WIDTH;
       for (const c of this.creatures) {
         if (c.leaving) continue;
+        if (c.sp.behaviour === 'swim') {
+          if (Math.hypot(c.x - x, c.y - y) >= 100) continue;
+          const lead = c.leader || c;
+          lead.dart = 0.8;
+          lead.tx = Math.max(30, Math.min(W - 30, lead.x + (lead.x >= x ? 1 : -1) * 220));
+          continue;
+        }
         if (c.sp.behaviour === 'crawl') {
           if (Math.hypot(c.x - x, c.y - y) >= 80) continue;
           c.pause = 0;

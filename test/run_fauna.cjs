@@ -8,6 +8,7 @@
 //   [F7] draw() uses the PX = 2 grid and restores the canvas state
 //   [F8] coral reef: crabs walk the seabed, climb rocks and shelter by them
 //   [F9] arid cave: beetles walk the ground and bask on rocks, facing their way
+//   [F10] coral reef: fish schools swim in the water band, keep formation, ride the current
 'use strict';
 
 const { createWorld } = require('./harness.cjs');
@@ -124,7 +125,7 @@ console.log('\n[F5] Coral reef & biome switch');
   run(f, world(), 8);
   check(f.creatures.length > 0, 'forest has fauna before the switch');
   run(f, world({ biomeId: CONFIG.BIOMES.CORAL_REEF, plants: [] }), 8);
-  check(f.creatures.every((c) => c.id === 'crab'), 'switching to the reef clears the forest fauna');
+  check(f.creatures.every((c) => ['crab', 'clownfish', 'bluetang'].includes(c.id)), 'switching to the reef clears the forest fauna');
 }
 
 console.log('\n[F6] scareAt');
@@ -212,6 +213,70 @@ console.log('\n[F9] Arid cave beetles');
   b.x = 300; b.pause = 2; b.y = groundAt(300) - 6;
   f.scareAt(320, b.y);
   check(b.pause === 0 && b.dart > 0 && b.tx < b.x, 'a click next to a beetle makes it scurry away');
+}
+
+console.log('\n[F10] Coral reef fish');
+{
+  const f = new FaunaSystem();
+  const corals = [{ alive: true, preset: { terminal: 'polyp' },
+    segments: [{ x2: 400, y2: 330, isTerminal: true, isRoot: false }, { x2: 900, y2: 300, isTerminal: true, isRoot: false }] }];
+  const reef = world({ biomeId: CONFIG.BIOMES.CORAL_REEF, plants: corals, groundAt, flowX: 0, flowY: 0 });
+  run(f, reef, 3);
+  const fish = () => f.creatures.filter((c) => c.sp.behaviour === 'swim');
+  const leaders = fish().filter((c) => !c.leader);
+  check(leaders.filter((c) => c.id === 'clownfish').length === 2 && leaders.filter((c) => c.id === 'bluetang').length === 1,
+    `2 clownfish schools and 1 blue tang school (${leaders.map((c) => c.id).join(', ')})`);
+  check(fish().length >= 7 && fish().length <= 11, `school sizes add up (${fish().length} fish)`);
+  const x0 = fish().map((c) => c.x);
+  let inBand = true;
+  let tight = true;
+  let flipped = false;
+  let nearCoral = false;
+  for (let i = 0; i < 600; i++) {
+    f.update(0.05, reef);
+    for (const c of fish()) {
+      if (c.y < 70 - 0.01 || c.y > SURFACE_Y - 28 + 0.01) inBand = false;
+      if (c.leader && i > 100 && Math.hypot(c.x - c.leader.x, c.y - c.leader.y) > 140) tight = false;
+      if (c.vx < -5) flipped = true;
+      if (!c.leader && (Math.hypot(c.x - 400, c.y - 330) < 45 || Math.hypot(c.x - 900, c.y - 300) < 45)) nearCoral = true;
+    }
+  }
+  check(inBand, 'fish stay between the surface band and the seabed');
+  check(fish().some((c, i) => Math.abs(c.x - x0[i]) > 40), 'fish swim around');
+  check(tight, 'followers keep formation behind their leader');
+  check(flipped && fish()[0].sp.faceVelocity, 'fish turn to face where they swim');
+  check(nearCoral, 'school leaders visit the coral tips');
+
+  // A strong current pushes the whole school downstream: same run, same random
+  // sequence, with and without current.
+  const seeded = (seed) => { let x = seed; return () => { x = (x * 1664525 + 1013904223) % 4294967296; return x / 4294967296; }; };
+  const drift = (flowX) => {
+    const orig = w.Math.random;
+    w.Math.random = seeded(42);
+    const g = new FaunaSystem();
+    run(g, world({ biomeId: CONFIG.BIOMES.CORAL_REEF, plants: [], groundAt, flowX: 0, flowY: 0 }), 2);
+    run(g, world({ biomeId: CONFIG.BIOMES.CORAL_REEF, plants: [], groundAt, flowX, flowY: 0 }), 1.5);
+    w.Math.random = orig;
+    const fs = g.creatures.filter((c) => c.sp.behaviour === 'swim');
+    return fs.reduce((sum, c) => sum + c.x, 0) / fs.length;
+  };
+  const pushed = drift(1) - drift(0);
+  check(pushed > 25, `the current carries the fish downstream (+${pushed.toFixed(0)} px)`);
+
+  // Losing the leader: a follower takes over.
+  const lead = f.creatures.find((c) => c.sp.behaviour === 'swim' && !c.leader);
+  const follower = f.creatures.find((c) => c.leader === lead);
+  if (check(Boolean(lead && follower), 'a school with a follower')) {
+    lead.leaving = true;
+    f.update(0.05, reef);
+    check(follower.leader === null && typeof follower.tx === 'number', 'a follower leads when its leader leaves');
+  }
+  const fishNow = f.creatures.find((c) => c.sp.behaviour === 'swim' && !c.leader && !c.leaving);
+  if (fishNow) {
+    fishNow.x = 500; fishNow.y = 300;
+    f.scareAt(520, 300);
+    check(fishNow.dart > 0 && fishNow.tx < fishNow.x, 'a click next to a school makes it dart away');
+  }
 }
 
 console.log('\n============================');

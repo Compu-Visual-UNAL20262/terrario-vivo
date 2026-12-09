@@ -2257,12 +2257,18 @@
         const shade = (0.55 + 0.45 * Math.min(1, light / 0.72)) * (1 - 0.45 * night);
         shadeCol[cx] = Math.round(shade * 8) / 8;
       }
+      // Reef: refresh the average current (brush edits mark it dirty) and keep
+      // seagrass from growing through the boulders.
+      const reef = this._groundStyleKey() === 'CORAL_REEF';
+      if (reef) this.getAverageWaterFlow();
+      const rockSpans = reef ? this._reefRockLayout() : null;
       b.noStroke();
       const baseY = surfaceY - 2 * P;
       for (const it of items) {
         const px = it.gx * P;
         const lvl = shadeCol[Math.min(this.cols - 1, Math.max(0, Math.floor(px / cell)))];
         if (lvl < 0) continue;
+        if (rockSpans && rockSpans.some((r) => px >= r.x - 4 && px <= r.x + r.w + 4)) continue;
         const tone = (c) => b.fill(Math.round(c[0] * lvl), Math.round(c[1] * lvl), Math.round(c[2] * lvl));
         const lean = this._floraLean(it, t);
         const pal = it.kind === 'seagrass' ? sea : g;
@@ -2297,6 +2303,162 @@
           b.fillRect(tipX, fy + P, P, P);
           tone(it.look.center);
           b.fillRect(tipX, fy, P, P);
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Reef boulders (pixel art, cached): irregular silhouettes, top-left light,
+    // cracks, an algae cap and encrusting life (coralline, barnacles, anemones).
+    // ------------------------------------------------------------------
+
+    /** Boulder layout in world px (same spots as the old formations, larger). */
+    _reefRockLayout() {
+      const k = this._decorScaleX();
+      return [
+        { x: 84, w: 68, h: 36, tint: 0 },
+        { x: 305, w: 96, h: 48, tint: 1 },
+        { x: 565, w: 76, h: 32, tint: 0 },
+        { x: 775, w: 104, h: 44, tint: 1 }
+      ].map((r) => ({ x: Math.round(r.x * k), w: Math.round(r.w * 1.3), h: Math.round(r.h * 1.15), tint: r.tint }));
+    }
+
+    _reefRockTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const rocks = this._reefRockLayout();
+      // + room for anemones on top; a whole number of virtual pixels so the
+      // boulders' bottom row lands exactly on the sand.
+      const maxH = Math.ceil((Math.max(...rocks.map((r) => r.h)) + 16) / SKY_PX) * SKY_PX;
+      const key = `${CONFIG.CANVAS_WIDTH}|${maxH}`;
+      if (this._rockTex && this._rockTexKey === key) return this._rockTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = maxH;
+      this._paintReefRocks(ctx, rocks, canvas.width, maxH);
+      this._rockTex = canvas;
+      this._rockTexKey = key;
+      return canvas;
+    }
+
+    _paintReefRocks(ctx, rocks, widthPx, heightPx) {
+      const P = SKY_PX;
+      const GW = Math.floor(widthPx / P);
+      const GH = Math.floor(heightPx / P);
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const get = (gx, gy) => (gx >= 0 && gx < GW && gy >= 0 && gy < GH ? grid[gy * GW + gx] : null);
+      const TONES = [
+        // blue-grey basalt / warmer limestone: [highlight, light, mid, shade, deep, outline]
+        [[186, 198, 214], [150, 166, 186], [120, 137, 160], [94, 109, 133], [72, 85, 108], [38, 46, 64]],
+        [[196, 190, 178], [160, 156, 146], [128, 126, 120], [100, 98, 96], [78, 76, 78], [42, 42, 50]]
+      ];
+      const ALGAE = [[94, 186, 140], [56, 150, 112], [32, 112, 86]];
+      const LIFE = [[244, 114, 182], [192, 132, 252], [251, 146, 60]];
+
+      rocks.forEach((r, ri) => {
+        const tones = TONES[r.tint];
+        const x0 = Math.floor(r.x / P);
+        const w = Math.floor(r.w / P);
+        const h = Math.floor(r.h / P);
+        const base = GH;                                  // rocks sit on the bottom edge
+        const inside = new Uint8Array(w * (h + 2));
+        // Boulder silhouette: flattened dome with deterministic bumps.
+        const topOf = new Int16Array(w);
+        for (let i = 0; i < w; i++) {
+          const u = (i + 0.5) / w * 2 - 1;
+          const dome = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(u), 2.6)), 0.45);
+          const bump = (hash(i >> 2, ri, 101) - 0.5) * 3 + (hash(i, ri, 102) > 0.8 ? -1 : 0);
+          topOf[i] = Math.max(1, Math.round(h * dome + bump));
+        }
+        for (let i = 0; i < w; i++) {
+          const colH = topOf[i];
+          for (let d = 0; d < colH; d++) {
+            const gx = x0 + i;
+            const gy = base - 1 - d;
+            // Light from the top-left: left and upper pixels brighter, dithered.
+            const nx = i / Math.max(1, w - 1);
+            const ny = 1 - d / Math.max(1, colH - 1);         // 0 at top, 1 at the base
+            let v = 0.55 * (1 - nx) + 0.45 * (1 - ny) + (hash(gx, gy, 103) - 0.5) * 0.18;
+            if ((gx + gy) % 2 === 0) v += 0.04;
+            const t = v > 0.78 ? 0 : v > 0.6 ? 1 : v > 0.42 ? 2 : v > 0.26 ? 3 : 4;
+            set(gx, gy, tones[t]);
+          }
+        }
+        // Cracks: short dark diagonal runs.
+        for (let c = 0; c < 2 + Math.floor(w / 18); c++) {
+          let cx = x0 + 2 + Math.floor(hash(c, ri, 104) * (w - 4));
+          let cy = base - 2 - Math.floor(hash(c, ri, 105) * Math.max(1, h * 0.7));
+          for (let k = 0; k < 3 + Math.floor(hash(c, ri, 106) * 3); k++) {
+            if (get(cx, cy)) set(cx, cy, tones[4]);
+            cy += 1;
+            cx += hash(c, k, 107) > 0.5 ? 1 : -1;
+          }
+        }
+        // Outline on the top and sides (not on the sand line).
+        const outlined = [];
+        for (let i = 0; i < w; i++) {
+          for (let d = 0; d < topOf[i]; d++) {
+            const gx = x0 + i;
+            const gy = base - 1 - d;
+            if (!get(gx, gy - 1) || !get(gx - 1, gy) || !get(gx + 1, gy)) outlined.push([gx, gy]);
+          }
+        }
+        for (const [gx, gy] of outlined) set(gx, gy, tones[5]);
+        // Algae cap on the top surface, dripping down a little.
+        for (let i = 1; i < w - 1; i++) {
+          if (hash(i >> 1, ri, 108) < 0.3) continue;
+          const gx = x0 + i;
+          const top = base - topOf[i];
+          const len = 1 + Math.floor(hash(i, ri, 109) * 3);
+          for (let k = 0; k < len; k++) set(gx, top + 1 + k, ALGAE[Math.min(2, k)]);
+          set(gx, top, ALGAE[0]);
+        }
+        // Encrusting coralline patches and barnacles on the flanks.
+        for (let c = 0; c < 2 + Math.floor(w / 14); c++) {
+          const i = 1 + Math.floor(hash(c, ri, 110) * (w - 2));
+          const d = 1 + Math.floor(hash(c, ri, 111) * Math.max(1, topOf[i] - 3));
+          const gx = x0 + i;
+          const gy = base - 1 - d;
+          if (!get(gx, gy)) continue;
+          if (hash(c, ri, 112) > 0.45) {
+            const col = LIFE[Math.floor(hash(c, ri, 113) * 2)];
+            set(gx, gy, col);
+            if ((gx + gy) % 2 === 0 && get(gx + 1, gy)) set(gx + 1, gy, col);
+            if (get(gx, gy + 1)) set(gx, gy + 1, col);
+          } else {
+            set(gx, gy, [226, 232, 240]);                       // barnacle
+          }
+        }
+        // A couple of anemones on top: short swaying-looking tentacle tufts.
+        for (let a = 0; a < (w > 50 ? 2 : 1); a++) {
+          const i = 3 + Math.floor(hash(a, ri, 114) * (w - 6));
+          const gx = x0 + i;
+          const top = base - topOf[i];
+          const col = LIFE[Math.floor(hash(a, ri, 115) * LIFE.length)];
+          const tip = [Math.min(255, col[0] + 30), Math.min(255, col[1] + 50), Math.min(255, col[2] + 40)];
+          for (const [dx, hgt] of [[-1, 2], [0, 3], [1, 2]]) {
+            for (let k = 1; k <= hgt; k++) set(gx + dx, top - k, k === hgt ? tip : col);
+          }
+        }
+      });
+
+      for (let gy = 0; gy < GH; gy++) {
+        let gx = 0;
+        while (gx < GW) {
+          const c = grid[gy * GW + gx];
+          if (!c) { gx++; continue; }
+          let run = 1;
+          while (gx + run < GW) {
+            const n = grid[gy * GW + gx + run];
+            if (!n || n[0] !== c[0] || n[1] !== c[1] || n[2] !== c[2]) break;
+            run++;
+          }
+          ctx.fillStyle = `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+          ctx.fillRect(gx * P, gy * P, run * P, P);
+          gx += run;
         }
       }
     }
@@ -2437,6 +2599,12 @@
     }
 
     _reefFormations(surfaceY, b = this._p5Backend()) {
+      // Pixel-art boulders (cached texture); the plain rounded blocks remain as fallback.
+      const tex = b && typeof b.blit === 'function' ? this._reefRockTexture() : null;
+      if (tex) {
+        b.blit(tex, 0, surfaceY - tex.height);
+        return;
+      }
       const rocks = [
         { x: 84, w: 68, h: 36, c: [148, 163, 184] },
         { x: 305, w: 96, h: 48, c: [100, 116, 139] },

@@ -4,6 +4,7 @@
 //   [G3] sway: wind leans the grass, the current leans the seagrass
 //   [G4] per-frame drawing: grid, skips rocks, darker at night, zero Math.random
 //   [G5] headless fallback and weather invalidation
+//   [G6] reef boulders: pixel-art texture sitting on the sand, no seagrass through them
 'use strict';
 
 const { bootSimWorld } = require('./harness.cjs');
@@ -126,6 +127,28 @@ console.log('\n[G4] Per-frame drawing');
   check(rooted.length > 300 && !rooted.some(([x]) => x >= x0 && x < x0 + env.cell), 'no grass grows out of a rock');
   check(night.lum < day.lum * 0.75, `grass is darker at night (${night.lum.toFixed(0)} vs ${day.lum.toFixed(0)})`);
   check(randomCalls === 0, 'zero Math.random() calls');
+}
+
+console.log('\n[G6] Reef boulders');
+{
+  const env = makeEnv('CORAL_REEF');
+  const rocks = env._reefRockLayout();
+  check(rocks.length === 4 && rocks.every((r) => r.w > 60 && r.h > 30), `four boulders laid out (${rocks.map((r) => r.w + 'x' + r.h).join(', ')})`);
+  const tex = env._reefRockTexture();
+  check(Boolean(tex) && tex._ctx.rects.length > 50 && onGrid(tex._ctx.rects), `boulders painted on the PX = 2 grid (${tex._ctx.rects.length} runs)`);
+  check(env._reefRockTexture() === tex, 'the boulder texture is cached');
+  const bottomRow = tex.height - 2;
+  check(rocks.every((r) => tex._ctx.rects.some(([x, y, wd]) => y === bottomRow && x <= r.x + r.w / 2 && x + wd >= r.x + r.w / 2)),
+    'every boulder sits on the sand (touches the bottom row)');
+  const fills = [...tex._ctx.fills];
+  check(fills.some((f) => f === 'rgb(94, 186, 140)') && fills.some((f) => /rgb\((244, 114, 182|192, 132, 252|251, 146, 60)\)/.test(f)),
+    'algae and encrusting life on the boulders');
+  const ctx = fakeCtx();
+  env._drawGroundFlora(env._makeBackend(ctx));
+  const rootY = env._surfaceRow() * env.cell - 2;
+  const rooted = ctx.rects.filter(([, y, , h]) => y + h === rootY);
+  check(rooted.length > 0 && !rooted.some(([x]) => rocks.some((r) => x >= r.x && x < r.x + r.w)),
+    'seagrass never grows through a boulder');
 }
 
 console.log('\n[G5] Fallback & invalidation');

@@ -1250,6 +1250,7 @@ function _insideCanvas(pt) {
 function _faunaWorld() {
   const solar = typeof simEngine.getSolarState === 'function' ? simEngine.getSolarState() : null;
   const wind = typeof envGrid.getWindVector === 'function' ? envGrid.getWindVector() : null;
+  const flow = typeof envGrid.getAverageWaterFlow === 'function' ? envGrid.getAverageWaterFlow() : null;
   return {
     biomeId: appState.activeBiomeId,
     plants: simEngine.plants,
@@ -1258,7 +1259,9 @@ function _faunaWorld() {
     windY: wind ? wind.windY || 0 : 0,
     isNight: Boolean(solar && solar.isNight),
     surfaceY: envGrid._surfaceRow() * CONFIG.CELL_SIZE,
-    groundAt: _faunaGroundAt
+    groundAt: _faunaGroundAt,
+    flowX: flow ? flow.flowX || 0 : 0,
+    flowY: flow ? flow.flowY || 0 : 0
   };
 }
 
