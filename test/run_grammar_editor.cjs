@@ -95,7 +95,7 @@ console.log('\n[GE3] GrammarEditor: popup modal, live validation + inline SVG pr
   ed.refs.axiom.value = 'X[[[';
   res = ed._revalidate();
   check(!res.ok && ed.refs.applyBtn.disabled === true, 'invalid grammar disables actions');
-  check(/✗/.test(ed.refs.feedback.textContent), 'feedback shows an error marker');
+  check(/\berror\b/.test(ed.refs.feedback.className), 'feedback shows an error marker');
   check(!/<svg\b/.test(ed.refs.previewStage.innerHTML), 'invalid grammar clears inline SVG preview');
   ed.refs.axiom.value = 'X';
   check(ed._revalidate().ok && /<svg\b/.test(ed.refs.previewStage.innerHTML), 'fixing the axiom re-validates and restores preview');

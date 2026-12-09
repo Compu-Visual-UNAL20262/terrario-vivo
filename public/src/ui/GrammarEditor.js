@@ -35,9 +35,9 @@
   ];
 
   const BIOME_LABELS = {
-    FOREST: '🌲 Bosque Templado',
-    CORAL_REEF: '🪸 Arrecife de Coral',
-    ARID_CAVE: '🏜️ Cueva Árida'
+    FOREST: 'Bosque Templado',
+    CORAL_REEF: 'Arrecife de Coral',
+    ARID_CAVE: 'Cueva Árida'
   };
 
   const PREVIEW_BG = {
@@ -89,7 +89,7 @@
       const btn = document.createElement('button');
       btn.className = 'hud-btn grammar-editor-btn';
       btn.type = 'button';
-      btn.textContent = '🧬 Editor de Gramática';
+      btn.textContent = 'Editor de Gramática';
       btn.setAttribute('aria-label', 'Abrir el editor de gramática L-System en vivo');
       btn.addEventListener('click', () => this.open());
       this.refs.openBtn = btn;
@@ -200,16 +200,16 @@
       titleWrap.className = 'grammar-edit-title-wrap';
       const title = document.createElement('h2');
       title.className = 'grammar-edit-title';
-      title.textContent = '🧬 Editor de Gramática L-System';
+      title.textContent = 'Editor de Gramática L-System';
       const biomeTag = document.createElement('span');
       biomeTag.className = 'grammar-edit-biome';
       this.refs.biomeTag = biomeTag;
       titleWrap.append(title, biomeTag);
 
       const closeIconBtn = document.createElement('button');
-      closeIconBtn.className = 'grammar-edit-close';
+      closeIconBtn.className = 'grammar-edit-close modal-close-x';
       closeIconBtn.type = 'button';
-      closeIconBtn.textContent = '✕';
+      closeIconBtn.textContent = '';
       closeIconBtn.setAttribute('aria-label', 'Cerrar');
       closeIconBtn.addEventListener('click', () => this.close());
       this.refs.closeIconBtn = closeIconBtn;
@@ -390,21 +390,21 @@
       const applyBtn = document.createElement('button');
       applyBtn.className = 'hud-btn positive';
       applyBtn.type = 'button';
-      applyBtn.textContent = '🌱 Aplicar como especie';
+      applyBtn.textContent = 'Aplicar como especie';
       applyBtn.addEventListener('click', () => this.applyAsSpecies());
       this.refs.applyBtn = applyBtn;
 
       const svgBtn = document.createElement('button');
       svgBtn.className = 'hud-btn';
       svgBtn.type = 'button';
-      svgBtn.textContent = '🎨 Exportar SVG';
+      svgBtn.textContent = 'Exportar SVG';
       svgBtn.addEventListener('click', () => this.exportPreviewSvg());
       this.refs.svgBtn = svgBtn;
 
       const jsonBtn = document.createElement('button');
       jsonBtn.className = 'hud-btn';
       jsonBtn.type = 'button';
-      jsonBtn.textContent = '💾 Exportar JSON';
+      jsonBtn.textContent = 'Exportar JSON';
       jsonBtn.addEventListener('click', () => this.exportSpeciesJson());
       this.refs.jsonBtn = jsonBtn;
 
@@ -477,10 +477,10 @@
       if (fb) {
         if (result.ok) {
           fb.className = 'grammar-edit-feedback ok';
-          fb.textContent = '✓ Gramática válida.';
+          fb.textContent = 'Gramática válida.';
         } else {
           fb.className = 'grammar-edit-feedback error';
-          fb.textContent = '✗ ' + result.errors.join(' ');
+          fb.textContent = result.errors.join(' ');
         }
       }
       const disabled = !result.ok;
@@ -652,7 +652,7 @@
       if (this.ui._syncSpeciesSelect) this.ui._syncSpeciesSelect();
       if (global.CONFIG && global.CONFIG.TOOLS) this.appState.activeTool = global.CONFIG.TOOLS.SEED;
       if (this.ui._refreshGrammar) this.ui._refreshGrammar();
-      this.ui.showToast('🌱 Especie lista: haz clic en el terrario para plantarla', 'positive');
+      this.ui.showToast('Especie lista: haz clic en el terrario para plantarla', 'positive');
       this.close();
       return preset;
     }
@@ -679,7 +679,7 @@
       for (let i = 0; i < ticks; i++) sim.stepOnce();
       if (this.ui._refreshSpeciesOptions) this.ui._refreshSpeciesOptions();
       if (this.ui._refreshGrammar) this.ui._refreshGrammar();
-      this.ui.showToast(`👁️ Preview en terrario: ${plant.segments.length} segmentos`, 'positive');
+      this.ui.showToast(`Preview en terrario: ${plant.segments.length} segmentos`, 'positive');
       return plant;
     }
 
@@ -712,7 +712,7 @@
             if (typeof a.click === 'function') a.click();
             URL.revokeObjectURL(url);
           }
-          this.ui.showToast('🎨 SVG de la especie exportado', 'positive');
+          this.ui.showToast('SVG de la especie exportado', 'positive');
           return svg;
         } catch (_e) {
           this.ui.showToast('Error al exportar SVG', 'error');
@@ -739,7 +739,7 @@
           if (typeof a.click === 'function') a.click();
           URL.revokeObjectURL(url);
         }
-        this.ui.showToast('💾 Especie exportada (JSON)', 'positive');
+        this.ui.showToast('Especie exportada (JSON)', 'positive');
       } catch (e) {
         this.ui.showToast('Error al exportar especie', 'error');
       }

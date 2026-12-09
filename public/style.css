@@ -2533,6 +2533,78 @@ body.pixel-hud .hud-tab-btn {
   font: 11px/1.1 var(--pixel-font);
 }
 
+/* Tab icon stacked above the label so the text never competes for width. */
+body.pixel-hud .hud-tab-btn[data-tab] {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+body.pixel-hud .hud-tab-btn[data-tab]::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+body.pixel-hud .hud-tab-btn[data-tab="control"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='7' y='1' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='3' y='3' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='11' y='3' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='6' y='3' width='4' height='4' fill='%23ffd166'/%3E%3Crect x='5' y='4' width='6' height='2' fill='%23ffd166'/%3E%3Crect x='1' y='11' width='14' height='4' fill='%236cc95a'/%3E%3Crect x='3' y='10' width='4' height='1' fill='%236cc95a'/%3E%3Crect x='9' y='10' width='4' height='1' fill='%236cc95a'/%3E%3C/svg%3E");
+}
+body.pixel-hud .hud-tab-btn[data-tab="grammar"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='4' y='1' width='4' height='1' fill='%232c181e'/%3E%3Crect x='2' y='2' width='2' height='1' fill='%232c181e'/%3E%3Crect x='8' y='2' width='2' height='1' fill='%232c181e'/%3E%3Crect x='1' y='4' width='1' height='4' fill='%232c181e'/%3E%3Crect x='10' y='4' width='1' height='4' fill='%232c181e'/%3E%3Crect x='2' y='9' width='2' height='1' fill='%232c181e'/%3E%3Crect x='8' y='9' width='2' height='1' fill='%232c181e'/%3E%3Crect x='4' y='10' width='4' height='1' fill='%232c181e'/%3E%3Crect x='3' y='3' width='6' height='6' fill='%237dd3fc'/%3E%3Crect x='4' y='3' width='2' height='1' fill='%23ffffff'/%3E%3Crect x='10' y='10' width='2' height='2' fill='%232c181e'/%3E%3Crect x='12' y='12' width='3' height='3' fill='%232c181e'/%3E%3C/svg%3E");
+}
+body.pixel-hud .hud-tab-btn[data-tab="play"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='4' y='10' width='8' height='4' fill='%232c181e'/%3E%3Crect x='5' y='11' width='6' height='3' fill='%23c47e46'/%3E%3Crect x='7' y='4' width='2' height='7' fill='%236cc95a'/%3E%3Crect x='5' y='5' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='9' y='3' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='6' y='2' width='1' height='1' fill='%23ffd166'/%3E%3C/svg%3E");
+}
+
+/* Modal close button: pixel X drawn as inline SVG, no glyph dependency. */
+.modal-close-x {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='3' y='3' width='2' height='2' fill='%232c181e'/%3E%3Crect x='5' y='5' width='2' height='2' fill='%232c181e'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%232c181e'/%3E%3Crect x='9' y='9' width='2' height='2' fill='%232c181e'/%3E%3Crect x='11' y='11' width='2' height='2' fill='%232c181e'/%3E%3Crect x='11' y='3' width='2' height='2' fill='%232c181e'/%3E%3Crect x='9' y='5' width='2' height='2' fill='%232c181e'/%3E%3Crect x='5' y='9' width='2' height='2' fill='%232c181e'/%3E%3Crect x='3' y='11' width='2' height='2' fill='%232c181e'/%3E%3C/svg%3E");
+  background-position: center;
+  background-size: 16px 16px;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  min-width: 22px;
+  min-height: 22px;
+}
+
+/* Info tip icon: pixel "i" disc as inline SVG (no U+24D8 glyph in pixel fonts). */
+.hud-tip-icon {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='5' y='1' width='6' height='1' fill='%232c181e'/%3E%3Crect x='5' y='14' width='6' height='1' fill='%232c181e'/%3E%3Crect x='3' y='3' width='1' height='10' fill='%232c181e'/%3E%3Crect x='12' y='3' width='1' height='10' fill='%232c181e'/%3E%3Crect x='2' y='5' width='1' height='6' fill='%232c181e'/%3E%3Crect x='13' y='5' width='1' height='6' fill='%232c181e'/%3E%3Crect x='4' y='2' width='8' height='12' fill='%23f6e3bd'/%3E%3Crect x='7' y='4' width='2' height='2' fill='%232c181e'/%3E%3Crect x='7' y='7' width='2' height='4' fill='%232c181e'/%3E%3C/svg%3E");
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+/* Grammar validator markers: inline pixel check / cross before the message. */
+.grammar-edit-feedback.ok::before,
+.grammar-edit-feedback.error::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin-right: 5px;
+  vertical-align: -2px;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+.grammar-edit-feedback.ok::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='12' y='3' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='10' y='5' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='8' y='7' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='6' y='9' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='4' y='9' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='2' y='7' width='2' height='2' fill='%236cc95a'/%3E%3C/svg%3E");
+}
+.grammar-edit-feedback.error::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='3' y='3' width='2' height='2' fill='%23ef4444'/%3E%3Crect x='5' y='5' width='2' height='2' fill='%23ef4444'/%3E%3Crect x='7' y='7' width='2' height='2' fill='%23ef4444'/%3E%3Crect x='9' y='9' width='2' height='2' fill='%23ef4444'/%3E%3Crect x='11' y='11' width='2' height='2' fill='%23ef4444'/%3E%3Crect x='11' y='3' width='2' height='2' fill='%23ef4444'/%3E%3Crect x='9' y='5' width='2' height='2' fill='%23ef4444'/%3E%3Crect x='5' y='9' width='2' height='2' fill='%23ef4444'/%3E%3Crect x='3' y='11' width='2' height='2' fill='%23ef4444'/%3E%3C/svg%3E");
+}
+
 body.pixel-hud #hud-root .hud-btn {
   font-weight: 800;
   font-size: 12px;
@@ -3726,16 +3798,20 @@ body.pixel-hud #hud-root .climate-presets {
 body.pixel-hud #hud-root .hud-tile,
 body.pixel-hud #hud-root .climate-presets .hud-tile,
 body.pixel-hud #hud-root .challenge-item {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   min-width: 0;
   border-width: 2px;
   border-image-width: 0;
   min-height: 62px;
   margin: 0;
   padding: 6px 3px;
-  white-space: pre-line;          /* "emoji\nlabel" -> icon on its own line */
+  white-space: normal;
   text-align: center;
-  font: 400 17px/1.05 var(--pixel-body);
+  font: 400 13px/1.05 var(--pixel-font);
   color: var(--paper-ink);
   text-shadow: none;
   text-decoration: none;
@@ -3749,10 +3825,70 @@ body.pixel-hud #hud-root .challenge-item {
   cursor: pointer;
 }
 
-body.pixel-hud #hud-root .hud-tile::first-line,
-body.pixel-hud #hud-root .challenge-item::first-line {
-  font-size: 24px;
-  line-height: 1.15;
+/* Tile icon: 24px pixel glyph above the label. Climate uses inline SVG;
+   challenges and example scenes reuse the 48x48 species sprites. */
+body.pixel-hud #hud-root .hud-tile[data-share]::before,
+body.pixel-hud #hud-root .climate-presets .hud-tile[data-climate]::before,
+body.pixel-hud #hud-root .hud-tile[data-exp]::before,
+body.pixel-hud #hud-root .challenge-item[data-challenge]::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  flex: 0 0 auto;
+}
+
+/* Example scenes + challenges -> existing species sprites (48x48 PNG). */
+body.pixel-hud #hud-root .challenge-item[data-challenge="fern"]::before {
+  background-image: url("./assets/icons/sp_forest_pioneer.png");
+}
+body.pixel-hud #hud-root .hud-tile[data-exp="canopy_competition"]::before {
+  background-image: url("./assets/icons/sp_forest_canopy.png");
+}
+body.pixel-hud #hud-root .challenge-item[data-challenge="oasis"]::before,
+body.pixel-hud #hud-root .hud-tile[data-exp="arid_oasis"]::before {
+  background-image: url("./assets/icons/sp_arid_cactus.png");
+}
+body.pixel-hud #hud-root .challenge-item[data-challenge="reef"]::before,
+body.pixel-hud #hud-root .hud-tile[data-exp="reef_current"]::before {
+  background-image: url("./assets/icons/sp_coral_fan.png");
+}
+
+/* Climate presets -> inline 16x16 pixel SVG (crispEdges), game palette. */
+body.pixel-hud #hud-root .hud-tile[data-climate="normal"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='7' y='1' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='7' y='13' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='1' y='7' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='13' y='7' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='3' y='3' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='11' y='3' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='3' y='11' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='11' y='11' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='5' y='4' width='6' height='8' fill='%23ffd166'/%3E%3Crect x='4' y='5' width='8' height='6' fill='%23ffd166'/%3E%3Crect x='6' y='5' width='3' height='3' fill='%23f6e3bd'/%3E%3C/svg%3E");
+}
+body.pixel-hud #hud-root .hud-tile[data-climate="rain"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='4' y='3' width='7' height='1' fill='%232c181e'/%3E%3Crect x='3' y='4' width='1' height='3' fill='%232c181e'/%3E%3Crect x='11' y='4' width='1' height='3' fill='%232c181e'/%3E%3Crect x='3' y='7' width='9' height='1' fill='%232c181e'/%3E%3Crect x='4' y='4' width='7' height='3' fill='%23f6e3bd'/%3E%3Crect x='4' y='10' width='1' height='3' fill='%237dd3fc'/%3E%3Crect x='7' y='10' width='1' height='3' fill='%237dd3fc'/%3E%3Crect x='10' y='10' width='1' height='3' fill='%237dd3fc'/%3E%3C/svg%3E");
+}
+body.pixel-hud #hud-root .hud-tile[data-climate="drought"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='10' y='2' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='9' y='4' width='4' height='1' fill='%23ffd166'/%3E%3Crect x='9' y='1' width='4' height='1' fill='%23ffd166'/%3E%3Crect x='8' y='2' width='1' height='2' fill='%23ffd166'/%3E%3Crect x='13' y='2' width='1' height='2' fill='%23ffd166'/%3E%3Crect x='1' y='11' width='6' height='3' fill='%23e2a267'/%3E%3Crect x='3' y='10' width='4' height='1' fill='%23e2a267'/%3E%3Crect x='7' y='12' width='8' height='2' fill='%23c47e46'/%3E%3Crect x='9' y='11' width='4' height='1' fill='%23c47e46'/%3E%3C/svg%3E");
+}
+body.pixel-hud #hud-root .hud-tile[data-climate="marine"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='5' width='4' height='2' fill='%237dd3fc'/%3E%3Crect x='5' y='4' width='3' height='2' fill='%237dd3fc'/%3E%3Crect x='8' y='5' width='3' height='2' fill='%237dd3fc'/%3E%3Crect x='11' y='4' width='4' height='2' fill='%237dd3fc'/%3E%3Crect x='1' y='9' width='4' height='2' fill='%2334d399'/%3E%3Crect x='5' y='8' width='3' height='2' fill='%2334d399'/%3E%3Crect x='8' y='9' width='3' height='2' fill='%2334d399'/%3E%3Crect x='11' y='8' width='4' height='2' fill='%2334d399'/%3E%3C/svg%3E");
+}
+
+/* Share/gallery tiles -> inline 16x16 pixel SVG (crispEdges), game palette. */
+body.pixel-hud #hud-root .hud-tile[data-share="png"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='4' width='14' height='9' fill='%233b2414'/%3E%3Crect x='2' y='5' width='12' height='7' fill='%23f6e3bd'/%3E%3Crect x='5' y='2' width='6' height='2' fill='%233b2414'/%3E%3Crect x='5' y='6' width='6' height='5' fill='%232c181e'/%3E%3Crect x='6' y='7' width='4' height='3' fill='%237dd3fc'/%3E%3Crect x='11' y='6' width='2' height='1' fill='%23ffd166'/%3E%3C/svg%3E");
+}
+body.pixel-hud #hud-root .hud-tile[data-share="scene"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='2' y='2' width='12' height='12' fill='%232c181e'/%3E%3Crect x='3' y='3' width='10' height='10' fill='%236cc95a'/%3E%3Crect x='5' y='3' width='6' height='4' fill='%23f6e3bd'/%3E%3Crect x='9' y='4' width='2' height='2' fill='%232c181e'/%3E%3Crect x='5' y='9' width='6' height='4' fill='%23f6e3bd'/%3E%3C/svg%3E");
+}
+body.pixel-hud #hud-root .hud-tile[data-share="link"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='2' y='5' width='6' height='6' fill='%232c181e'/%3E%3Crect x='3' y='6' width='4' height='4' fill='%23f6e3bd'/%3E%3Crect x='8' y='5' width='6' height='6' fill='%232c181e'/%3E%3Crect x='9' y='6' width='4' height='4' fill='%23f6e3bd'/%3E%3Crect x='6' y='7' width='4' height='2' fill='%232c181e'/%3E%3C/svg%3E");
+}
+body.pixel-hud #hud-root .hud-tile[data-share="explore"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='3' y='2' width='8' height='8' fill='%232c181e'/%3E%3Crect x='4' y='3' width='6' height='6' fill='%237dd3fc'/%3E%3Crect x='5' y='4' width='4' height='2' fill='%2334d399'/%3E%3Crect x='9' y='9' width='2' height='2' fill='%232c181e'/%3E%3Crect x='11' y='11' width='3' height='3' fill='%232c181e'/%3E%3C/svg%3E");
+}
+body.pixel-hud #hud-root .hud-tile[data-share="publish"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='3' y='7' width='10' height='5' fill='%232c181e'/%3E%3Crect x='4' y='6' width='8' height='6' fill='%23f6e3bd'/%3E%3Crect x='7' y='2' width='2' height='6' fill='%236cc95a'/%3E%3Crect x='5' y='4' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='9' y='4' width='2' height='2' fill='%236cc95a'/%3E%3C/svg%3E");
+}
+body.pixel-hud #hud-root .hud-tile[data-share="svg"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='2' y='11' width='3' height='3' fill='%232c181e'/%3E%3Crect x='3' y='12' width='1' height='1' fill='%23ffd166'/%3E%3Crect x='5' y='8' width='5' height='5' fill='%23c47e46'/%3E%3Crect x='9' y='3' width='4' height='5' fill='%236cc95a'/%3E%3Crect x='11' y='2' width='2' height='2' fill='%23ffd166'/%3E%3C/svg%3E");
 }
 
 body.pixel-hud #hud-root .hud-tile:hover,

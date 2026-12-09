@@ -70,14 +70,14 @@ function measurePlant(plant) {
 }
 
 // ---------------------------------------------------------------------------
-// R1 — Documented Technical & UX Audit (docs/UX_AND_LSYSTEM_AUDIT.md)
+// R1 — Documented Architecture & Traceability (docs/ARCHITECTURE.md)
 // ---------------------------------------------------------------------------
-console.log('\n[R1] Documented Audit');
+console.log('\n[R1] Documented Architecture');
 {
-  const auditPath = path.join(ROOT, 'docs', 'UX_AND_LSYSTEM_AUDIT.md');
-  assert(fs.existsSync(auditPath), 'docs/UX_AND_LSYSTEM_AUDIT.md exists', 'R1');
-  const content = fs.existsSync(auditPath) ? fs.readFileSync(auditPath, 'utf8') : '';
-  assert(content.length > 3500, 'audit document contains thorough technical analysis', 'R1');
+  const archPath = path.join(ROOT, 'docs', 'ARCHITECTURE.md');
+  assert(fs.existsSync(archPath), 'docs/ARCHITECTURE.md exists', 'R1');
+  const content = fs.existsSync(archPath) ? fs.readFileSync(archPath, 'utf8') : '';
+  assert(content.length > 3500, 'architecture document contains thorough technical analysis', 'R1');
   assert(
     content.includes('LSystemEngine.js') &&
     content.includes('SimulationEngine.js') &&
@@ -85,7 +85,7 @@ console.log('\n[R1] Documented Audit');
     content.includes('EnvironmentGrid.js') &&
     content.includes('UIManager.js') &&
     content.includes('Traceability Matrix'),
-    'audit covers all core modules and traceability matrix in English',
+    'architecture doc covers all core modules and traceability matrix in English',
     'R1'
   );
 }

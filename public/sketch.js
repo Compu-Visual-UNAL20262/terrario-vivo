@@ -88,7 +88,7 @@ function setup() {
     console.warn('[sketch] no se pudo cargar la escena del hash:', e);
   }
 
-  const loadWelcomeScene = (toastMsg = '🌿 Terrario en vivo: haz clic para plantar o usa Vector [4] para girar el sol', toastKind = 'positive') => {
+  const loadWelcomeScene = (toastMsg = 'Terrario en vivo: haz clic para plantar o usa Vector [4] para girar el sol', toastKind = 'positive') => {
     simEngine.loadExperiment('canopy_competition');
     // Pre-step a few initial ticks so saplings & ferns are visibly sprouting on frame 1.
     for (let i = 0; i < 4; i++) simEngine.stepOnce();
@@ -101,7 +101,7 @@ function setup() {
     if (data && data.ok && data.sceneData && simEngine.importScene(data.sceneData)) {
       uiManager._refreshSpeciesOptions && uiManager._refreshSpeciesOptions();
       uiManager._refreshGrammar && uiManager._refreshGrammar();
-      uiManager.showToast && uiManager.showToast(`🌱 ${label} cargada`, 'positive');
+      uiManager.showToast && uiManager.showToast(`${label} cargada`, 'positive');
       return true;
     }
     if (data && data.error) console.warn('[sketch] no se pudo cargar la escena:', data.error);
@@ -117,7 +117,7 @@ function setup() {
   if (!loadedFromHash && sharedId && typeof apiClient.getSharedScene === 'function') {
     apiClient.getSharedScene(sharedId).then((data) => {
       if (!applyRemoteScene(data, 'Escena compartida')) {
-        loadWelcomeScene('⚠️ No se encontró la escena compartida — mostrando terrario inicial', 'warning');
+        loadWelcomeScene('No se encontró la escena compartida — mostrando terrario inicial', 'warning');
       }
     });
   }
@@ -132,12 +132,12 @@ function setup() {
     // scene was already loaded from #scene= or ?s=.
     if (!loadedFromHash && !sharedId && galleryId) {
       if (!apiClient.isAvailable) {
-        loadWelcomeScene('⚠️ Backend no disponible — mostrando terrario inicial', 'warning');
+        loadWelcomeScene('Backend no disponible — mostrando terrario inicial', 'warning');
         return;
       }
       apiClient.getTerrarium(galleryId).then((data) => {
         if (!applyRemoteScene(data, 'Escena de galería')) {
-          loadWelcomeScene('⚠️ No se pudo cargar el terrario — mostrando terrario inicial', 'warning');
+          loadWelcomeScene('No se pudo cargar el terrario — mostrando terrario inicial', 'warning');
         }
       });
     }
@@ -255,7 +255,7 @@ function _setupTheaterMode() {
     };
 
     // Quick-bar entry point.
-    const enterBtn = mkBtn('⛶ Pantalla completa <kbd>F</kbd>', 'Ver el terrario en pantalla completa [F]', () => toggleTheater());
+    const enterBtn = mkBtn('Pantalla completa <kbd>F</kbd>', 'Ver el terrario en pantalla completa [F]', () => toggleTheater());
     enterBtn.classList && enterBtn.classList.add('theater-toggle');
     const bar = document.querySelector ? document.querySelector('.quick-bar') : null;
     if (bar && bar.appendChild) {
@@ -270,9 +270,9 @@ function _setupTheaterMode() {
     dock.className = 'theater-dock';
     dock.setAttribute && dock.setAttribute('role', 'toolbar');
     dock.setAttribute && dock.setAttribute('aria-label', 'Controles de pantalla completa');
-    const hudBtn = mkBtn('🎛️ Panel', 'Mostrar u ocultar el panel de controles', () => _setTheaterHud(!theater.hudOpen));
-    const barBtn = mkBtn('🧰 Barra', 'Mostrar u ocultar la barra de herramientas', () => _setTheaterBar(!theater.barHidden));
-    const exitBtn = mkBtn('✕ Salir <kbd>F</kbd>', 'Salir de pantalla completa [F]', () => toggleTheater(false));
+    const hudBtn = mkBtn('Panel', 'Mostrar u ocultar el panel de controles', () => _setTheaterHud(!theater.hudOpen));
+    const barBtn = mkBtn('Barra', 'Mostrar u ocultar la barra de herramientas', () => _setTheaterBar(!theater.barHidden));
+    const exitBtn = mkBtn('Salir <kbd>F</kbd>', 'Salir de pantalla completa [F]', () => toggleTheater(false));
     exitBtn.classList && exitBtn.classList.add('danger');
     [hudBtn, barBtn, exitBtn].forEach((b) => dock.appendChild(b));
     document.body.appendChild(dock);
@@ -343,7 +343,7 @@ function _syncTheaterUi() {
     b.setAttribute && b.setAttribute('aria-pressed', String(v));
   };
   press(els.enterBtn, theater.active);
-  els.enterBtn.innerHTML = theater.active ? '✕ Salir <kbd>F</kbd>' : '⛶ Pantalla completa <kbd>F</kbd>';
+  els.enterBtn.innerHTML = theater.active ? 'Salir <kbd>F</kbd>' : 'Pantalla completa <kbd>F</kbd>';
   press(els.hudBtn, theater.hudOpen);
   press(els.barBtn, !theater.barHidden);
 }
@@ -481,7 +481,7 @@ function _syncPixelFullscreenBtn() {
   const btn = theater.els && theater.els.enterBtn;
   if (!pixelHud.enabled || !btn) return;
   const on = Boolean(document.fullscreenElement);
-  btn.innerHTML = on ? '✕ Salir de pantalla completa <kbd>F</kbd>' : '⛶ Pantalla completa <kbd>F</kbd>';
+  btn.innerHTML = on ? 'Salir de pantalla completa <kbd>F</kbd>' : 'Pantalla completa <kbd>F</kbd>';
   btn.title = on ? 'Salir de pantalla completa [F]' : 'Pantalla completa [F]';
   btn.dataset.state = on ? 'on' : 'off';
   btn.classList.toggle('active', on);
@@ -750,7 +750,7 @@ function _setupRotatePrompt() {
     const lockBtn = document.createElement('button');
     lockBtn.type = 'button';
     lockBtn.className = 'pxl-rotate-btn primary';
-    lockBtn.textContent = '⛶ Girar a pantalla completa';
+    lockBtn.textContent = 'Girar a pantalla completa';
     lockBtn.addEventListener('click', _rotateToLandscape);
     actions.appendChild(lockBtn);
   }
@@ -955,7 +955,7 @@ function _buildSeedDrawer() {
       _setSeedDrawer(false);
       aiBtn.click();
     } else if (uiManager.showToast) {
-      uiManager.showToast('🤖 La IA no está disponible: configura GEMINI_API_KEY u OPENAI_API_KEY', 'info');
+      uiManager.showToast('La IA no está disponible: configura GEMINI_API_KEY u OPENAI_API_KEY', 'info');
     }
   });
   row.appendChild(add);
