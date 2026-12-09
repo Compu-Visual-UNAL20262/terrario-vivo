@@ -51,6 +51,8 @@
       this.windY = 0.0;
       // Active weather profile ('normal' | 'rain' | 'drought' | 'marine').
       this.weatherProfile = 'normal';
+      // Climate cloud/dust light attenuation (1 = none), composed with incidentLight.
+      this._climateLightMod = 1;
       // Visual-only sky drawn ABOVE the 1440x600 world (logical px, see
       // sketch.js `_applySkyExtension`). Physics never reads it: the world is
       // drawn with translate(0, skyExtra), so this extra band lives at y < 0.
@@ -113,6 +115,7 @@
     reset(biomeId) {
       this.biomeId = biomeId || this.biomeId;
       this.weatherProfile = 'normal';
+      this._climateLightMod = 1;
       const S = CONFIG.SUBSTRATES;
       const biome = global.Ecosystems?.getBiome?.(this.biomeId);
       const bottom = (biome && S[biome.substrateBottom]) || S.SOIL;
@@ -405,6 +408,54 @@
       }
     }
 
+    /**
+     * Enriches the whole WATER column (coral reef plankton upwelling): nutrients
+     * rise through dissolved water without drawing rain or freezing the current.
+     * @param {number} [amount] Nutrient bump per water cell.
+     */
+    applyFertilizerColumn(amount = 0.22) {
+      const WATER = CONFIG.SUBSTRATES.WATER;
+      for (let i = 0; i < this.cells.length; i++) {
+        const c = this.cells[i];
+        if (c && !c.isObstacle && c.substrateType === WATER) {
+          this._addNutrientsIdx(i, amount);
+        }
+      }
+    }
+
+    /**
+     * Infiltrates moisture/nutrients only under the central cave skylight
+     * (the open vault gap in `_drawCaveVault()`, x in [SKYLIGHT_MIN, W-SKYLIGHT_MIN]).
+     * Lateral SAND under the rock ceiling stays dry.
+     * @param {number} [amount] Nutrient bump per sand cell in the lit band.
+     */
+    applyFertilizerSkylight(amount = 0.3) {
+      const S = CONFIG.SUBSTRATES;
+      const W = CONFIG.CANVAS_WIDTH;
+      const margin = EnvironmentGrid.CAVE_SKYLIGHT_MARGIN;
+      const xMinPx = margin;
+      const xMaxPx = W - margin;
+      for (let y = 0; y < this.rows; y++) {
+        for (let x = 0; x < this.cols; x++) {
+          const px = x * this.cell + this.cell * 0.5;
+          if (px < xMinPx || px > xMaxPx) continue;
+          const c = this.cells[this._idx(x, y)];
+          if (!c || c.isObstacle) continue;
+          if (c.substrateType === S.SAND || c.substrateType === S.WATER) {
+            this.addNutrients(x, y, amount);
+          }
+        }
+      }
+    }
+
+    /** Low-level nutrient add by flat cell index (bounds already guaranteed). */
+    _addNutrientsIdx(i, amount) {
+      const c = this.cells[i];
+      if (!c || c.isObstacle) return;
+      const n = c.nutrients + amount;
+      c.nutrients = n > 1 ? 1 : (n < 0 ? 0 : n);
+    }
+
     /** Applies uniform marine current (vx, vy) to all WATER cells. */
     setAllWaterFlow(vx, vy) {
       const WATER = CONFIG.SUBSTRATES.WATER;
@@ -492,6 +543,27 @@
     }
 
     /**
+     * Sets the climate-driven atmospheric light attenuation (cloud cover, dust
+     * haze). Composes multiplicatively with the diurnal `incidentLight` inside
+     * `recomputeLight()` so the Ecological Scanner [H] reflects both at once.
+     * @param {number} scale Multiplier in [0, 1]; 1 = no attenuation.
+     */
+    setClimateLightMod(scale) {
+      const n = Number(scale);
+      if (!Number.isFinite(n)) return;
+      const next = Math.max(0, Math.min(1, n));
+      if (next === this._climateLightMod) return;
+      this._climateLightMod = next;
+      this._dirtyLight = true;
+      this.recomputeLight();
+    }
+
+    /** @returns {number} Current climate light modifier in [0, 1]. */
+    getClimateLightMod() {
+      return this._climateLightMod == null ? 1 : this._climateLightMod;
+    }
+
+    /**
      * Sets a uniform atmospheric wind vector, exposed on AIR cells through
      * snapshots (`windX`, `windY`). Marine biomes keep using per-cell `flowX/flowY`.
      * @param {number} wx Horizontal component, clamped to [-1, 1].
@@ -565,8 +637,9 @@
       // upstream ray position (bilinear interpolation of two upper neighbors).
       // slope = horizontal X shift per row downward.
       const slope = dx / dy;
-      // Diurnal intensity (1.0 unless the solar cycle is in twilight/night).
-      const incident = this.incidentLight;
+      // Diurnal intensity (1.0 unless the solar cycle is in twilight/night),
+      // further attenuated by climate cloud cover / dust haze (lightMod).
+      const incident = this.incidentLight * this.getClimateLightMod();
       const cells = this.cells;
 
       // The upstream sample columns depend only on x (constant slope), so they
@@ -1982,6 +2055,10 @@
       }
     }
   }
+
+  // Half-width (px) of the rock shoulders in `_drawCaveVault()`: the central
+  // skylight gap spans x in [CAVE_SKYLIGHT_MARGIN, W - CAVE_SKYLIGHT_MARGIN].
+  EnvironmentGrid.CAVE_SKYLIGHT_MARGIN = 290;
 
   global.EnvironmentGrid = EnvironmentGrid;
 })(window);

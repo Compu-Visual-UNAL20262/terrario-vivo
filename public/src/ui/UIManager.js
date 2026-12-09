@@ -116,6 +116,7 @@
           this._refreshSpeciesOptions();
           this._refreshGrammar();
           this._refreshAiModalBiome();
+          this._rebuildClimatePresets();
           this._syncScannerLegend();
         }
         if (key === 'activeSpeciesId') {
@@ -1158,73 +1159,92 @@
     _climatePresets() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-tools climate-presets';
+      this.refs.climatePresetWrap = wrap;
       this.refs.climateButtons = {};
-      const presets = [
-        ['normal', 'Normal', 'Vuelve al clima normal del bioma'],
-        ['rain', 'Lluvia fértil', 'Activa lluvia fértil con nubes cargadas y recarga de suelo (clic de nuevo para volver a normal)'],
-        ['drought', 'Sequía', 'Activa sequía cálida con evaporación y polvo seco (clic de nuevo para volver a normal)'],
-        ['marine', 'Brisa marina', 'Activa brisa marina intensa y corrientes activas (clic de nuevo para volver a normal)']
-      ];
-      presets.forEach(([id, text, tip]) => {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'hud-btn hud-tile';
-        btn.textContent = text;
-        btn.title = tip;
-        btn.dataset.climate = id;
-        btn.addEventListener('click', () => this._applyClimatePreset(id));
-        this.refs.climateButtons[id] = btn;
-        wrap.appendChild(btn);
-      });
+      this._buildClimateButtons(wrap);
       return wrap;
     }
 
+    /** (Re)populates climate buttons from the active biome's catalog. */
+    _buildClimateButtons(wrap) {
+      wrap.innerHTML = '';
+      this.refs.climateButtons = {};
+      const biomeId = this.appState.activeBiomeId;
+      const presets = global.Ecosystems?.getClimatesByBiome?.(biomeId) || [];
+      presets.forEach((preset) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'hud-btn hud-tile';
+        btn.textContent = preset.label;
+        btn.title = preset.tip || preset.label;
+        btn.dataset.climate = preset.id;
+        btn.addEventListener('click', () => this._applyClimatePreset(preset.id));
+        this.refs.climateButtons[preset.id] = btn;
+        wrap.appendChild(btn);
+      });
+    }
+
+    /** Refreshes climate buttons after a biome switch (IDs differ per biome). */
+    _rebuildClimatePresets() {
+      if (this.refs.climatePresetWrap) {
+        this._buildClimateButtons(this.refs.climatePresetWrap);
+        this._syncEnvironmentalControls();
+      }
+    }
+
     _applyClimatePreset(id) {
+      const biomeId = this.appState.activeBiomeId;
+      const env = this.simEngine.envGrid;
+      const particles = this.simEngine.particleSystem;
+
       if (id === 'normal') {
         // Re-applying the active preset toggles it back to normal.
         const active = this.appState.activeClimate;
         if (active && active !== 'normal') this._applyClimatePreset(active);
         return;
       }
-      const env = this.simEngine.envGrid;
-      const particles = this.simEngine.particleSystem;
+
+      const preset = global.Ecosystems?.getClimate?.(biomeId, id);
+      if (!preset) return;
+
+      // Toggle off: clicking the active climate restores the biome's normal state.
       if (this.appState.activeClimate === id) {
         this.appState.activeClimate = 'normal';
         this.appState.nutrientAvailability = 0.7;
         this._setEnvironmentalFlowVector(0, 0);
         env?.setWeatherProfile?.('normal');
+        env?.setClimateLightMod?.(1);
         this.showToast('Clima normal restablecido', 'info');
         this._syncEnvironmentalControls();
         return;
       }
 
-      if (id === 'rain') {
-        this.appState.activeClimate = 'rain';
-        this.appState.nutrientAvailability = 1;
-        this._setEnvironmentalFlowVector(0.15, 0);
-        env?.setWeatherProfile?.('rain');
-        if (env?.applyFertilizerCircle) {
-          this.simEngine.prepareEnvAction?.();
+      // Apply the preset declaratively (single data-driven path for all biomes).
+      this.appState.activeClimate = id;
+      this.appState.nutrientAvailability = preset.nutrient;
+      const [fx, fy] = preset.flow;
+      this._setEnvironmentalFlowVector(fx, fy);
+      env?.setWeatherProfile?.(preset.weatherProfile);
+      env?.setClimateLightMod?.(preset.lightMod);
+
+      // Optional enrichment zone (ecologically coherent per biome).
+      if (preset.fertilize && env) {
+        this.simEngine.prepareEnvAction?.();
+        if (preset.fertilize === 'center' && env.applyFertilizerCircle) {
           env.applyFertilizerCircle(72, 52, 18);
           this.simEngine.recordEnvAction?.('f', 72, 52, 18);
+        } else if (preset.fertilize === 'water-column' && env.applyFertilizerColumn) {
+          env.applyFertilizerColumn();
+        } else if (preset.fertilize === 'skylight' && env.applyFertilizerSkylight) {
+          env.applyFertilizerSkylight();
         }
-        particles?.emitClimateBurst?.('rain', 0.15, 0);
-        this.showToast('Lluvia fértil aplicada', 'positive');
-      } else if (id === 'drought') {
-        this.appState.activeClimate = 'drought';
-        this.appState.nutrientAvailability = 0.25;
-        this._setEnvironmentalFlowVector(-0.65, 0);
-        env?.setWeatherProfile?.('drought');
-        particles?.emitClimateBurst?.('drought', -0.65, 0);
-        this.showToast('Sequía activa', 'warning');
-      } else {
-        this.appState.activeClimate = 'marine';
-        this.appState.nutrientAvailability = 0.7;
-        this._setEnvironmentalFlowVector(0.85, -0.05);
-        env?.setWeatherProfile?.('marine');
-        particles?.emitClimateBurst?.('marine', 0.85, -0.05);
-        this.showToast('Brisa marina aplicada', 'positive');
       }
+
+      particles?.emitClimateBurst?.(preset.particle, biomeId, fx, fy);
+
+      const toastVariant = preset.nutrient >= 0.85 ? 'positive'
+        : (preset.nutrient <= 0.3 ? 'warning' : 'info');
+      this.showToast(`${preset.label} activado`, toastVariant);
       this._syncEnvironmentalControls();
     }
 
@@ -2593,8 +2613,8 @@
 
       if (tickCount > 0) writeVarUint(tickCount);
       if (appParams) {
-        const CLIMATES = ['normal', 'rain', 'drought', 'marine'];
-        const cIdx = Math.max(0, CLIMATES.indexOf(appParams.activeClimate || 'normal'));
+        // Climate packs into 2 bits as the biome-specific slot (0..3).
+        const cIdx = global.Ecosystems?.getClimateSlot?.(scene.biomeId, appParams.activeClimate || 'normal') || 0;
         out.push((appParams.diurnalEnabled ? 1 : 0) | (appParams.isPaused ? 2 : 0) | ((cIdx & 3) << 2));
         writeVarUint(Math.max(0, Math.round((appParams.tropismStrength ?? 0.5) * 1000)));
         writeVarUint(Math.max(0, Math.round((appParams.nutrientAvailability ?? 0.7) * 1000)));
@@ -2717,7 +2737,6 @@
       const tickCount = hasTickCount ? readVarUint() : 0;
       let appParams = null;
       if (hasAppParams) {
-        const CLIMATES = ['normal', 'rain', 'drought', 'marine'];
         const pFlags = readByte();
         appParams = {
           diurnalEnabled: Boolean(pFlags & 1),
@@ -2728,7 +2747,11 @@
           diurnalSpeed: readVarUint() / 1000,
           solarTime: readVarUint() / 10000
         };
-        const climate = CLIMATES[(pFlags >> 2) & 3] || 'normal';
+        // Climate decodes by biome-specific slot (0..3). v1 scenes used the same
+        // slots for FOREST (0 normal, 1 rain, 2 drought); legacy slot 3 'marine'
+        // now maps to the FOREST slot-3 climate ('gale').
+        const climateDef = global.Ecosystems?.getClimateBySlot?.(biomeId, (pFlags >> 2) & 3);
+        const climate = climateDef ? climateDef.id : 'normal';
         if (climate !== 'normal') appParams.activeClimate = climate;
       }
 

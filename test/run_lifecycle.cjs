@@ -225,8 +225,8 @@ console.log('\n[L6] Climate visual & mechanical presets + senescence sway tint')
   assert(appState.activeClimate === 'normal' && envGrid.getWeatherProfile() === 'normal',
     'clicking active climate preset toggles back to normal');
 
-  // Drought & Marine presets + zero Math.random in drawTerrain()
-  for (const mode of ['rain', 'drought', 'marine']) {
+  // Drought & Gale presets + zero Math.random in drawTerrain() (FOREST climates)
+  for (const mode of ['rain', 'drought', 'gale']) {
     ui._applyClimatePreset(mode);
     let randCalls = 0;
     const origRand = w.Math.random;
@@ -236,18 +236,18 @@ console.log('\n[L6] Climate visual & mechanical presets + senescence sway tint')
     w.Math.random = origRand;
     assert(drawOk && randCalls === 0, `${mode}: drawTerrain() renders climate overlay with 0 Math.random() calls`);
   }
-  assert(particleSystem.particles.some((p) => p.shape === 'gust'),
-    'marine breeze emits directional breeze gust particles');
+  assert(particleSystem.particles.some((p) => p.shape === 'leaf'),
+    'forest gale emits directional leaf gust particles');
 
-  // Climate round-trip via binary URL codec + importScene
+  // Climate round-trip via binary URL codec + importScene (FOREST 'gale' slot 3)
   sim.spawnPlant(480, 480, 'forest_canopy');
   for (let i = 0; i < 6; i++) sim.stepOnce();
   const scene = sim.exportScene();
   const decoded = w.UIManager.decodeScene(w.UIManager.encodeScene(scene));
   const re = makeSim('FOREST');
   re.sim.importScene(decoded);
-  assert(re.appState.activeClimate === 'marine' && re.envGrid.getWeatherProfile() === 'marine',
-    'activeClimate survives URL export/import round-trip');
+  assert(re.appState.activeClimate === 'gale' && re.envGrid.getWeatherProfile() === 'normal',
+    'activeClimate survives URL export/import round-trip (FOREST gale, slot 3)');
 
   // Sway overlay uses senescent amber tint rather than green on stage-3 foliage
   envGrid.setWindVector(0.8, 0);
@@ -264,6 +264,135 @@ console.log('\n[L6] Climate visual & mechanical presets + senescence sway tint')
   w.fill = origFill;
   assert(swayColors.length > 0 && !swayColors.some((c) => c === '#86efac' || c === '#22c55e'),
     `senescent canopy sway shifts away from fresh green (${swayColors.join(',')})`);
+}
+
+console.log('\n[L6b] Biome-specific climate catalog coherence');
+{
+  const Eco = (() => { const w = bootSimWorld(); return w.Ecosystems; })();
+
+  // Catalog shape: 4 slots per biome, slot 0 = normal, unique ids.
+  for (const biomeId of ['FOREST', 'CORAL_REEF', 'ARID_CAVE']) {
+    const list = Eco.getClimatesByBiome(biomeId);
+    assert(list.length === 4, `${biomeId}: exposes 4 climate slots`);
+    assert(list[0].id === 'normal' && list[0].slot === 0, `${biomeId}: slot 0 is normal`);
+    const slots = list.map((c) => c.slot).sort().join(',');
+    assert(slots === '0,1,2,3', `${biomeId}: slots are 0..3 (${slots})`);
+  }
+
+  // No ecological absurdities across biomes.
+  const forestIds = Eco.getClimatesByBiome('FOREST').map((c) => c.id);
+  assert(forestIds.includes('gale') && !forestIds.some((id) => ['marine', 'upwelling', 'surge', 'warmpool'].includes(id)),
+    'FOREST has a gale, never a marine/reef climate');
+  const caveIds = Eco.getClimatesByBiome('ARID_CAVE').map((c) => c.id);
+  assert(caveIds.includes('skylight_shower') && caveIds.includes('sandstorm') &&
+    !caveIds.some((id) => ['marine', 'surge', 'upwelling'].includes(id)),
+    'ARID_CAVE has a skylight shower & sandstorm, never a marine breeze');
+  const reefIds = Eco.getClimatesByBiome('CORAL_REEF').map((c) => c.id);
+  assert(reefIds.includes('upwelling') && !reefIds.includes('rain') && !reefIds.includes('drought'),
+    'CORAL_REEF offers plankton upwelling instead of rain/drought');
+
+  // Reef: upwelling never rains and never freezes the current; enriches water.
+  {
+    const { appState, envGrid, particleSystem, sim, w } = makeSim('CORAL_REEF');
+    const ui = new w.UIManager({ appState, simEngine: sim, apiClient: null });
+    ui.build();
+    ui._applyClimatePreset('upwelling');
+    assert(appState.activeClimate === 'upwelling' && envGrid.getWeatherProfile() === 'marine',
+      'reef upwelling maps to marine profile (no rain overlay)');
+    assert(particleSystem.particles.every((p) => p.shape !== 'rain'),
+      'reef upwelling emits no falling rain particles');
+    const flow = ui._getEnvironmentalFlowVector();
+    assert(Math.hypot(flow.x, flow.y) > 0.4, 'reef upwelling keeps the current flowing');
+    const waterCell = envGrid.cells.find((c) => c.substrateType === w.CONFIG.SUBSTRATES.WATER && !c.isObstacle);
+    assert(waterCell && waterCell.nutrients > 0, 'reef upwelling enriches the water column');
+  }
+
+  // Reef: warmpool stalls the current and lowers nutrient availability.
+  {
+    const { appState, sim, w } = makeSim('CORAL_REEF');
+    const ui = new w.UIManager({ appState, simEngine: sim, apiClient: null });
+    ui.build();
+    ui._applyClimatePreset('warmpool');
+    const flow = ui._getEnvironmentalFlowVector();
+    assert(Math.hypot(flow.x, flow.y) < 0.2, 'reef warmpool slows the current to near calm');
+    assert(appState.nutrientAvailability < 0.5, 'reef warmpool lowers nutrient availability');
+  }
+
+  // Cave: skylight shower infiltrates nutrients ONLY under the central gap.
+  {
+    const { appState, envGrid, sim, w } = makeSim('ARID_CAVE');
+    const ui = new w.UIManager({ appState, simEngine: sim, apiClient: null });
+    ui.build();
+    const S = w.CONFIG.SUBSTRATES;
+    const margin = w.EnvironmentGrid.CAVE_SKYLIGHT_MARGIN;
+    const cell = envGrid.cell;
+    const sandIn = (x) => {
+      for (let y = envGrid.rows - 1; y >= 0; y--) {
+        const c = envGrid.cells[envGrid._idx(x, y)];
+        if (c && !c.isObstacle && (c.substrateType === S.SAND || c.substrateType === S.WATER)) return c;
+      }
+      return null;
+    };
+    const centerX = Math.floor((w.CONFIG.CANVAS_WIDTH / 2) / cell);
+    const edgeX = Math.floor((margin * 0.4) / cell);
+    const cCenter = sandIn(centerX);
+    const cEdge = sandIn(edgeX);
+    const beforeCenter = cCenter ? cCenter.nutrients : 0;
+    const beforeEdge = cEdge ? cEdge.nutrients : 0;
+    ui._applyClimatePreset('skylight_shower');
+    assert(cCenter && cCenter.nutrients > beforeCenter,
+      'cave skylight shower waters the central sand under the vault gap');
+    assert(cEdge && Math.abs(cEdge.nutrients - beforeEdge) < 1e-9,
+      'cave skylight shower leaves lateral sand under rock dry');
+  }
+
+  // Changing biome resets the climate and repopulates the HUD buttons.
+  {
+    const { appState, sim, w } = makeSim('FOREST');
+    const ui = new w.UIManager({ appState, simEngine: sim, apiClient: null });
+    ui.build();
+    ui._applyClimatePreset('rain');
+    assert(appState.activeClimate === 'rain', 'forest rain active before biome switch');
+    ui.selectBiome('CORAL_REEF');
+    assert(appState.activeClimate === 'normal', 'switching biome resets climate to normal');
+    const btnIds = Object.keys(ui.refs.climateButtons).sort().join(',');
+    assert(btnIds === 'normal,surge,upwelling,warmpool', `reef climate buttons repopulated (${btnIds})`);
+  }
+
+  // Round-trip by slot preserves the biome-specific climate id (reef surge, slot 3).
+  {
+    const { appState, sim, w } = makeSim('CORAL_REEF');
+    const ui = new w.UIManager({ appState, simEngine: sim, apiClient: null });
+    ui.build();
+    ui._applyClimatePreset('surge');
+    for (let i = 0; i < 4; i++) sim.stepOnce();
+    const scene = sim.exportScene();
+    const decoded = w.UIManager.decodeScene(w.UIManager.encodeScene(scene));
+    const re = makeSim('CORAL_REEF');
+    re.sim.importScene(decoded);
+    assert(re.appState.activeClimate === 'surge',
+      'reef surge (slot 3) survives the binary URL round-trip by biome slot');
+  }
+
+  // Every biome's non-normal climates render drawTerrain() with 0 Math.random().
+  for (const biomeId of ['FOREST', 'CORAL_REEF', 'ARID_CAVE']) {
+    const { appState, envGrid, sim, w } = makeSim(biomeId);
+    const ui = new w.UIManager({ appState, simEngine: sim, apiClient: null });
+    ui.build();
+    for (const preset of w.Ecosystems.getClimatesByBiome(biomeId)) {
+      if (preset.id === 'normal') continue;
+      ui._applyClimatePreset(preset.id);
+      let randCalls = 0;
+      const origRand = w.Math.random;
+      w.Math.random = () => { randCalls++; return origRand(); };
+      let drawOk = true;
+      try { envGrid.drawTerrain(); } catch { drawOk = false; }
+      w.Math.random = origRand;
+      assert(drawOk && randCalls === 0,
+        `${biomeId}/${preset.id}: drawTerrain() overlay uses 0 Math.random()`);
+      ui._applyClimatePreset(preset.id); // toggle back to normal
+    }
+  }
 }
 
 console.log(`\n============================\nPASS checks: ${passed}  FAIL checks: ${failed}`);

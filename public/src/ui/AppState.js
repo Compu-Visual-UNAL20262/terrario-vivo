@@ -86,6 +86,12 @@
       this._activeBiomeId = id;
       // Reset active species to the first valid species in the new biome.
       this._activeSpeciesId = this._firstSpeciesOf(id);
+      // Climate presets are biome-specific: a climate from the previous biome
+      // (e.g. a reef current) must never leak into the new one.
+      if (this._activeClimate !== 'normal') {
+        this._activeClimate = 'normal';
+        this._notify('activeClimate');
+      }
       this._notify('activeBiomeId');
       this._notify('activeSpeciesId');
     }
@@ -198,7 +204,13 @@
 
     get activeClimate() { return this._activeClimate; }
     set activeClimate(mode) {
-      const valid = mode === 'rain' || mode === 'drought' || mode === 'marine' ? mode : 'normal';
+      // Valid climates are biome-specific (Ecosystems.CLIMATES_BY_BIOME);
+      // 'normal' is always valid. Anything else falls back to 'normal'.
+      let valid = 'normal';
+      if (mode && mode !== 'normal') {
+        const ok = global.Ecosystems?.getClimate?.(this._activeBiomeId, mode);
+        if (ok) valid = mode;
+      }
       if (valid === this._activeClimate) return;
       this._activeClimate = valid;
       this._notify('activeClimate');

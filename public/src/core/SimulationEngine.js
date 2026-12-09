@@ -110,8 +110,12 @@
 
       // (0) Optional diurnal solar progression (no-op while diurnalEnabled is false).
       this._advanceDiurnal(tickDt);
-      const climate = appState.activeClimate || 'normal';
-      if (envGrid.weatherProfile !== climate) envGrid.setWeatherProfile?.(climate);
+      const climateId = appState.activeClimate || 'normal';
+      const climate = global.Ecosystems?.getClimate?.(appState.activeBiomeId, climateId) || null;
+      const weatherProfile = climate ? climate.weatherProfile : 'normal';
+      const climateParticle = climate ? climate.particle : 'none';
+      if (envGrid.weatherProfile !== weatherProfile) envGrid.setWeatherProfile?.(weatherProfile);
+      envGrid.setClimateLightMod?.(climate ? climate.lightMod : 1);
 
       // (1) Advance environmental physics.
       envGrid.update(tickDt, appState);
@@ -256,10 +260,10 @@
 
       // Lightweight ambient / active-climate particle emission.
       if (!this._replaying && particleSystem) {
-        const weatherTick = climate !== 'normal' && (this.metrics.tickCount % 2 === 0);
+        const weatherTick = climateId !== 'normal' && (this.metrics.tickCount % 2 === 0);
         if (weatherTick || this.metrics.tickCount % 4 === 0) {
           const w = envGrid.getWindVector ? envGrid.getWindVector() : { windX: 0, windY: 0 };
-          particleSystem.emitAmbient(appState.activeBiomeId, climate, w.windX, w.windY);
+          particleSystem.emitAmbient(appState.activeBiomeId, climateParticle, w.windX, w.windY);
         }
       }
 
@@ -1241,14 +1245,19 @@
       if (p.diurnalSpeed !== undefined) s.diurnalSpeed = p.diurnalSpeed;
       if (p.activeClimate !== undefined) {
         s.activeClimate = p.activeClimate;
-        this.envGrid?.setWeatherProfile?.(s.activeClimate);
+        const c = global.Ecosystems?.getClimate?.(s.activeBiomeId, s.activeClimate);
+        this.envGrid?.setWeatherProfile?.(c ? c.weatherProfile : 'normal');
+        this.envGrid?.setClimateLightMod?.(c ? c.lightMod : 1);
       }
       if (includePaused && p.isPaused !== undefined) s.isPaused = Boolean(p.isPaused);
     }
 
     _onAppParamChange(key) {
       if (key === 'activeClimate') {
-        this.envGrid?.setWeatherProfile?.(this.appState.activeClimate || 'normal');
+        const s = this.appState;
+        const c = global.Ecosystems?.getClimate?.(s.activeBiomeId, s.activeClimate || 'normal');
+        this.envGrid?.setWeatherProfile?.(c ? c.weatherProfile : 'normal');
+        this.envGrid?.setClimateLightMod?.(c ? c.lightMod : 1);
       }
       if (this._replaying || this._advancingDiurnal) return;
       const TRACKED = ['tropismStrength', 'nutrientAvailability', 'growthSpeed', 'diurnalEnabled', 'diurnalSpeed', 'solarTime', 'activeClimate'];

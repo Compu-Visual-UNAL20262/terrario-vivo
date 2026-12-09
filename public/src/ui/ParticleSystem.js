@@ -158,25 +158,47 @@
       }
     }
 
-    /** Emits immediate visual feedback when switching climate presets. */
-    emitClimateBurst(climate, windX = 0, windY = 0) {
-      if (climate === 'normal') return;
-      const count = climate === 'rain' ? 24 : 18;
+    /**
+     * Emits immediate visual feedback when switching climate presets.
+     * @param {string} particle Canonical climate particle kind (see Ecosystems
+     *   CLIMATES_BY_BIOME.particle): rain|dust|leafgust|plankton|haze|
+     *   skylight_rain|sand|gust|none.
+     * @param {string} biomeId Active biome (guards which particles may appear).
+     */
+    emitClimateBurst(particle, biomeId, windX = 0, windY = 0) {
+      if (!particle || particle === 'none') return;
+      const count = particle === 'rain' || particle === 'skylight_rain' ? 24 : 18;
       for (let i = 0; i < count && this._budget() > 0; i++) {
-        this._emitWeatherParticle(climate, windX, windY, true);
+        this._emitWeatherParticle(particle, biomeId, windX, windY, true);
       }
     }
 
-    _emitWeatherParticle(climate, windX = 0, windY = 0, spreadY = false) {
+    /**
+     * Spawns a single climate particle whose geometry respects the biome so no
+     * rain ever falls underwater and no marine gust blows inside a dry cave.
+     * `shape` is the renderer primitive; `particle` is the ecological kind.
+     */
+    _emitWeatherParticle(particle, biomeId, windX = 0, windY = 0, spreadY = false) {
       if (this._budget() <= 0) return;
+      const Bi = B();
       const W = CONFIG.CANVAS_WIDTH;
       const H = CONFIG.CANVAS_HEIGHT;
       const surfaceY = H - 120;
-      if (climate === 'rain') {
+
+      // Reef is fully submerged: rain/skylight droplets are never emitted there.
+      if ((particle === 'rain' || particle === 'skylight_rain') && biomeId === Bi.CORAL_REEF) return;
+
+      if (particle === 'rain' || particle === 'skylight_rain') {
+        // Rain falls from the sky. In the arid cave it may only enter through the
+        // central skylight gap of _drawCaveVault() (x in [margin, W-margin]).
+        const margin = (global.EnvironmentGrid && global.EnvironmentGrid.CAVE_SKYLIGHT_MARGIN) || 290;
+        const skylight = particle === 'skylight_rain';
+        const spanMin = skylight ? margin : -40;
+        const spanMax = skylight ? W - margin : W + 40;
         const vx = windX * 48 + (Math.random() - 0.5) * 8;
         const vy = 155 + Math.random() * 55;
         this._push({
-          x: Math.random() * (W + 80) - 40,
+          x: spanMin + Math.random() * (spanMax - spanMin),
           y: spreadY ? Math.random() * surfaceY : -8 - Math.random() * 24,
           vx,
           vy,
@@ -186,21 +208,39 @@
           col: Math.random() < 0.5 ? [125, 211, 252] : [186, 230, 253],
           shape: 'rain'
         });
-      } else if (climate === 'drought') {
-        const wx = Math.abs(windX) > 0.05 ? windX : -0.5;
+      } else if (particle === 'plankton') {
+        // Nutrient plankton drifting UP through the water column (reef only).
         this._push({
           x: Math.random() * W,
-          y: surfaceY - 10 - Math.random() * (spreadY ? 260 : 180),
-          vx: wx * 42 + (Math.random() - 0.5) * 14,
-          vy: -4 + Math.random() * 8,
+          y: surfaceY + 40 + Math.random() * (H - surfaceY - 50),
+          vx: windX * 30 + (Math.random() - 0.5) * 10,
+          vy: -(10 + Math.random() * 14),
           life: 1.0,
-          decay: 0.28 + Math.random() * 0.16,
+          decay: 0.16 + Math.random() * 0.14,
           size: 2 + Math.random() * 2,
-          col: Math.random() < 0.55 ? [245, 158, 11] : [253, 224, 71],
-          shape: 'pixel',
-          sway: Math.random() * Math.PI * 2
+          col: Math.random() < 0.5 ? [163, 230, 53] : [132, 204, 22], // plankton greens
+          shape: 'bubble',
+          edge: [77, 124, 15],
+          sway: Math.random() * Math.PI * 2,
+          followFlow: true
         });
-      } else if (climate === 'marine') {
+      } else if (particle === 'haze') {
+        // Warm stagnant-water shimmer: slow drifting cyan motes (reef warmpool).
+        this._push({
+          x: Math.random() * W,
+          y: 40 + Math.random() * (H - 80),
+          vx: windX * 18 + (Math.random() - 0.5) * 6,
+          vy: -1 + Math.random() * 2,
+          life: 1.0,
+          decay: 0.14 + Math.random() * 0.12,
+          size: 2 + Math.random() * 2,
+          col: Math.random() < 0.5 ? [186, 230, 253] : [103, 232, 249],
+          shape: 'pixel',
+          sway: Math.random() * Math.PI * 2,
+          followFlow: true
+        });
+      } else if (particle === 'gust') {
+        // Fast horizontal current/breeze streaks (reef surge, generic breeze).
         const wx = Math.abs(windX) > 0.05 ? windX : 0.75;
         this._push({
           x: wx >= 0 ? (spreadY ? Math.random() * W : -12) : (spreadY ? Math.random() * W : W + 12),
@@ -214,20 +254,69 @@
           shape: 'gust',
           sway: Math.random() * Math.PI * 2
         });
+      } else if (particle === 'leafgust') {
+        // Forest gale: leaves and pollen blown horizontally above the canopy.
+        const wx = Math.abs(windX) > 0.05 ? windX : -0.8;
+        this._push({
+          x: wx >= 0 ? (spreadY ? Math.random() * W : -12) : (spreadY ? Math.random() * W : W + 12),
+          y: 40 + Math.random() * (surfaceY - 60),
+          vx: wx * 80 + (Math.random() - 0.5) * 20,
+          vy: -4 + Math.random() * 10,
+          life: 1.0,
+          decay: 0.3 + Math.random() * 0.16,
+          size: 2 + Math.random() * 2,
+          col: Math.random() < 0.5 ? [132, 204, 22] : [202, 138, 4], // green & amber leaves
+          shape: 'leaf',
+          sway: Math.random() * Math.PI * 2
+        });
+      } else if (particle === 'sand') {
+        // Sandstorm: warm sand grains streaming horizontally through the cave.
+        const wx = Math.abs(windX) > 0.05 ? windX : 1.0;
+        this._push({
+          x: wx >= 0 ? (spreadY ? Math.random() * W : -12) : (spreadY ? Math.random() * W : W + 12),
+          y: 40 + Math.random() * (H - 90),
+          vx: wx * 90 + (Math.random() - 0.5) * 24,
+          vy: windY * 30 + (Math.random() - 0.5) * 12,
+          life: 1.0,
+          decay: 0.3 + Math.random() * 0.16,
+          size: 2,
+          col: Math.random() < 0.55 ? [234, 179, 8] : [202, 138, 4],
+          shape: 'gust',
+          sway: Math.random() * Math.PI * 2
+        });
+      } else { // 'dust' — rising dry dust (forest drought, cave scorch).
+        const wx = Math.abs(windX) > 0.05 ? windX : -0.5;
+        this._push({
+          x: Math.random() * W,
+          y: surfaceY - 10 - Math.random() * (spreadY ? 260 : 180),
+          vx: wx * 42 + (Math.random() - 0.5) * 14,
+          vy: -4 + Math.random() * 8,
+          life: 1.0,
+          decay: 0.28 + Math.random() * 0.16,
+          size: 2 + Math.random() * 2,
+          col: Math.random() < 0.55 ? [245, 158, 11] : [253, 224, 71],
+          shape: 'pixel',
+          sway: Math.random() * Math.PI * 2
+        });
       }
     }
 
-    /** Emits slow biome-specific ambient particles (and climate particles when active). */
-    emitAmbient(biomeId, climate = 'normal', windX = 0, windY = 0) {
+    /**
+     * Emits slow biome-specific ambient particles, or active-climate particles
+     * when a non-normal climate is running.
+     * @param {string} biomeId
+     * @param {string} [particle] Climate particle kind ('none' when at rest).
+     */
+    emitAmbient(biomeId, particle = 'none', windX = 0, windY = 0) {
       if (this._budget() <= 0) return;
       const Bi = B();
       const W = CONFIG.CANVAS_WIDTH;
       const H = CONFIG.CANVAS_HEIGHT;
 
-      if (climate && climate !== 'normal') {
-        const count = climate === 'rain' ? 3 : 2;
+      if (particle && particle !== 'none') {
+        const count = particle === 'rain' || particle === 'skylight_rain' ? 3 : 2;
         for (let i = 0; i < count && this._budget() > 0; i++) {
-          this._emitWeatherParticle(climate, windX, windY, false);
+          this._emitWeatherParticle(particle, biomeId, windX, windY, false);
         }
         return;
       }

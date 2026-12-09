@@ -207,6 +207,69 @@
     }
   };
 
+  // ------------------------------------------------------------------
+  // Per-biome climate catalog (pure declarative data, no functions).
+  //
+  // Each climate owns a fixed slot (0..3) so the compact binary URL codec
+  // (b2./z2.) can pack it into 2 bits per biome and decode it back by slot.
+  // Slot 0 is always 'normal'. Fields:
+  //   id              unique climate id for AppState.activeClimate
+  //   label           HUD button text (pixel-art HUD, no OS emojis)
+  //   slot            0..3 (binary codec index within its biome)
+  //   weatherProfile  canonical visual/physics profile EnvironmentGrid knows
+  //                   ('normal' | 'rain' | 'drought' | 'marine')
+  //   particle        canonical ParticleSystem emission kind (biome-aware)
+  //   flow            [vx, vy] wind (FOREST/ARID_CAVE) or marine current (REEF)
+  //   nutrient        nutrientAvailability target [0..1]
+  //   lightMod        incidentLight multiplier for cloud/dust shading [0..1]
+  //   fertilize       optional enrichment zone: 'center'|'water-column'|'skylight'
+  //   tip             HUD tooltip
+  // ------------------------------------------------------------------
+  const CLIMATES_BY_BIOME = {
+    FOREST: [
+      { id: 'normal', label: 'Templado', slot: 0, weatherProfile: 'normal', particle: 'none',
+        flow: [0, 0], nutrient: 0.7, lightMod: 1.0, fertilize: null,
+        tip: 'Clima templado estable del bosque' },
+      { id: 'rain', label: 'Lluvia fértil', slot: 1, weatherProfile: 'rain', particle: 'rain',
+        flow: [0.15, 0], nutrient: 1.0, lightMod: 0.82, fertilize: 'center',
+        tip: 'Lluvia fértil con nubes cargadas que recargan el suelo (clic de nuevo para normal)' },
+      { id: 'drought', label: 'Sequía estival', slot: 2, weatherProfile: 'drought', particle: 'dust',
+        flow: [-0.5, 0], nutrient: 0.25, lightMod: 1.0, fertilize: null,
+        tip: 'Sequía estival con evaporación y polvo seco (clic de nuevo para normal)' },
+      { id: 'gale', label: 'Vendaval', slot: 3, weatherProfile: 'normal', particle: 'leafgust',
+        flow: [-1.0, 0.05], nutrient: 0.65, lightMod: 0.95, fertilize: null,
+        tip: 'Viento fuerte que arrastra hojas por el dosel (clic de nuevo para normal)' }
+    ],
+    CORAL_REEF: [
+      { id: 'normal', label: 'Aguas calmas', slot: 0, weatherProfile: 'normal', particle: 'none',
+        flow: [0, 0], nutrient: 0.7, lightMod: 1.0, fertilize: null,
+        tip: 'Aguas calmas y claras del arrecife' },
+      { id: 'upwelling', label: 'Afloramiento', slot: 1, weatherProfile: 'marine', particle: 'plankton',
+        flow: [0.55, -0.05], nutrient: 1.0, lightMod: 0.9, fertilize: 'water-column',
+        tip: 'Afloramiento de plancton que nutre la columna de agua sin frenar la corriente (clic de nuevo para normal)' },
+      { id: 'warmpool', label: 'Agua estancada', slot: 2, weatherProfile: 'drought', particle: 'haze',
+        flow: [0.08, 0], nutrient: 0.35, lightMod: 0.92, fertilize: null,
+        tip: 'Ola cálida: corriente casi en calma y baja renovación de nutrientes (clic de nuevo para normal)' },
+      { id: 'surge', label: 'Marejada', slot: 3, weatherProfile: 'marine', particle: 'gust',
+        flow: [1.1, -0.05], nutrient: 0.75, lightMod: 1.0, fertilize: null,
+        tip: 'Corriente intensa que renueva el agua y oxigena el arrecife (clic de nuevo para normal)' }
+    ],
+    ARID_CAVE: [
+      { id: 'normal', label: 'Árido estable', slot: 0, weatherProfile: 'normal', particle: 'none',
+        flow: [0, 0], nutrient: 0.7, lightMod: 1.0, fertilize: null,
+        tip: 'Ambiente árido estable de la cueva' },
+      { id: 'skylight_shower', label: 'Chubasco', slot: 1, weatherProfile: 'rain', particle: 'skylight_rain',
+        flow: [0, 0], nutrient: 0.9, lightMod: 0.95, fertilize: 'skylight',
+        tip: 'Chubasco que entra solo por la claraboya central e infiltra nutrientes en esa arena (clic de nuevo para normal)' },
+      { id: 'scorch', label: 'Calor extremo', slot: 2, weatherProfile: 'drought', particle: 'dust',
+        flow: [-0.3, 0], nutrient: 0.15, lightMod: 1.0, fertilize: null,
+        tip: 'Calor extremo que reseca la arena (clic de nuevo para normal)' },
+      { id: 'sandstorm', label: 'Tormenta de arena', slot: 3, weatherProfile: 'drought', particle: 'sand',
+        flow: [1.2, 0], nutrient: 0.4, lightMod: 0.88, fertilize: null,
+        tip: 'Viento cálido horizontal con arena en suspensión que atenúa el sol (clic de nuevo para normal)' }
+    ]
+  };
+
   // Dynamic registry for custom AI-generated species (Option B).
   /** @type {Record<string, object>} speciesId -> preset */
   const customRegistry = {};
@@ -292,6 +355,33 @@
     /** Removes all custom species (called on scene reset). */
     clearCustomSpecies() {
       for (const key of Object.keys(customRegistry)) delete customRegistry[key];
+    },
+
+    // --- Climate catalog (per-biome, 4 fixed slots each) ---
+
+    /** @returns {object[]} Climate presets for a biome (slot 0..3), or []. */
+    getClimatesByBiome(biomeId) {
+      return CLIMATES_BY_BIOME[biomeId] || [];
+    },
+
+    /** @returns {object|null} Climate preset by id within a biome. */
+    getClimate(biomeId, id) {
+      const list = CLIMATES_BY_BIOME[biomeId];
+      if (!list) return null;
+      return list.find((c) => c.id === id) || null;
+    },
+
+    /** @returns {object|null} Climate preset by binary slot (0..3). */
+    getClimateBySlot(biomeId, slot) {
+      const list = CLIMATES_BY_BIOME[biomeId];
+      if (!list) return null;
+      return list.find((c) => c.slot === slot) || null;
+    },
+
+    /** @returns {number} Binary slot (0..3) for a climate id; 0 if unknown. */
+    getClimateSlot(biomeId, id) {
+      const c = this.getClimate(biomeId, id);
+      return c ? c.slot : 0;
     }
   };
 

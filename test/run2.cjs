@@ -401,7 +401,7 @@ section('R3', 'Inspector de Gramática y Telemetría');
   const labReplay = makeEngine('FOREST');
   labReplay.sim.importScene(labScene);
   const rw = labReplay.envGrid.getWindVector();
-  mark('R3', assert(Math.abs(rw.windX - (-0.65)) < 0.01 && labReplay.appState.nutrientAvailability === 0.25,
+  mark('R3', assert(Math.abs(rw.windX - (-0.5)) < 0.01 && labReplay.appState.nutrientAvailability === 0.25,
     `replay reproduce ajustes de viento y preset climático (${rw.windX.toFixed(2)}, nutr=${labReplay.appState.nutrientAvailability})`));
 
   // Switching species updates displayed production rules.
