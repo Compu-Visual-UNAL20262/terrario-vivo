@@ -1586,45 +1586,219 @@
       }
     }
 
-    drawHeatmap() {
+    /**
+     * Renders the Ecological Scanner overlay (`[H]`):
+     *   - Separated physical domains in `'all'` mode (light/shade above ground,
+     *     3-band nutrient availability in substrate & enriched/depleted water)
+     *     so subterranean soil never gets muddied by shadow veils.
+     *   - Optional isolated `'light'` or `'nutrients'` layers.
+     *   - Directional sun, marine current, and wind vectors.
+     *   - Deterministic (zero Math.random()).
+     * @param {{ mode?: 'all'|'light'|'nutrients', minLight?: number, showCanvasLegend?: boolean }} [options]
+     */
+    drawHeatmap(options = {}) {
+      const mode = options.mode === 'light' || options.mode === 'nutrients' ? options.mode : 'all';
+      const minLight = Number.isFinite(options.minLight) ? options.minLight : 0.15;
+      const showCanvasLegend = options.showCanvasLegend !== false;
+      const showLight = mode === 'all' || mode === 'light';
+      const showNutrients = mode === 'all' || mode === 'nutrients';
+      const S = CONFIG.SUBSTRATES;
+      const cellSize = this.cell;
+      const surfRow = this._surfaceRow();
+
+      push();
+      this._drawScannerGrid(cellSize);
+
       noStroke();
       for (let y = 0; y < this.rows; y++) {
+        const rowBase = y * this.cols;
+        const py = y * cellSize;
         for (let x = 0; x < this.cols; x++) {
-          const c = this.cells[this._idx(x, y)];
-          // High-contrast overlay on light backdrop: magenta = nutrients, slate = shadow.
-          // Moderate alpha keeps terrain legible underneath.
-          if (c.nutrients > 0.02) {
-            fill(190, 24, 93, Math.floor(c.nutrients * 150)); // magenta
-            rect(x * this.cell, y * this.cell, this.cell, this.cell);
+          const c = this.cells[rowBase + x];
+          if (!c) continue;
+          const px = x * cellSize;
+
+          if (c.isObstacle) {
+            if (mode === 'light') {
+              fill(15, 23, 42, 95);
+              rect(px, py, cellSize, cellSize);
+            }
+            continue;
           }
-          if (c.light < 0.85) {
-            // Shadow veil: darkens low-light regions with translucent slate.
-            fill(30, 41, 59, Math.floor((1 - c.light) * 90));
-            rect(x * this.cell, y * this.cell, this.cell, this.cell);
+
+          if (showLight && (mode === 'light' || !c.isAnchorable)) {
+            this._drawLightCell(px, py, cellSize, c, minLight);
+          }
+
+          if (showNutrients) {
+            const isWater = c.substrateType === S.WATER;
+            const activeWater = isWater && (mode === 'nutrients' || c._fertilized || c.nutrients >= 0.55 || c.nutrients <= 0.12);
+            if (c.isAnchorable || activeWater) {
+              this._drawNutrientCell(px, py, cellSize, c);
+            }
           }
         }
       }
-      this._drawHeatmapLegend();
+
+      this._drawScannerVectors(surfRow, mode);
+      if (showCanvasLegend) this._drawHeatmapLegend(mode, minLight);
+      pop();
     }
 
-    _drawHeatmapLegend() {
+    _drawScannerGrid(cellSize) {
+      const step = cellSize * 2;
+      const W = CONFIG.CANVAS_WIDTH;
+      const H = CONFIG.CANVAS_HEIGHT;
+      stroke(15, 23, 42, 24);
+      strokeWeight(1);
+      for (let x = step; x < W; x += step) line(x, 0, x, H);
+      for (let y = step; y < H; y += step) line(0, y, W, y);
+      noStroke();
+    }
+
+    _drawLightCell(px, py, cellSize, c, minLight) {
+      if (c.light < minLight) {
+        fill(67, 56, 202, 130);
+        rect(px, py, cellSize, cellSize);
+        fill(165, 180, 252, 195);
+        rect(px + Math.floor(cellSize * 0.4), py + Math.floor(cellSize * 0.4), 2, 2);
+        return;
+      }
+      if (c.light < 0.80) {
+        const alpha = Math.min(105, Math.floor((0.80 - c.light) * 145));
+        if (alpha > 4) {
+          fill(37, 99, 235, alpha);
+          rect(px, py, cellSize, cellSize);
+        }
+      }
+    }
+
+    _drawNutrientCell(px, py, cellSize, c) {
+      const n = c.nutrients;
+      if (n < 0.28) {
+        const alpha = Math.min(170, Math.floor(45 + ((0.28 - n) / 0.28) * 120));
+        fill(239, 68, 68, alpha);
+        rect(px, py, cellSize, cellSize);
+        return;
+      }
+      if (n < 0.65) {
+        const alpha = Math.min(82, Math.floor(24 + ((n - 0.28) / 0.37) * 54));
+        fill(245, 158, 11, alpha);
+        rect(px, py, cellSize, cellSize);
+        return;
+      }
+      const alpha = Math.min(190, Math.floor(75 + ((n - 0.65) / 0.35) * 115));
+      fill(16, 185, 129, alpha);
+      rect(px, py, cellSize, cellSize);
+      if (n >= 0.84) {
+        fill(167, 243, 208, 205);
+        rect(px + 3, py + 3, Math.max(2, cellSize - 6), Math.max(2, cellSize - 6));
+      }
+    }
+
+    _drawScannerVectors(surfRow, mode) {
+      const W = CONFIG.CANVAS_WIDTH;
+      const surfaceY = surfRow * this.cell;
+
+      if (mode !== 'nutrients') {
+        for (let x = 120; x < W - 80; x += 180) {
+          this._drawVectorArrow(x, 58, this.lightDirX, this.lightDirY, 22, [250, 204, 21, 200], [26, 26, 26, 110]);
+        }
+      }
+
+      if (this.biomeId === CONFIG.BIOMES.CORAL_REEF) {
+        const S = CONFIG.SUBSTRATES;
+        for (let cy = 10; cy < surfRow - 5; cy += 10) {
+          for (let cx = 8; cx < this.cols - 8; cx += 12) {
+            const c = this.cells[this._idx(cx, cy)];
+            if (!c || c.isObstacle || c.substrateType !== S.WATER) continue;
+            const mag = Math.hypot(c.flowX, c.flowY);
+            if (mag < 0.05) continue;
+            this._drawVectorArrow(
+              cx * this.cell + 5, cy * this.cell + 5,
+              c.flowX, c.flowY, 14 + Math.min(16, mag * 16),
+              [224, 247, 255, 210], [14, 116, 144, 150]
+            );
+          }
+        }
+        return;
+      }
+
+      if (mode !== 'nutrients' && Math.hypot(this.windX, this.windY) >= 0.05) {
+        const mag = Math.hypot(this.windX, this.windY);
+        const len = 14 + Math.min(16, mag * 16);
+        for (let y = 135; y < surfaceY - 60; y += 110) {
+          for (let x = 140; x < W - 80; x += 180) {
+            this._drawVectorArrow(x, y, this.windX, this.windY, len, [255, 255, 255, 195], [30, 41, 59, 120]);
+          }
+        }
+      }
+    }
+
+    _drawVectorArrow(x, y, vx, vy, len, colorRgb, outlineRgb) {
+      const mag = Math.hypot(vx, vy);
+      if (mag < 1e-4) return;
+      const ux = vx / mag;
+      const uy = vy / mag;
+      const x2 = x + ux * len;
+      const y2 = y + uy * len;
+      const px = -uy;
+      const py = ux;
+      const head = 5;
+
+      if (outlineRgb) {
+        stroke(outlineRgb[0], outlineRgb[1], outlineRgb[2], outlineRgb[3] ?? 140);
+        strokeWeight(4);
+        line(x, y, x2, y2);
+      }
+      stroke(colorRgb[0], colorRgb[1], colorRgb[2], colorRgb[3] ?? 200);
+      strokeWeight(2);
+      line(x, y, x2, y2);
+
+      noStroke();
+      fill(colorRgb[0], colorRgb[1], colorRgb[2], colorRgb[3] ?? 220);
+      triangle(
+        x2 + ux * 3, y2 + uy * 3,
+        x2 - ux * head + px * 3.5, y2 - uy * head + py * 3.5,
+        x2 - ux * head - px * 3.5, y2 - uy * head - py * 3.5
+      );
+    }
+
+    _drawHeatmapLegend(mode = 'all', minLight = 0.15) {
       push();
       const lx = 12;
       const ly = 12;
-      stroke(26, 26, 26);
+      const w = 224;
+      const h = mode === 'all' ? 92 : 58;
+      stroke(44, 24, 30);
       strokeWeight(2);
-      fill(255, 255, 255, 230);
-      rect(lx, ly, 150, 50, 4);
+      fill(246, 227, 189, 240);
+      rect(lx, ly, w, h, 4);
       noStroke();
-      fill(190, 24, 93);
-      rect(lx + 10, ly + 12, 14, 10);
-      fill(30, 41, 59);
-      rect(lx + 10, ly + 30, 14, 10);
-      fill(26, 26, 26);
+
+      fill(59, 36, 20);
       textSize(11);
       textAlign(LEFT, CENTER);
-      text('Nutrientes', lx + 32, ly + 17);
-      text('Sombra (menos luz)', lx + 32, ly + 35);
+      text('Escáner ecológico [H]', lx + 10, ly + 13);
+
+      let rowY = ly + 31;
+      if (mode !== 'nutrients') {
+        fill(67, 56, 202);
+        rect(lx + 10, rowY - 5, 12, 10);
+        fill(59, 36, 20);
+        text(`Sombra (< ${Math.round(minLight * 100)}% luz)`, lx + 28, rowY);
+        rowY += 18;
+      }
+      if (mode !== 'light') {
+        fill(239, 68, 68);
+        rect(lx + 10, rowY - 5, 12, 10);
+        fill(245, 158, 11);
+        rect(lx + 24, rowY - 5, 12, 10);
+        fill(16, 185, 129);
+        rect(lx + 38, rowY - 5, 12, 10);
+        fill(59, 36, 20);
+        text('Nutrientes: bajo / medio / fértil', lx + 56, rowY);
+      }
       pop();
     }
 

@@ -1,13 +1,14 @@
 // @owner Ariadna
-// GrammarEditor — live L-System grammar editor panel (Phase B4).
+// GrammarEditor — live L-System grammar editor modal form (Phase B4).
 // Classic script: exposes `window.GrammarEditor`. Decoupled from UIManager
 // (instantiated by it) per docs/PHASE_A_UIMANAGER_SPLIT.md "extract a panel".
 //
 // Lets the user edit axiom, rules (F/X), angle, step length, max depth, root
-// depth, growth cadence and botanical/aesthetic params, with live validation
-// (reusing GrammarValidator — the same limits as api/_lib/validators.js). It
-// can register the result as a custom species, run a deterministic preview in
-// the live terrarium, and export the preview to SVG via the existing pipeline.
+// depth, growth cadence and botanical/aesthetic params inside a centered popup
+// form with live validation (reusing GrammarValidator — the same limits as
+// api/_lib/validators.js) and a live inline SVG preview. It can register the
+// result as a custom species, run a deterministic preview in the live
+// terrarium, and export the preview to SVG or JSON via the existing pipeline.
 
 (function (global) {
   'use strict';
@@ -23,6 +24,30 @@
     ['segmentOpacity', 'Opacidad (sombra)', 0.08, 0.55, 0.01]
   ];
 
+  const ALPHABET_BTNS = [
+    ['F', 'F · trazo'],
+    ['X', 'X · brote'],
+    ['+', '+ · giro'],
+    ['-', '- · giro'],
+    ['[', '[ · abrir rama'],
+    [']', '] · cerrar rama'],
+    ['&', '& · caída']
+  ];
+
+  const BIOME_LABELS = {
+    FOREST: '🌲 Bosque Templado',
+    CORAL_REEF: '🪸 Arrecife de Coral',
+    ARID_CAVE: '🏜️ Cueva Árida'
+  };
+
+  const PREVIEW_BG = {
+    FOREST: { sky: '#dff2ff', ground: '#5c3318' },
+    CORAL_REEF: { sky: '#c6eef7', ground: '#3f586b' },
+    ARID_CAVE: { sky: '#f4e4cc', ground: '#94683b' }
+  };
+
+  let _fieldSeq = 0;
+
   class GrammarEditor {
     /** @param {object} ui The host UIManager (for toasts, refresh, sim access). */
     constructor(ui) {
@@ -31,7 +56,14 @@
       this.simEngine = ui.simEngine;
       this.refs = {};
       this._modal = null;
+      this._panel = null;
       this._previewCount = 0;
+      this._previewEnv = null;
+      this._previewLs = null;
+      this._previewKey = '';
+      this._previewPlant = null;
+      this._previewBox = null;
+      this._lastGrammarInput = null;
     }
 
     /** Default editable grammar seeded from the active species (or a safe base). */
@@ -64,20 +96,36 @@
       return btn;
     }
 
-    _field(labelText, el) {
+    _field(labelText, el, hintText) {
       const wrap = document.createElement('div');
       wrap.className = 'hud-field grammar-edit-field';
+      const id = el.id || ('ge-field-' + (++_fieldSeq));
+      el.id = id;
       const label = document.createElement('label');
+      label.setAttribute('for', id);
       label.textContent = labelText;
+      if (hintText) {
+        const hint = document.createElement('span');
+        hint.className = 'grammar-field-hint';
+        hint.textContent = hintText;
+        label.append(' ', hint);
+      }
       wrap.append(label, el);
       return wrap;
     }
 
-    _text(value, placeholder) {
+    _text(value, placeholder, opts = {}) {
       const i = document.createElement('input');
       i.type = 'text';
       i.value = value || '';
       if (placeholder) i.placeholder = placeholder;
+      if (opts.maxLength) i.maxLength = opts.maxLength;
+      if (opts.code) {
+        i.className = 'grammar-code-input';
+        i.autocomplete = 'off';
+        i.spellcheck = false;
+        i.addEventListener('focus', () => { this._lastGrammarInput = i; });
+      }
       i.addEventListener('input', () => this._revalidate());
       return i;
     }
@@ -92,13 +140,20 @@
       return i;
     }
 
-    /** Builds (once) and shows the editor modal. */
+    /** Builds (once) and shows the editor popup form. */
     open() {
       if (!this._modal) this._build();
+      this._previewKey = '';
       this._loadInto(this._defaults());
+      this._syncBiomeContext();
       this._revalidate();
-      this._modal.style.display = '';
+      this._modal.style.display = 'flex';
       this._modal.setAttribute('aria-hidden', 'false');
+      if (this.refs.label && typeof this.refs.label.focus === 'function') {
+        this.refs.label.focus();
+      } else if (this._panel && typeof this._panel.focus === 'function') {
+        this._panel.focus();
+      }
     }
 
     close() {
@@ -108,30 +163,174 @@
       }
     }
 
+    isOpen() {
+      return Boolean(this._modal && this._modal.style && this._modal.style.display !== 'none');
+    }
+
+    _syncBiomeContext() {
+      const biomeId = this.appState.activeBiomeId || 'FOREST';
+      if (this.refs.biomeTag) {
+        this.refs.biomeTag.textContent = BIOME_LABELS[biomeId] || biomeId;
+      }
+      if (this.refs.reefNote) {
+        this.refs.reefNote.style.display = biomeId === 'CORAL_REEF' ? '' : 'none';
+      }
+    }
+
+    _insertSymbol(sym) {
+      const target = this._lastGrammarInput || this.refs.ruleX;
+      if (!target) return;
+      const val = target.value || '';
+      const start = typeof target.selectionStart === 'number' ? target.selectionStart : val.length;
+      const end = typeof target.selectionEnd === 'number' ? target.selectionEnd : val.length;
+      target.value = val.slice(0, start) + sym + val.slice(end);
+      if (typeof target.focus === 'function') target.focus();
+      if (typeof target.setSelectionRange === 'function') {
+        const pos = start + sym.length;
+        target.setSelectionRange(pos, pos);
+      }
+      this._revalidate();
+    }
+
+    _buildHeader() {
+      const header = document.createElement('div');
+      header.className = 'grammar-edit-header';
+
+      const titleWrap = document.createElement('div');
+      titleWrap.className = 'grammar-edit-title-wrap';
+      const title = document.createElement('h2');
+      title.className = 'grammar-edit-title';
+      title.textContent = '🧬 Editor de Gramática L-System';
+      const biomeTag = document.createElement('span');
+      biomeTag.className = 'grammar-edit-biome';
+      this.refs.biomeTag = biomeTag;
+      titleWrap.append(title, biomeTag);
+
+      const closeIconBtn = document.createElement('button');
+      closeIconBtn.className = 'grammar-edit-close';
+      closeIconBtn.type = 'button';
+      closeIconBtn.textContent = '✕';
+      closeIconBtn.setAttribute('aria-label', 'Cerrar');
+      closeIconBtn.addEventListener('click', () => this.close());
+      this.refs.closeIconBtn = closeIconBtn;
+
+      header.append(titleWrap, closeIconBtn);
+      return header;
+    }
+
+    _buildPreviewBox() {
+      const card = document.createElement('div');
+      card.className = 'grammar-edit-preview-card';
+
+      const head = document.createElement('div');
+      head.className = 'grammar-edit-preview-head';
+      const lbl = document.createElement('span');
+      lbl.textContent = 'Vista previa en vivo';
+      const meta = document.createElement('span');
+      meta.className = 'grammar-edit-preview-meta';
+      this.refs.previewMeta = meta;
+      head.append(lbl, meta);
+
+      const stage = document.createElement('div');
+      stage.className = 'grammar-edit-preview-stage';
+      this.refs.previewStage = stage;
+
+      card.append(head, stage);
+      return card;
+    }
+
     _build() {
+      const limits = (global.GrammarValidator && global.GrammarValidator.LIMITS) || { AXIOM_MAX: 16, RULE_MAX: 28 };
       const modal = document.createElement('div');
       modal.className = 'hud-modal grammar-editor-modal';
       modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-hidden', 'true');
       modal.setAttribute('aria-label', 'Editor de gramática L-System');
       modal.style.display = 'none';
 
       const panel = document.createElement('div');
       panel.className = 'hud-modal-panel';
+      panel.tabIndex = -1;
+      this._panel = panel;
 
-      const title = document.createElement('h2');
-      title.textContent = '🧬 Editor de Gramática L-System';
+      const form = document.createElement('form');
+      form.className = 'grammar-edit-body';
+      form.addEventListener('submit', (e) => e.preventDefault());
 
-      this.refs.label = this._text('', 'Nombre de la especie');
-      this.refs.axiom = this._text('', 'Axioma (p. ej. X)');
-      this.refs.ruleX = this._text('', 'Regla X (p. ej. F[+X][-X]FX)');
-      this.refs.ruleF = this._text('', 'Regla F (p. ej. FF)');
+      // --- Top area: Identity & rules + Live SVG preview ---
+      this.refs.label = this._text('', 'Nombre de la especie', { maxLength: 60 });
+      this.refs.axiom = this._text('', 'Axioma (p. ej. X)', { maxLength: limits.AXIOM_MAX, code: true });
+      this.refs.ruleX = this._text('', 'Regla X (p. ej. F[+X][-X]FX)', { maxLength: limits.RULE_MAX, code: true });
+      this.refs.ruleF = this._text('', 'Regla F (p. ej. FF)', { maxLength: limits.RULE_MAX, code: true });
+      this._lastGrammarInput = this.refs.ruleX;
 
       const terminal = document.createElement('select');
-      for (const t of ['leaf', 'polyp', 'flower']) {
-        const o = document.createElement('option'); o.value = t; o.textContent = t; terminal.append(o);
+      for (const [val, text] of [['leaf', 'Hoja (leaf)'], ['polyp', 'Pólipo (polyp)'], ['flower', 'Flor (flower)']]) {
+        const o = document.createElement('option');
+        o.value = val;
+        o.textContent = text;
+        terminal.append(o);
       }
       terminal.addEventListener('change', () => this._revalidate());
       this.refs.terminal = terminal;
+
+      const identityRow = document.createElement('div');
+      identityRow.className = 'grammar-edit-row-2';
+      identityRow.append(
+        this._field('Nombre', this.refs.label),
+        this._field('Terminal', terminal)
+      );
+
+      const symbolBar = document.createElement('div');
+      symbolBar.className = 'grammar-symbol-bar';
+      symbolBar.setAttribute('aria-label', 'Insertar símbolo L-System');
+      for (const [sym, titleText] of ALPHABET_BTNS) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'grammar-symbol-chip';
+        chip.textContent = sym;
+        chip.title = titleText;
+        chip.addEventListener('click', () => this._insertSymbol(sym));
+        symbolBar.append(chip);
+      }
+
+      const legend = document.createElement('p');
+      legend.className = 'hud-note grammar-edit-legend';
+      legend.textContent = 'Alfabeto: F trazo · X brote · +/- giro θ · [ ] rama · & caída';
+
+      const rulesCol = document.createElement('div');
+      rulesCol.className = 'grammar-edit-section grammar-edit-rules-col';
+      const rulesHeading = document.createElement('h3');
+      rulesHeading.className = 'grammar-edit-section-title';
+      rulesHeading.textContent = 'Identidad y reglas L-System';
+      rulesCol.append(
+        rulesHeading,
+        identityRow,
+        this._field('Axioma', this.refs.axiom, `(máx. ${limits.AXIOM_MAX})`),
+        this._field('Regla X (brote)', this.refs.ruleX, `(máx. ${limits.RULE_MAX})`),
+        this._field('Regla F (trazo)', this.refs.ruleF, `(máx. ${limits.RULE_MAX})`),
+        symbolBar,
+        legend
+      );
+
+      const topGrid = document.createElement('div');
+      topGrid.className = 'grammar-edit-top';
+      topGrid.append(rulesCol, this._buildPreviewBox());
+
+      // --- Live validation feedback ---
+      const feedback = document.createElement('div');
+      feedback.className = 'grammar-edit-feedback';
+      feedback.setAttribute('role', 'status');
+      feedback.setAttribute('aria-live', 'polite');
+      this.refs.feedback = feedback;
+
+      // --- Parameters section (2-column grid) ---
+      const numSection = document.createElement('div');
+      numSection.className = 'grammar-edit-section';
+      const numTitle = document.createElement('h3');
+      numTitle.className = 'grammar-edit-section-title';
+      numTitle.textContent = 'Parámetros geométricos y ecológicos';
 
       const numbersWrap = document.createElement('div');
       numbersWrap.className = 'grammar-edit-numbers';
@@ -139,76 +338,85 @@
       for (const [key, lbl, min, max, step] of NUM_CONTROLS) {
         const input = this._number(key, min, max, step, min);
         this.refs.numbers[key] = input;
-        numbersWrap.append(this._field(lbl, input));
+        numbersWrap.append(this._field(lbl, input, `(${min}–${max})`));
       }
+
+      const reefNote = document.createElement('p');
+      reefNote.className = 'hud-note grammar-edit-reef-note';
+      reefNote.textContent = 'En Arrecife de Coral los corales no generan raíces (se ajusta a 0).';
+      reefNote.style.display = 'none';
+      this.refs.reefNote = reefNote;
+      numSection.append(numTitle, numbersWrap, reefNote);
+
+      // --- Colors section (4-column grid) ---
+      const colorSection = document.createElement('div');
+      colorSection.className = 'grammar-edit-section';
+      const colorTitle = document.createElement('h3');
+      colorTitle.className = 'grammar-edit-section-title';
+      colorTitle.textContent = 'Paleta de colores';
 
       const colorsWrap = document.createElement('div');
       colorsWrap.className = 'grammar-edit-colors';
       this.refs.colors = {};
+      this.refs.colorHex = {};
       for (const [key, lbl] of [
         ['colorStem', 'Tallo'], ['colorLeaf', 'Hoja'],
         ['colorRoot', 'Raíz'], ['colorTerminal', 'Terminal']
       ]) {
+        const pickerRow = document.createElement('div');
+        pickerRow.className = 'grammar-color-picker';
         const c = document.createElement('input');
         c.type = 'color';
         c.dataset.key = key;
-        c.addEventListener('input', () => this._revalidate());
+        const hex = document.createElement('span');
+        hex.className = 'grammar-color-hex';
+        c.addEventListener('input', () => {
+          hex.textContent = c.value;
+          this._revalidate();
+        });
         this.refs.colors[key] = c;
-        colorsWrap.append(this._field(lbl, c));
+        this.refs.colorHex[key] = hex;
+        pickerRow.append(c, hex);
+        colorsWrap.append(this._field(lbl, pickerRow));
       }
+      colorSection.append(colorTitle, colorsWrap);
 
-      const feedback = document.createElement('div');
-      feedback.className = 'grammar-edit-feedback';
-      this.refs.feedback = feedback;
+      form.append(topGrid, numSection, colorSection);
 
-      // Actions.
+      // --- Footer actions ---
       const actions = document.createElement('div');
       actions.className = 'grammar-edit-actions';
 
       const applyBtn = document.createElement('button');
       applyBtn.className = 'hud-btn positive';
+      applyBtn.type = 'button';
       applyBtn.textContent = '🌱 Aplicar como especie';
       applyBtn.addEventListener('click', () => this.applyAsSpecies());
       this.refs.applyBtn = applyBtn;
 
-      const previewBtn = document.createElement('button');
-      previewBtn.className = 'hud-btn';
-      previewBtn.textContent = '👁️ Previsualizar en terrario';
-      previewBtn.addEventListener('click', () => this.preview());
-      this.refs.previewBtn = previewBtn;
-
       const svgBtn = document.createElement('button');
       svgBtn.className = 'hud-btn';
-      svgBtn.textContent = '🎨 Exportar preview SVG';
+      svgBtn.type = 'button';
+      svgBtn.textContent = '🎨 Exportar SVG';
       svgBtn.addEventListener('click', () => this.exportPreviewSvg());
       this.refs.svgBtn = svgBtn;
 
       const jsonBtn = document.createElement('button');
       jsonBtn.className = 'hud-btn';
-      jsonBtn.textContent = '💾 Exportar especie (JSON)';
+      jsonBtn.type = 'button';
+      jsonBtn.textContent = '💾 Exportar JSON';
       jsonBtn.addEventListener('click', () => this.exportSpeciesJson());
       this.refs.jsonBtn = jsonBtn;
 
       const closeBtn = document.createElement('button');
       closeBtn.className = 'hud-btn';
+      closeBtn.type = 'button';
       closeBtn.textContent = 'Cerrar';
       closeBtn.addEventListener('click', () => this.close());
 
-      actions.append(applyBtn, previewBtn, svgBtn, jsonBtn, closeBtn);
+      actions.append(applyBtn, svgBtn, jsonBtn, closeBtn);
 
-      const legend = document.createElement('p');
-      legend.className = 'hud-note';
-      legend.textContent = 'Alfabeto: F trazo · X brote · +/- giro θ · [ ] rama · & caída';
-
-      panel.append(
-        title,
-        this._field('Nombre', this.refs.label),
-        this._field('Axioma', this.refs.axiom),
-        this._field('Regla X', this.refs.ruleX),
-        this._field('Regla F', this.refs.ruleF),
-        this._field('Terminal', terminal),
-        numbersWrap, colorsWrap, legend, feedback, actions
-      );
+      panel.append(this._buildHeader(), form, feedback, actions);
       modal.append(panel);
       modal.addEventListener('click', (e) => { if (e.target === modal) this.close(); });
 
@@ -228,7 +436,12 @@
         if (this.refs.numbers[key] && preset[key] != null) this.refs.numbers[key].value = String(preset[key]);
       }
       for (const key of ['colorStem', 'colorLeaf', 'colorRoot', 'colorTerminal']) {
-        if (this.refs.colors[key] && preset[key]) this.refs.colors[key].value = preset[key];
+        if (this.refs.colors[key] && preset[key]) {
+          this.refs.colors[key].value = preset[key];
+          if (this.refs.colorHex && this.refs.colorHex[key]) {
+            this.refs.colorHex[key].textContent = preset[key];
+          }
+        }
       }
     }
 
@@ -254,7 +467,7 @@
       return input;
     }
 
-    /** Validates current input, updates feedback, and toggles action buttons. */
+    /** Validates current input, updates feedback + mini preview, and toggles action buttons. */
     _revalidate() {
       const V = global.GrammarValidator;
       if (!V) return { ok: false, errors: ['Validador no disponible'] };
@@ -271,10 +484,148 @@
         }
       }
       const disabled = !result.ok;
-      for (const k of ['applyBtn', 'previewBtn', 'svgBtn', 'jsonBtn']) {
+      for (const k of ['applyBtn', 'svgBtn', 'jsonBtn']) {
         if (this.refs[k]) this.refs[k].disabled = disabled;
       }
+      this._renderMiniPreview(result, input);
       return result;
+    }
+
+    /**
+     * Renders an isolated deterministic live SVG preview inside the popup form
+     * using EnvironmentGrid + LSystemEngine + SvgExport without mutating the
+     * live terrarium or Ecosystems custom registry.
+     */
+    _renderMiniPreview(validation, input) {
+      const stage = this.refs.previewStage;
+      const meta = this.refs.previewMeta;
+      if (!stage) return;
+
+      if (!validation || !validation.ok) {
+        this._previewKey = '';
+        this._previewPlant = null;
+        this._previewBox = null;
+        if (meta) meta.textContent = 'Inválida';
+        stage.innerHTML = '<div class="grammar-preview-empty">Corrige los errores para previsualizar</div>';
+        return;
+      }
+
+      const biomeId = this.appState.activeBiomeId || 'FOREST';
+      const cacheKey = biomeId + '|' + JSON.stringify(input);
+      if (cacheKey === this._previewKey) return;
+      this._previewKey = cacheKey;
+
+      if (!global.EnvironmentGrid || !global.LSystemEngine || !global.SvgExport || !global.SegmentStyle || !global.CONFIG) {
+        this._previewPlant = null;
+        this._previewBox = null;
+        if (meta) meta.textContent = '';
+        stage.innerHTML = '';
+        return;
+      }
+
+      try {
+        const cfg = global.CONFIG;
+        const S = cfg.SUBSTRATES;
+        const W = cfg.CANVAS_WIDTH || 1440;
+        const H = cfg.CANVAS_HEIGHT || 600;
+        const env = this._previewEnv || (this._previewEnv = new global.EnvironmentGrid());
+        env.reset(biomeId);
+        const ls = this._previewLs || (this._previewLs = new global.LSystemEngine());
+        ls.resetSequence();
+
+        const cx = Math.round(W / 2);
+        const surface = env.findPlantableSurface(cx, 0);
+        const spawnX = surface ? surface.x : cx;
+        const spawnY = surface ? surface.y : H - 12 * (cfg.CELL_SIZE || 16);
+
+        const preset = this.buildPreset('inline_preview');
+        const plant = ls.createPlant(spawnX, spawnY, preset);
+        const snapshot = env.createSnapshot();
+        const appParams = {
+          tropismStrength: this.appState.tropismStrength ?? 0.35,
+          nutrientAvailability: this.appState.nutrientAvailability ?? 1.0
+        };
+
+        for (let t = 0; t < 40 && plant.growing; t++) {
+          const proposals = plant.step(snapshot, appParams) || [];
+          const accepted = [];
+          const rejected = [];
+          for (const p of proposals) {
+            const dest = env.getCellAt(p.x2, p.y2);
+            if (!dest) { rejected.push(p); continue; }
+            if (p.isRoot && (dest.substrateType === S.AIR || dest.substrateType === S.WATER)) {
+              rejected.push(p); continue;
+            }
+            if (!p.isRoot && (dest.substrateType === S.SOIL || dest.substrateType === S.SAND)) {
+              rejected.push(p); continue;
+            }
+            if (p.isRoot) {
+              const taken = env.consumeNutrients(Math.floor(p.x2 / env.cell), Math.floor(p.y2 / env.cell), p.nutrientCost || 0.02, biomeId);
+              plant.addEnergy(taken * 1.2);
+            }
+            accepted.push(p);
+          }
+          plant.commitProposals({ accepted, rejected });
+          // Keep light preview growing smoothly even without root pumping on rootless tests.
+          if (plant.energy < 0.25) plant.energy = 0.25;
+        }
+
+        const segs = plant.segments || [];
+        if (meta) meta.textContent = `${segs.length} segs`;
+
+        if (!segs.length) {
+          this._previewPlant = null;
+          this._previewBox = null;
+          stage.innerHTML = '<div class="grammar-preview-empty">Sin segmentos aún (añade F o regla X)</div>';
+          return;
+        }
+
+        let minX = spawnX, maxX = spawnX, minY = spawnY, maxY = spawnY;
+        for (const s of segs) {
+          if (s.x1 < minX) minX = s.x1;
+          if (s.x2 < minX) minX = s.x2;
+          if (s.x1 > maxX) maxX = s.x1;
+          if (s.x2 > maxX) maxX = s.x2;
+          if (s.y1 < minY) minY = s.y1;
+          if (s.y2 < minY) minY = s.y2;
+          if (s.y1 > maxY) maxY = s.y1;
+          if (s.y2 > maxY) maxY = s.y2;
+        }
+        const pad = 26;
+        const rawW = Math.max(120, Math.round((maxX - minX) + pad * 2));
+        const rawH = Math.max(120, Math.round((maxY - minY) + pad * 2));
+        const midX = (minX + maxX) / 2;
+        const midY = (minY + maxY) / 2;
+        const vx = Math.round(midX - rawW / 2);
+        const vy = Math.round(midY - rawH / 2);
+
+        this._previewPlant = plant;
+        this._previewBox = { x: vx, y: vy, w: rawW, h: rawH };
+
+        const palette = PREVIEW_BG[biomeId] || PREVIEW_BG.FOREST;
+        let svg = global.SvgExport.buildSvg([plant], {
+          width: W,
+          height: H,
+          segmentStyle: global.SegmentStyle
+        });
+        const gx = vx - 1000;
+        const gw = rawW + 2000;
+        const gh = Math.max(40, vy + rawH + 1000 - spawnY);
+        const groundRect = `<rect x="${gx}" y="${Math.round(spawnY)}" width="${gw}" height="${gh}" fill="${palette.ground}" opacity="0.28" />` +
+          `<line x1="${gx}" y1="${Math.round(spawnY)}" x2="${gx + gw}" y2="${Math.round(spawnY)}" stroke="${palette.ground}" stroke-width="2" stroke-opacity="0.55" />`;
+
+        svg = svg
+          .replace(/^<\?xml[^>]*>\s*/, '')
+          .replace(
+            /<svg\b[^>]*>/,
+            `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${rawW} ${rawH}" preserveAspectRatio="xMidYMid meet" style="background:${palette.sky}">${groundRect}`
+          );
+        stage.innerHTML = svg;
+      } catch (_e) {
+        this._previewPlant = null;
+        this._previewBox = null;
+        if (meta) meta.textContent = '';
+      }
     }
 
     /** Builds a sanitized, uniquely-id'd custom preset from the current form. */
@@ -328,12 +679,46 @@
       for (let i = 0; i < ticks; i++) sim.stepOnce();
       if (this.ui._refreshSpeciesOptions) this.ui._refreshSpeciesOptions();
       if (this.ui._refreshGrammar) this.ui._refreshGrammar();
-      this.ui.showToast(`👁️ Preview: ${plant.segments.length} segmentos`, 'positive');
+      this.ui.showToast(`👁️ Preview en terrario: ${plant.segments.length} segmentos`, 'positive');
       return plant;
     }
 
-    /** Exports the current live scene (incl. the preview) as layered SVG. */
+    /** Exports the live preview specimen as a tightly framed layered SVG (falls back to scene export). */
     exportPreviewSvg() {
+      const result = this._revalidate();
+      if (!result.ok) { this.ui.showToast('Corrige los errores de gramática', 'error'); return null; }
+      if (this._previewPlant && this._previewBox && global.SvgExport && global.SegmentStyle) {
+        try {
+          const cfg = global.CONFIG || {};
+          const box = this._previewBox;
+          let svg = global.SvgExport.buildSvg([this._previewPlant], {
+            width: cfg.CANVAS_WIDTH || 1440,
+            height: cfg.CANVAS_HEIGHT || 600,
+            segmentStyle: global.SegmentStyle,
+            background: null
+          });
+          svg = svg.replace(
+            /<svg\b[^>]*>/,
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${box.w}" height="${box.h}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}">`
+          );
+          if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+            const rawName = (this.refs.label && this.refs.label.value) || 'especie';
+            const slug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'especie';
+            const blob = new Blob([svg], { type: 'image/svg+xml' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${slug}_${Date.now()}.svg`;
+            if (typeof a.click === 'function') a.click();
+            URL.revokeObjectURL(url);
+          }
+          this.ui.showToast('🎨 SVG de la especie exportado', 'positive');
+          return svg;
+        } catch (_e) {
+          this.ui.showToast('Error al exportar SVG', 'error');
+          return null;
+        }
+      }
       if (this.ui._exportSvg) return this.ui._exportSvg();
       this.ui.showToast('Exportación SVG no disponible', 'error');
       return null;

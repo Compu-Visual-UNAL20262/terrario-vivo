@@ -69,7 +69,6 @@
       this._aiSpeciesButton();
       this._toolButtons();
       this._simControls();
-      this._heatmapToggle();
 
       // 🌍 Ambiente — what you change in the world.
       const secSun = this._section('☀️ Sol', [
@@ -107,6 +106,7 @@
       // Build horizontal quick-control bar directly beneath #canvas-root.
       this._buildQuickBar();
       this._ensureToastHost();
+      this._ensureScannerLegend();
       this._bindShortcuts();
 
       // Sync reactive UI controls whenever AppState changes.
@@ -116,14 +116,20 @@
           this._refreshSpeciesOptions();
           this._refreshGrammar();
           this._refreshAiModalBiome();
+          this._syncScannerLegend();
         }
-        if (key === 'activeSpeciesId') { this._syncSpeciesSelect(); this._refreshGrammar(); }
+        if (key === 'activeSpeciesId') {
+          this._syncSpeciesSelect();
+          this._refreshGrammar();
+          this._syncScannerLegend();
+        }
         if (key === 'activeTool') this._syncToolButtons();
         if (key === 'selectedPlantId' || key === 'inspectorEnabled') this._refreshPlantInspector();
         if (key === 'diurnalEnabled' || key === 'solarTime' || key === 'diurnalSpeed' || key === 'activeClimate') {
           this._syncEnvironmentalControls();
+          this._syncScannerLegend();
         }
-        if (key === 'showHeatmap') this._syncHeatmapControls();
+        if (key === 'showHeatmap' || key === 'heatmapLayer') this._syncHeatmapControls();
         if (key === 'isPaused') this._syncPlayButtons();
         if (this.refs.sliders && this.refs.sliders[key] && typeof this.refs.sliders[key]._syncVal === 'function') {
           this.refs.sliders[key]._syncVal();
@@ -277,12 +283,13 @@
         toolGrp.appendChild(b);
       });
 
-      // 3. Heatmap toggle [H]
+      // 3. Ecological Scanner toggle [H]
       const hmBtn = document.createElement('button');
       hmBtn.type = 'button';
       hmBtn.className = 'hud-btn qb-btn';
-      hmBtn.innerHTML = '🗺️ Heatmap <kbd>H</kbd>';
-      hmBtn.title = 'Mostrar u ocultar mapa de nutrientes y sombra [H]';
+      hmBtn.innerHTML = '🔍 Escáner <kbd>H</kbd>';
+      hmBtn.title = 'Activar o desactivar Escáner Ecológico (luz, nutrientes, flujo y sonda) [H]';
+      hmBtn.setAttribute('aria-pressed', String(Boolean(this.appState.showHeatmap)));
       hmBtn.addEventListener('click', () => {
         this.appState.showHeatmap = !this.appState.showHeatmap;
       });
@@ -398,6 +405,9 @@
       if (key === 'Escape' || code === 'Escape') {
         this._closeAiModal();
         this._closeGalleryModal();
+        if (this._grammarEditor && typeof this._grammarEditor.close === 'function') {
+          this._grammarEditor.close();
+        }
         return;
       }
 
@@ -427,7 +437,12 @@
         this.appState.activeTool = CONFIG.TOOLS.PRUNE;
       } else if (key === 'h' || key === 'H') {
         this.appState.showHeatmap = !this.appState.showHeatmap;
-        this.showToast(this.appState.showHeatmap ? '🗺️ Heatmap activado' : '🗺️ Heatmap oculto', 'info');
+        this.showToast(
+          this.appState.showHeatmap
+            ? '🔍 Escáner ecológico activado — pasa el cursor para medir'
+            : '🔍 Escáner ecológico oculto',
+          'info'
+        );
       } else if (key === 'r' || key === 'R') {
         this._clearChallengeObjective();
         this.simEngine.reset(this.appState.activeBiomeId);
@@ -750,6 +765,41 @@
       return wrap;
     }
 
+    _readCellSummary(mx, my) {
+      const inside = mx >= 0 && mx < CONFIG.CANVAS_WIDTH && my >= 0 && my < CONFIG.CANVAS_HEIGHT;
+      if (!inside) return null;
+      const env = this.simEngine.envGrid;
+      const cell = env.getCellAt(mx, my);
+      if (!cell) return null;
+      const sp = global.Ecosystems?.getSpecies?.(this.appState.activeSpeciesId);
+      const minLight = sp?.minLight ?? 0.15;
+      const light = Math.round(Math.max(0, Math.min(1, cell.light)) * 100);
+      const nutrients = Math.round(Math.max(0, Math.min(1, cell.nutrients)) * 100);
+      const rawSub = cell.isObstacle ? 'ROCK' : cell.substrateType;
+      const names = { AIR: 'Aire', SOIL: 'Suelo', SAND: 'Arena', WATER: 'Agua', ROCK: 'Roca', REEF: 'Arrecife' };
+      const cx = Math.floor(mx / env.cell);
+      const cy = Math.floor(my / env.cell);
+      const isWater = cell.substrateType === CONFIG.SUBSTRATES.WATER && !cell.isObstacle;
+      const isAir = cell.substrateType === CONFIG.SUBSTRATES.AIR && !cell.isObstacle;
+      const flowMag = isWater
+        ? Math.hypot(cell.flowX || 0, cell.flowY || 0)
+        : (isAir ? Math.hypot(env.windX || 0, env.windY || 0) : 0);
+      return {
+        cx,
+        cy,
+        cell,
+        rawSub,
+        substrateLabel: names[rawSub] || rawSub,
+        light,
+        nutrients,
+        minLightPct: Math.round(minLight * 100),
+        shaded: !cell.isAnchorable && !cell.isObstacle && cell.light < minLight,
+        isAir,
+        isWater,
+        flowMag
+      };
+    }
+
     /**
      * Updates the Cell Probe readout for the grid cell beneath the pointer.
      * Called every frame from sketch.js with p5 mouse coordinates.
@@ -763,18 +813,177 @@
         host.innerHTML = '<span class="probe-empty">Mueve el cursor sobre el canvas</span>';
         return;
       }
-      const cell = this.simEngine.envGrid.getCellAt(mx, my);
-      if (!cell) {
+      const info = this._readCellSummary(mx, my);
+      if (!info) {
         host.innerHTML = '<span class="probe-empty">—</span>';
         return;
       }
-      const light = Math.round(Math.max(0, Math.min(1, cell.light)) * 100);
-      const nutrients = Math.round(Math.max(0, Math.min(1, cell.nutrients)) * 100);
-      const substrate = cell.isObstacle ? 'ROCK' : cell.substrateType;
       host.innerHTML =
-        `<div class="probe-row"><span>Sustrato</span><b>${substrate}</b></div>` +
-        `<div class="probe-row"><span>Luz</span><b>${light}%</b></div>` +
-        `<div class="probe-row"><span>Nutrientes</span><b>${nutrients}%</b></div>`;
+        `<div class="probe-row"><span>Sustrato</span><b>${info.substrateLabel}</b></div>` +
+        `<div class="probe-row"><span>Luz</span><b>${info.light}%</b></div>` +
+        `<div class="probe-row"><span>Nutrientes</span><b>${info.nutrients}%</b></div>`;
+    }
+
+    _ensureScannerLegend() {
+      if (this.refs.scannerLegend) return this.refs.scannerLegend;
+      const el = document.createElement('aside');
+      el.className = 'pxl-scanner-legend';
+      el.setAttribute('role', 'region');
+      el.setAttribute('aria-label', 'Leyenda del escáner ecológico');
+      el.style.display = 'none';
+
+      const head = document.createElement('div');
+      head.className = 'pxl-scanner-head';
+      const title = document.createElement('span');
+      title.className = 'pxl-scanner-title';
+      title.textContent = 'Escáner [H]';
+
+      const tabs = document.createElement('div');
+      tabs.className = 'pxl-scanner-layers';
+      tabs.setAttribute('role', 'radiogroup');
+      tabs.setAttribute('aria-label', 'Capa del escáner');
+      this.refs.scannerLayerButtons = {};
+      [
+        ['all', 'Todo', 'Ver luz arriba y nutrientes abajo'],
+        ['light', 'Luz', 'Aislar mapa de luz y sombra'],
+        ['nutrients', 'Nutr.', 'Aislar mapa de nutrientes']
+      ].forEach(([layer, label, tip]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'pxl-scanner-layer';
+        b.textContent = label;
+        b.title = tip;
+        b.setAttribute('role', 'radio');
+        b.addEventListener('click', () => { this.appState.heatmapLayer = layer; });
+        this.refs.scannerLayerButtons[layer] = b;
+        tabs.appendChild(b);
+      });
+      head.append(title, tabs);
+
+      const swatches = document.createElement('div');
+      swatches.className = 'pxl-scanner-swatches';
+      this.refs.scannerSwatches = swatches;
+
+      const hint = document.createElement('div');
+      hint.className = 'pxl-scanner-hint';
+      hint.textContent = 'Pasa el cursor para medir · [H] cerrar';
+
+      el.append(head, swatches, hint);
+      if (document.body && document.body.appendChild) {
+        document.body.appendChild(el);
+      }
+      this.refs.scannerLegend = el;
+      return el;
+    }
+
+    _syncScannerLegend() {
+      const el = this.refs.scannerLegend;
+      if (!el) return;
+      const on = Boolean(this.appState.showHeatmap);
+      el.style.display = on ? '' : 'none';
+      const layer = this.appState.heatmapLayer || 'all';
+      Object.entries(this.refs.scannerLayerButtons || {}).forEach(([id, btn]) => {
+        const active = id === layer;
+        btn.classList?.toggle?.('active', active);
+        btn.setAttribute?.('aria-checked', String(active));
+      });
+      if (!on || !this.refs.scannerSwatches) return;
+
+      const sp = global.Ecosystems?.getSpecies?.(this.appState.activeSpeciesId);
+      const minPct = Math.round((sp?.minLight ?? 0.15) * 100);
+      const env = this.simEngine.envGrid;
+      const isReef = this.appState.activeBiomeId === CONFIG.BIOMES.CORAL_REEF;
+      const hasWind = !isReef && Math.hypot(env?.windX || 0, env?.windY || 0) >= 0.05;
+      const item = (color, label) =>
+        `<div class="pxl-swatch-row"><i style="background:${color}"></i><span>${label}</span></div>`;
+
+      let html = '';
+      if (layer !== 'nutrients') {
+        html += item('#4338ca', `Sombra crítica (&lt; ${minPct}% luz)`);
+        html += item('#3b82f6', 'Penumbra / sombra parcial');
+      }
+      if (layer !== 'light') {
+        html += item('#ef4444', 'Nutrientes bajos (&lt; 28%)');
+        html += item('#f59e0b', 'Nutrientes medios (28–64%)');
+        html += item('#10b981', 'Zona fértil / abono (&ge; 65%)');
+      }
+      if (isReef) {
+        html += item('#bae6fd', 'Flechas: dirección de corriente');
+      } else if (layer !== 'nutrients') {
+        html += item('#facc15', hasWind ? 'Flechas: luz solar y viento' : 'Flechas: rayos de luz solar');
+      }
+      this.refs.scannerSwatches.innerHTML = html;
+    }
+
+    _ensureScannerProbe() {
+      if (this.refs.scannerProbe) return this.refs.scannerProbe;
+      const el = document.createElement('div');
+      el.className = 'pxl-scanner-probe';
+      el.setAttribute('aria-hidden', 'true');
+      el.style.display = 'none';
+      if (document.body && document.body.appendChild) {
+        document.body.appendChild(el);
+      }
+      this.refs.scannerProbe = el;
+      return el;
+    }
+
+    /**
+     * Updates the floating cursor probe while the Ecological Scanner (`[H]`) is active.
+     * @param {number} mx Logical canvas X
+     * @param {number} my Logical canvas Y
+     * @param {{ clientX?: number, clientY?: number }|null} [screenPos]
+     * @param {boolean} [isOnCanvas=true]
+     */
+    updateScannerProbe(mx, my, screenPos = null, isOnCanvas = true) {
+      const el = this._ensureScannerProbe();
+      if (!el) return;
+      if (!this.appState.showHeatmap || !isOnCanvas) {
+        el.style.display = 'none';
+        this._lastScannerProbeKey = '';
+        return;
+      }
+      const info = this._readCellSummary(mx, my);
+      if (!info) {
+        el.style.display = 'none';
+        this._lastScannerProbeKey = '';
+        return;
+      }
+
+      const nutTag = info.nutrients < 28 ? 'bajo' : (info.nutrients < 65 ? 'medio' : 'fértil');
+      const flowPct = info.flowMag >= 0.05 ? Math.round(info.flowMag * 100) : 0;
+      const key = `${info.cx},${info.cy},${info.rawSub},${info.light},${info.nutrients},${flowPct},${info.shaded}`;
+      if (key !== this._lastScannerProbeKey) {
+        this._lastScannerProbeKey = key;
+        const lightLine = info.shaded
+          ? `<div class="pxl-probe-row is-warn"><span>Luz</span><b>${info.light}% · sombra</b></div>`
+          : `<div class="pxl-probe-row"><span>Luz</span><b>${info.light}%</b></div>`;
+        const nutLine = info.isAir && info.nutrients === 0
+          ? ''
+          : `<div class="pxl-probe-row"><span>Nutrientes</span><b>${info.nutrients}% · ${nutTag}</b></div>`;
+        const flowLine = flowPct > 0
+          ? `<div class="pxl-probe-row"><span>${info.isWater ? 'Corriente' : 'Viento'}</span><b>${flowPct}%</b></div>`
+          : '';
+        el.innerHTML =
+          `<div class="pxl-probe-head"><b>${info.substrateLabel}</b><span>(${info.cx}, ${info.cy})</span></div>` +
+          lightLine + nutLine + flowLine;
+      }
+
+      el.style.display = 'block';
+      if (screenPos && Number.isFinite(screenPos.clientX) && Number.isFinite(screenPos.clientY)) {
+        const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1440;
+        const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 900;
+        const w = el.offsetWidth || 184;
+        const h = el.offsetHeight || 76;
+        let left = screenPos.clientX + 18;
+        let top = screenPos.clientY - h - 10;
+        if (left + w + 8 > vw) left = screenPos.clientX - w - 16;
+        if (top < 8) top = screenPos.clientY + 18;
+        left = Math.max(8, Math.min(vw - w - 8, left));
+        top = Math.max(8, Math.min(vh - h - 8, top));
+        el.style.left = `${Math.round(left)}px`;
+        el.style.top = `${Math.round(top)}px`;
+      }
     }
 
     // --- Live L-System Grammar Inspector ---
@@ -941,6 +1150,7 @@
         const w = env.getWindVector?.() || { windX: x, windY: y };
         this.simEngine.recordEnvAction?.('w', Math.round(w.windX * 1000) / 1000, Math.round(w.windY * 1000) / 1000);
       }
+      this._syncScannerLegend();
     }
 
     _climatePresets() {
@@ -1505,7 +1715,7 @@
       const hints = {
         canopy_competition: 'Experimento cargado: gira el sol con Vector [4] para despertar los helechos',
         reef_current: 'Experimento cargado: arrastra Vector [4] en el agua para orientar los corales',
-        arid_oasis: 'Experimento cargado: pulsa [H] Heatmap para ver las raíces buscando el abono'
+        arid_oasis: 'Experimento cargado: pulsa [H] Escáner para ver el mapa de nutrientes y las raíces'
       };
       this.showToast('🧪 ' + (hints[exp.id] || exp.label), 'positive');
     }
@@ -1573,8 +1783,15 @@
 
     _syncHeatmapControls() {
       const on = Boolean(this.appState.showHeatmap);
-      if (this.refs.heatmapCheckbox) this.refs.heatmapCheckbox.checked = on;
-      if (this.refs.quickHeatmapBtn) this.refs.quickHeatmapBtn.classList.toggle('active', on);
+      if (this.refs.quickHeatmapBtn) {
+        this.refs.quickHeatmapBtn.classList.toggle('active', on);
+        this.refs.quickHeatmapBtn.setAttribute?.('aria-pressed', String(on));
+      }
+      this._syncScannerLegend();
+      if (!on && this.refs.scannerProbe) {
+        this.refs.scannerProbe.style.display = 'none';
+        this._lastScannerProbeKey = '';
+      }
     }
 
     _simControls() {
@@ -1608,21 +1825,6 @@
       });
 
       wrap.append(playBtn, stepBtn, resetBtn);
-      return wrap;
-    }
-
-    _heatmapToggle() {
-      const wrap = document.createElement('label');
-      wrap.className = 'hud-check';
-      wrap.title = 'Muestra concentración de nutrientes (magenta) y zonas de sombra [H]';
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = this.appState.showHeatmap;
-      cb.addEventListener('change', () => { this.appState.showHeatmap = cb.checked; });
-      this.refs.heatmapCheckbox = cb;
-      const span = document.createElement('span');
-      span.textContent = 'Mostrar Heatmap';
-      wrap.append(cb, span);
       return wrap;
     }
 

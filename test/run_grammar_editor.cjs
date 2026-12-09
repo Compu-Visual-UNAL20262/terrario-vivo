@@ -2,6 +2,8 @@
 // preview determinism, and export. Runs headlessly via the test harness.
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { bootSimWorld, makeGraphics } = require('./harness.cjs');
 
 let passed = 0;
@@ -72,13 +74,21 @@ console.log('\n[GE2] GrammarValidator: clamping / sanitize');
   check(reef.rootDepth === 0, 'CORAL_REEF forces rootDepth 0');
 }
 
-console.log('\n[GE3] GrammarEditor: construction + live validation feedback');
+console.log('\n[GE3] GrammarEditor: popup modal, live validation + inline SVG preview');
 {
   const { ui } = makeUi();
   const ed = ui._grammarEditor;
   check(Boolean(ed), 'UIManager instantiates a GrammarEditor');
   ed.open();
-  // Valid defaults -> apply/preview enabled.
+  check(ed._modal && ed._modal.style.display === 'flex', 'open() displays the popup modal as flex');
+  check(ed._modal.getAttribute('aria-modal') === 'true' && ed._modal.getAttribute('aria-hidden') === 'false',
+    'open() sets aria-modal="true" and aria-hidden="false"');
+  check(Boolean(ed.refs.previewStage && /<svg\b/.test(ed.refs.previewStage.innerHTML) && /<line\b/.test(ed.refs.previewStage.innerHTML)),
+    'valid grammar renders inline SVG live preview');
+  check(!ed.refs.previewBtn, 'redundant "Previsualizar en terrario" button removed in favor of live preview');
+  check(ed._panel && ed._panel.children.includes(ed.refs.feedback),
+    'validation feedback banner is pinned directly inside the panel outside scroll area');
+  // Valid defaults -> apply enabled.
   let res = ed._revalidate();
   check(res.ok && ed.refs.applyBtn.disabled === false, 'valid defaults enable the action buttons');
   // Break the axiom -> disabled + error feedback.
@@ -86,8 +96,16 @@ console.log('\n[GE3] GrammarEditor: construction + live validation feedback');
   res = ed._revalidate();
   check(!res.ok && ed.refs.applyBtn.disabled === true, 'invalid grammar disables actions');
   check(/✗/.test(ed.refs.feedback.textContent), 'feedback shows an error marker');
+  check(!/<svg\b/.test(ed.refs.previewStage.innerHTML), 'invalid grammar clears inline SVG preview');
   ed.refs.axiom.value = 'X';
-  check(ed._revalidate().ok, 'fixing the axiom re-validates');
+  check(ed._revalidate().ok && /<svg\b/.test(ed.refs.previewStage.innerHTML), 'fixing the axiom re-validates and restores preview');
+  ui.handleKeyDown({ key: 'Escape', code: 'Escape' });
+  check(ed._modal.style.display === 'none' && ed._modal.getAttribute('aria-hidden') === 'true',
+    'Escape closes the grammar editor modal');
+
+  const css = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'style.css'), 'utf8');
+  check(/\.grammar-editor-modal\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*\d+/s.test(css),
+    'style.css defines fixed overlay positioning and z-index for .grammar-editor-modal');
 }
 
 console.log('\n[GE4] apply as custom species + plant it');
@@ -142,7 +160,12 @@ console.log('\n[GE6] export edited grammar: species JSON + scene SVG');
   check(json && json.axiom === 'X' && json.rules.X === 'F[+X][-X]FX' && json.branchDepth === json.maxDepth,
     'exportSpeciesJson returns a valid, bounded preset');
 
-  // Plant + grow, then SVG export reflects the edited grammar.
+  // Direct SVG export from live preview (even on an empty terrarium).
+  const directSvg = ed.exportPreviewSvg();
+  check(typeof directSvg === 'string' && directSvg.startsWith('<?xml') && /<line/.test(directSvg),
+    'exportPreviewSvg exports live preview SVG directly without planting in terrarium');
+
+  // Plant + grow, then SVG export still serializes cleanly.
   ed.preview(30);
   const svg = ed.exportPreviewSvg();
   check(typeof svg === 'string' && svg.startsWith('<?xml') && /<line/.test(svg),

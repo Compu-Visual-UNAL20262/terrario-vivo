@@ -392,6 +392,35 @@ console.log('\n[R4] Botanical Renderer & Atmospheric Biome Backdrops');
     assert(randomCalls === 0, `${biomeId}: drawTerrain() uses 0 Math.random() calls per frame`, 'R4');
   }
 
+  // Verify drawHeatmap() separates underground nutrients from aerial shade in 'all' mode
+  {
+    const { w, envGrid } = makeSim('FOREST');
+    const origFill = w.fill;
+    const origRect = w.rect;
+    const draws = [];
+    let lastFill = null;
+    w.fill = (...args) => { lastFill = args; };
+    w.rect = (x, y, rw, rh) => { draws.push({ x, y, rw, rh, fill: lastFill }); };
+    // Shade an aerial cell above ground so critical shade is rendered there
+    const surfY = envGrid._surfaceRow() * envGrid.cell;
+    envGrid.cells[envGrid._idx(10, envGrid._surfaceRow() - 2)].light = 0.05;
+    envGrid.drawHeatmap({ mode: 'all', minLight: 0.15, showCanvasLegend: false });
+    w.fill = origFill;
+    w.rect = origRect;
+    const undergroundShade = draws.some((d) =>
+      d.y >= surfY && d.fill && ((d.fill[0] === 67 && d.fill[1] === 56) || (d.fill[0] === 37 && d.fill[1] === 99))
+    );
+    const aerialShade = draws.some((d) =>
+      d.y < surfY && d.fill && d.fill[0] === 67 && d.fill[1] === 56 && d.fill[2] === 202
+    );
+    const undergroundNutrients = draws.some((d) =>
+      d.y >= surfY && d.fill && (d.fill[0] === 245 || d.fill[0] === 16)
+    );
+    assert(!undergroundShade, 'drawHeatmap(all): subterranean substrate has zero shadow overlay collision', 'R4');
+    assert(aerialShade, 'drawHeatmap(all): critical aerial shade (< minLight) renders cleanly', 'R4');
+    assert(undergroundNutrients, 'drawHeatmap(all): subterranean nutrient bands render cleanly', 'R4');
+  }
+
   const sway = makeSim('FOREST');
   sway.envGrid.setWindVector(0.8, 0);
   let swayDraws = 0;
@@ -527,6 +556,20 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
 
   ui.handleKeyDown({ key: 'h', code: 'KeyH' });
   assert(appState.showHeatmap === true, 'key [H] toggles Heatmap on', 'R5');
+  assert(ui.refs.scannerLegend && ui.refs.scannerLegend.style.display !== 'none',
+    'scanner legend opens when Ecological Scanner is active', 'R5');
+
+  appState.heatmapLayer = 'nutrients';
+  assert(appState.heatmapLayer === 'nutrients', 'AppState.heatmapLayer switches to nutrients', 'R5');
+  appState.heatmapLayer = 'bogus';
+  assert(appState.heatmapLayer === 'all', 'AppState.heatmapLayer defaults invalid layers to all', 'R5');
+
+  ui.updateScannerProbe(240, 520, { clientX: 240, clientY: 520 }, true);
+  assert(ui.refs.scannerProbe && ui.refs.scannerProbe.style.display === 'block' && /Nutrientes/.test(ui.refs.scannerProbe.innerHTML),
+    'scanner cursor probe displays live cell metrics when active on canvas', 'R5');
+  ui.updateScannerProbe(240, 520, { clientX: 240, clientY: 520 }, false);
+  assert(ui.refs.scannerProbe.style.display === 'none',
+    'scanner cursor probe hides when pointer leaves canvas', 'R5');
 
   // Shortcuts ignored while typing in <input> or <textarea>
   ui.handleKeyDown({ key: '1', code: 'Digit1' });
@@ -535,11 +578,14 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   ui.handleKeyDown({ key: 'h', code: 'KeyH', target: { tagName: 'TEXTAREA' } });
   assert(appState.showHeatmap === true, 'shortcuts ignored when typing inside <textarea>', 'R5');
 
-  // Escape closes open AI and Gallery modals
+  // Escape closes open AI, Gallery, and Grammar Editor modals
   ui._openAiModal();
   assert(ui.refs.aiModal.style.display === 'flex', 'AI modal opens', 'R5');
+  ui._grammarEditor.open();
+  assert(ui._grammarEditor._modal.style.display === 'flex', 'Grammar Editor modal opens', 'R5');
   ui.handleKeyDown({ key: 'Escape', code: 'Escape' });
   assert(ui.refs.aiModal.style.display === 'none', 'key [Esc] closes AI modal', 'R5');
+  assert(ui._grammarEditor._modal.style.display === 'none', 'key [Esc] closes Grammar Editor modal', 'R5');
 
   // Toast notification renders cleanly in mock DOM
   ui.showToast('¡Enlace copiado!', 'positive');

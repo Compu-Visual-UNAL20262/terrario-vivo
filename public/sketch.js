@@ -162,12 +162,23 @@ function draw() {
   push();
   translate(0, skyExtra); // world space starts below the visual sky band
   envGrid.drawTerrain();                       // 1. terrain (+ sky band at y < 0)
-  if (appState.showHeatmap) envGrid.drawHeatmap(); // 2. optional heatmap
+  if (appState.showHeatmap) {                  // 2. optional ecological scanner
+    const activeSp = window.Ecosystems?.getSpecies?.(appState.activeSpeciesId);
+    envGrid.drawHeatmap({
+      mode: appState.heatmapLayer,
+      minLight: activeSp?.minLight ?? 0.15,
+      showCanvasLegend: !pixelHud.enabled
+    });
+  }
   simEngine.draw();                            // 3. plants (cached buffer)
   particleSystem.draw();                       // 4. particles
 
   // 5. brush cursor or inspection reticle (only while the pointer is inside the canvas)
   const pt = _toLogicalCoords(lastPointer, mouseX, mouseY);
+  const scannerOnCanvas = Boolean(lastPointer && lastPointer.onCanvas && _insideCanvas(pt));
+  if (appState.showHeatmap && scannerOnCanvas) {
+    _drawScannerCellReticle(pt.x, pt.y, envGrid.cell);
+  }
   if (_insideCanvas(pt)) {
     if (appState && appState.inspectorEnabled) {
       push();
@@ -191,6 +202,23 @@ function draw() {
   // 6. sync HUD metrics + environmental cell probe under cursor
   uiManager.sync();
   uiManager.updateProbe(pt.x, pt.y);
+  if (uiManager.updateScannerProbe) {
+    uiManager.updateScannerProbe(pt.x, pt.y, lastPointer, scannerOnCanvas);
+  }
+}
+
+function _drawScannerCellReticle(px, py, cellSize) {
+  const cx = Math.floor(px / cellSize) * cellSize;
+  const cy = Math.floor(py / cellSize) * cellSize;
+  push();
+  noFill();
+  stroke(26, 26, 26, 220);
+  strokeWeight(2);
+  rect(cx, cy, cellSize, cellSize);
+  stroke(255, 243, 214, 240);
+  strokeWeight(1);
+  rect(cx + 0.5, cy + 0.5, cellSize - 1, cellSize - 1);
+  pop();
 }
 
 // --- Responsive layout hook (Farid): keep style.css in sync with CONFIG ---
@@ -337,7 +365,7 @@ function _onTheaterKey(e) {
 
 function _modalOpen() {
   if (!document.querySelectorAll) return false;
-  return [...document.querySelectorAll('.ai-overlay, .gallery-overlay')].some(
+  return [...document.querySelectorAll('.ai-overlay, .gallery-overlay, .grammar-editor-modal')].some(
     (el) => el.style && el.style.display !== 'none'
   );
 }
@@ -1024,11 +1052,16 @@ function _pointerSource(event) {
 /** Tracks the last pointer position window-wide and disables the canvas context menu (right click erases rocks). */
 function _bindPointerTracking(el) {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    const track = (e) => { lastPointer = { clientX: e.clientX, clientY: e.clientY }; };
+    const track = (e) => {
+      lastPointer = { clientX: e.clientX, clientY: e.clientY, onCanvas: e.target === canvasEl };
+    };
     window.addEventListener('pointermove', track, { passive: true });
     window.addEventListener('pointerdown', track, { passive: true });
   }
   if (el && typeof el.addEventListener === 'function') {
+    el.addEventListener('pointerleave', () => {
+      if (lastPointer) lastPointer.onCanvas = false;
+    });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 }

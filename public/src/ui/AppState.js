@@ -9,6 +9,7 @@
 //     activeTool           string  (CONFIG.TOOLS)
 //     isPaused             boolean
 //     showHeatmap          boolean
+//     heatmapLayer         string  ('all' | 'light' | 'nutrients')  default 'all'
 //     growthSpeed          number  [0.25 .. 2.0]  default 1.0
 //     tropismStrength      number  [0.0 .. 1.0]   default 0.5
 //     nutrientAvailability number  [0.0 .. 1.0]   default 0.7
@@ -36,6 +37,7 @@
       this._activeTool = CONFIG.TOOLS.SEED;
       this._isPaused = false;
       this._showHeatmap = false;
+      this._heatmapLayer = 'all';
       this._growthSpeed = 1.0;
       this._tropismStrength = 0.5;
       this._nutrientAvailability = 0.7;
@@ -116,6 +118,14 @@
       if (next === this._showHeatmap) return;
       this._showHeatmap = next;
       this._notify('showHeatmap');
+    }
+
+    get heatmapLayer() { return this._heatmapLayer; }
+    set heatmapLayer(mode) {
+      const next = mode === 'light' || mode === 'nutrients' ? mode : 'all';
+      if (next === this._heatmapLayer) return;
+      this._heatmapLayer = next;
+      this._notify('heatmapLayer');
     }
 
     get growthSpeed() { return this._growthSpeed; }
