@@ -1,6 +1,6 @@
 # 🎬 Guión de Sustentación — Terrario Vivo (`15:00` exactos)
 
-> **Enfoque:** Presentación en vivo de **15:00 minutos** (`13:55` exposición + `01:05` margen/preguntas) sobre **una única pantalla compartida por Farid**.  
+> **Enfoque:** Presentación en vivo de **15:00 minutos** (`14:05` exposición + `00:55` margen/preguntas) sobre **una única pantalla compartida por Farid**, incluyendo **3 micro-interacciones en vivo con el público**.  
 > **Regla clave:** No se muestra código ni se citan archivos internos. El discurso explica **qué se ve en pantalla, qué conceptos científicos/técnicos se aplicaron, cómo se resolvió cada reto y por qué se tomó esa decisión**, cerrando con **para qué sirve, quién lo usa hoy y qué aporta Terrario Vivo**.
 
 ---
@@ -13,14 +13,14 @@
 3. **Teclado como metrónomo:** Farid opera casi toda la demo con la mano izquierda en **`1–5`**, **`H`**, **`Space`**, **`F`**, **`R`** y la derecha en el mouse. Los clics en el HUD se reservan solo para cambiar pestañas (`Ambiente` / `Observar` / `Jugar`), cargar los 3 experimentos curados y abrir los modales (`Editor de Gramática` e `IA`).
 4. **Prompt de IA en portapapeles:** Para el Acto IV, Farid ya tiene el prompt copiado (`Ctrl+V`) para pegarlo al instante sin perder tiempo frente al jurado.
 
-### Balance de participación (Exposición: `13:55` + Margen: `01:05` = `15:00`)
+### Balance de participación (Exposición: `14:05` + Margen: `00:55` = `15:00`)
 
 | Integrante | Rol en Demo | Intervenciones | Tiempo total | Ejes conceptuales que defiende |
 | :--- | :--- | :---: | :---: | :--- |
-| **Farid** | Piloto único + Narrador visual | 5 | **3:45** | Problema, estética Pixel-Art, interacción directa, biomas, impacto y aplicaciones |
+| **Farid** | Piloto único + Narrador visual | 5 | **3:50** | Problema, estética Pixel-Art, interacción con público, biomas, impacto y aplicaciones |
 | **Nicolas** | Morfología, Biología & Gráficos | 4 | **3:30** | Open L-Systems, fisiología vegetal, render incremental a 60 FPS, exportación *headless* |
-| **Ángel** | Arquitectura & IA Segura | 3 | **3:20** | Desacoplamiento por *snapshots*, escalabilidad física, síntesis con IA acotada y determinismo |
-| **Ariadna** | Experiencia, Clima & Portabilidad | 3 | **3:20** | Flujo reactivo, auxinas, climas y ciclo diurno, editor en vivo y compresión binaria en URL |
+| **Ángel** | Arquitectura & IA Segura | 3 | **3:25** | Desacoplamiento por *snapshots*, escalabilidad física, IA en vivo con el público y determinismo |
+| **Ariadna** | Experiencia, Clima & Retos | 3 | **3:20** | Flujo reactivo, auxinas, climas y ciclo diurno, Retos Ecológicos y Editor de Gramática |
 
 ---
 
@@ -34,16 +34,16 @@
 | `02:35 – 03:20` | `0:45` | **Acto I ·** Estado reactivo y feedback visual acotado | **Ariadna** | Reto técnico · Impacto visual |
 | `03:20 – 04:10` | `0:50` | **Acto II ·** Escena 1: *Competencia de Dosel* + Escáner `[H]` | **Farid** | Maestría técnica (Escena 1) |
 | `04:10 – 05:00` | `0:50` | **Acto II ·** Luz de sotobosque, *Crown Shyness* y reciclaje | **Nicolas** | Maestría técnica · Reto técnico |
-| `05:00 – 05:45` | `0:45` | **Acto II ·** Giro solar `[4]` y Poda `[5]` en vivo | **Farid** | Maestría técnica (Escena 1) |
-| `05:45 – 06:50` | `1:05` | **Acto II ·** Auxinas en el Inspector, climas y ciclo diurno | **Ariadna** | Maestría técnica · Impacto visual |
-| `06:50 – 07:30` | `0:40` | **Acto III ·** Escena 2: *Arrecife* y *Cueva Árida* (tropismos) | **Farid** | Maestría técnica (Escena 2) · Visual |
-| `07:30 – 08:20` | `0:50` | **Acto III ·** Cómo sostenemos 60 FPS (render incremental) | **Nicolas** | Reto técnico (optimización gráfica) |
-| `08:20 – 09:25` | `1:05` | **Acto III ·** Escalabilidad a 50 plantas y 1 barrido de luz | **Ángel** | Reto técnico (optimización física) |
-| `09:25 – 10:35` | `1:10` | **Acto IV ·** Editor de gramática + portabilidad binaria URL | **Ariadna** | Maestría técnica (Escena 3) · Reto |
-| `10:35 – 11:50` | `1:15` | **Acto IV ·** Síntesis con IA segura y replay determinista | **Ángel** | Maestría técnica (Escena 3) · Reto |
-| `11:50 – 12:45` | `0:55` | **Acto IV ·** Núcleo *headless* y cómo se compara con hoy en día | **Nicolas** | Aplicabilidad · Comparativa |
-| `12:45 – 13:55` | `1:10` | **Acto IV ·** Para qué sirve, quién lo usa y cierre `[F]` | **Farid** | Impacto visual · Story Telling · Conclusión |
-| `13:55 – 15:00` | `1:05` | **Margen / Buffer** de ritmo y preguntas del jurado | **Todos** | Manejo del tiempo (`15:00` exactos) |
+| `05:00 – 05:55` | `0:55` | **Acto II ·** 🎤 *Público elige:* Giro solar `[4]` o Poda `[5]` | **Farid** | Maestría técnica · Story Telling |
+| `05:55 – 07:00` | `1:05` | **Acto II ·** Auxinas en el Inspector, climas y ciclo diurno | **Ariadna** | Maestría técnica · Impacto visual |
+| `07:00 – 07:45` | `0:45` | **Acto III ·** 🎤 *Predicción público:* *Arrecife* y *Cueva Árida* | **Farid** | Maestría técnica (Escena 2) · Visual |
+| `07:45 – 08:35` | `0:50` | **Acto III ·** Cómo sostenemos 60 FPS (render incremental) | **Nicolas** | Reto técnico (optimización gráfica) |
+| `08:35 – 09:40` | `1:05` | **Acto III ·** Escalabilidad a 50 plantas y 1 barrido de luz | **Ángel** | Reto técnico (optimización física) |
+| `09:40 – 10:50` | `1:10` | **Acto IV ·** Reto Ecológico en vivo + Editor de Gramática | **Ariadna** | Maestría técnica (Escena 3) · Impacto visual |
+| `10:50 – 12:15` | `1:25` | **Acto IV ·** 🎤 *Público sugiere rasgo:* IA segura y determinismo | **Ángel** | Maestría técnica (Escena 3) · Reto |
+| `12:15 – 13:10` | `0:55` | **Acto IV ·** Núcleo *headless* y cómo se compara con hoy en día | **Nicolas** | Aplicabilidad · Comparativa |
+| `13:10 – 14:05` | `0:55` | **Acto IV ·** Para qué sirve, quién lo usa y cierre `[F]` | **Farid** | Impacto visual · Story Telling · Conclusión |
+| `14:05 – 15:00` | `0:55` | **Margen / Buffer** de ritmo y preguntas del jurado | **Todos** | Manejo del tiempo (`15:00` exactos) |
 
 ---
 
@@ -108,18 +108,17 @@
 
 ---
 
-#### `[05:00 – 05:45]` · Farid (Giro Solar `[4]` y Poda `[5]` en Vivo)
+#### `[05:00 – 05:55]` · Farid (🎤 Interacción 1 + Giro Solar `[4]` y Poda `[5]` en Vivo)
 - **Acción de Farid en pantalla:**
-  1. Pulsa **`4`** (`Vector`) y arrastra en diagonal en el cielo para inclinar la luz solar hacia los helechos dormantes; espera 3 segundos a que despierten.
-  2. Pulsa **`5`** (`Podar`) y corta una rama líder de uno de los árboles altos, abriendo un claro de luz.
+  1. Hace la pregunta rápida al público (5 s) y ejecuta **primero** la opción que elija la audiencia (`4` Vector solar o `5` Podar rama líder), y luego aplica la segunda para mostrar el contraste.
 - **Guión hablado:**
-  > "Con la herramienta de **Vector** (`4`) cambiamos el ángulo del sol para proyectar luz lateral bajo las copas; de inmediato los helechos superan su umbral y retoman el crecimiento.
-  > Y si tomamos la herramienta de **Poda** (`5`) y cortamos una rama dominante, la copa se abre en cascada, la luz vuelve a bajar al suelo y el árbol reacciona activando brotes nuevos."
+  > **🎤 Interacción con el público:** *"Tenemos dos formas reales de rescatar estos helechos dormantes: ¿prefieren que **inclinemos la luz del sol** o que **podemos una rama líder** de arriba?"* *(Pausa de 3–5 s; escucha al público y ejecuta su elección).*
+  > "Perfecto, hacemos eso primero: con **Vector** (`4`) inclinamos la luz lateral bajo las copas —o con **Poda** (`5`) abrimos un claro en cascada—. De inmediato los helechos superan su umbral mínimo, despiertan y el árbol reacciona activando brotes nuevos."
 - **Cue / Puente:** Farid hace clic sobre el árbol podado para abrir el **Inspector Biológico** y pulsa **`H`** para limpiar el mapa de calor.
 
 ---
 
-#### `[05:45 – 06:50]` · Ariadna (Auxinas en el Inspector, Climas y Ciclo Diurno)
+#### `[05:55 – 07:00]` · Ariadna (Auxinas en el Inspector, Climas y Ciclo Diurno)
 - **Acción de Farid en pantalla:** Con el **Inspector Biológico** abierto sobre el árbol podado, señala la línea de brotes (`activos / dormantes / auxina`). Luego va a la pestaña `Ambiente` y activa **`Lluvia fértil`** (y opcionalmente el **ciclo diurno**).
 - **Guión hablado:**
   > "El **Inspector Biológico** traduce la simulación interna a datos legibles: proporción raíz-tallo, energía acumulada y el estado de cada yema. Esos puntos violetas que aparecen son brotes **inhibidos por auxinas** —la hormona vegetal con la que el tallo principal frena a las ramas laterales—; al podar arriba, esa inhibición se rompe y el árbol rebrota por los costados.
@@ -128,20 +127,20 @@
 
 ---
 
-### Acto III — Biomas Extremos y Rendimiento a 60 FPS (`06:50 – 09:25`)
+### Acto III — Biomas Extremos y Rendimiento a 60 FPS (`07:00 – 09:40`)
 
-#### `[06:50 – 07:30]` · Farid (Escena 2: *Corriente Marina* y *Oasis Subterráneo*)
+#### `[07:00 – 07:45]` · Farid (🎤 Interacción 2 + *Corriente Marina* y *Oasis Subterráneo*)
 - **Acción de Farid en pantalla:**
-  1. Carga **`2. Corriente Marina`**: deja correr ~8 segundos mostrando al *Coral Abanico* orientándose perpendicular al flujo y al *Coral Ramificado* creciendo oblicuo.
+  1. Lanza la pregunta de predicción mientras carga **`2. Corriente Marina`**: deja correr ~8 segundos mostrando al *Coral Abanico* orientándose perpendicular al flujo y al *Coral Ramificado* creciendo oblicuo.
   2. Carga **`3. Oasis Subterráneo`**: pulsa **`H`** (capa `Nutr.`) para mostrar bolsas de nutrientes a la derecha de los cactus y cómo sus raíces se curvan hacia el abono.
 - **Guión hablado:**
-  > "En el **Arrecife de Coral**, no hay raíces ni viento: las corrientes marinas moldean el crecimiento. El *Coral Abanico* se alinea perpendicular al flujo para capturar alimento, mientras el *Coral Ramificado* se inclina corriente abajo.
-  > Y en la **Cueva Árida**, el Escáner revela bolsas subterráneas de nutrientes: las raíces del *Cactus Columnar* ejecutan **quimiotropismo**, doblándose hacia donde detectan mayor concentración química, mientras los líquenes colonizan directamente la roca."
+  > **🎤 Interacción con el público:** *"En el **Arrecife de Coral** no hay viento sino corriente marina fuerte. Antes de que crezca: ¿hacia dónde creen que se orienta un coral abanico, **a favor de la corriente** o **atravesándola**?"* *(Pausa de 3–5 s; revela la respuesta en pantalla).*
+  > "Justo así: el *Coral Abanico* se alinea **perpendicular** al flujo para maximizar captura, mientras el *Coral Ramificado* crece oblicuo. Y en la **Cueva Árida**, el Escáner revela bolsas de nutrientes: las raíces del *Cactus Columnar* ejecutan **quimiotropismo**, desviándose hacia la derecha para alcanzarlas."
 - **Cue / Puente:** Farid pulsa **`H`** para apagar el escáner y dejar ver limpio el bioma.
 
 ---
 
-#### `[07:30 – 08:20]` · Nicolas (Cómo Logramos 60 FPS Visualmente)
+#### `[07:45 – 08:35]` · Nicolas (Cómo Logramos 60 FPS Visualmente)
 - **Acción de Farid en pantalla:** Mantiene la escena corriendo fluida (puede activar brevemente clima `Tormenta de arena` o `Vendaval` para que se aprecie el movimiento).
 - **Guión hablado:**
   > "Renderizar cientos de ramas, partículas y texturas cuadro por cuadro colapsaría el navegador. Nuestro reto visual fue sostener **60 cuadros por segundo** con una estrategia de **dibujo incremental por capas**.
@@ -150,7 +149,7 @@
 
 ---
 
-#### `[08:20 – 09:25]` · Ángel (Escalabilidad a 50 Plantas y 1 Barrido de Luz)
+#### `[08:35 – 09:40]` · Ángel (Escalabilidad a 50 Plantas y 1 Barrido de Luz)
 - **Acción de Farid en pantalla:** Planta un par de semillas extra con **`1`** o realiza una poda rápida con **`5`** para mostrar fluidez inmediata sin tirones.
 - **Guión hablado:**
   > "Acotamos el mundo a un máximo seguro de **50 plantas y 1,500 módulos por individuo**. Para evitar cuellos de botella en la física, diseñamos tres optimizaciones clave:
@@ -159,32 +158,32 @@
 
 ---
 
-### Acto IV — Creación, IA Segura, Portabilidad y Para Qué Sirve (`09:25 – 13:55`)
+### Acto IV — Retos, Creación con IA, Portabilidad y Para Qué Sirve (`09:40 – 14:05`)
 
-#### `[09:25 – 10:35]` · Ariadna (Editor de Gramática y Portabilidad Binaria URL)
+#### `[09:40 – 10:50]` · Ariadna (Reto Ecológico en Vivo y Editor de Gramática)
 - **Acción de Farid en pantalla:**
-  1. Abre el **Editor de Gramática** (pestaña `Observar`), cambia el ángulo `θ` o una regla para mostrar la validación en vivo y la **vista previa SVG de 40 ciclos** actualizarse al instante; cierra el modal con `Esc`.
-  2. Pulsa **Compartir** para copiar el enlace de escena (toast de confirmación).
+  1. En la pestaña `Jugar`, pulsa el reto **`Oasis subterráneo`** (o **`Helecho bajo dosel`**): aparece la barra de objetivo guiado. Farid siembra un cactus junto a la bolsa fértil con **`1`** (y refuerza con **`3`** si hace falta) hasta que las raíces crecen y estalla el **confeti** de reto completado.
+  2. Abre el **Editor de Gramática** (pestaña `Observar`), ajusta el ángulo `θ` o una regla para mostrar la validación en vivo y la **vista previa SVG de 40 ciclos** actualizarse al instante; cierra con `Esc`.
 - **Guión hablado:**
-  > "El **Editor de Gramática** abre el motor formal al usuario: puede modificar axiomas, ángulos y profundidades con validación instantánea y una **vista previa vectorial de 40 ciclos** antes de llevar la planta al terrario.
-  > Y para compartir un ecosistema sin depender de archivos pesados, diseñamos un **códec binario propio con compresión LZ77** que empaqueta el estado inicial, las diferencias del terreno y el historial cronológico de acciones en la propia URL —o en un enlace corto en base de datos deduplicado por hash—, garantizando que cualquier persona abra exactamente el mismo mundo."
-- **Cue / Puente:** *"Esa misma validación estricta fue la base para dar el siguiente salto: integrar inteligencia artificial generativa de forma segura."*
+  > "Para convertir la simulación en una experiencia de aprendizaje activo, diseñamos **Retos Ecológicos** con objetivos verificables en tiempo real: aquí el sistema evalúa si el usuario logra guiar las raíces hacia la bolsa fértil, premiando la estrategia con retroalimentación visual inmediata.
+  > Y si quiere ir más allá de las especies nativas, el **Editor de Gramática** abre el motor formal: permite ajustar axiomas, reglas y ángulos con validación instantánea y una **vista previa vectorial de 40 ciclos** antes de sembrar —además de poder compartir cualquier terrario al instante mediante un enlace directo."
+- **Cue / Puente:** *"Esa misma validación estricta fue la base para dar el siguiente salto: dejar que una inteligencia artificial invente especies nuevas sin romper el ecosistema."*
 
 ---
 
-#### `[10:35 – 11:50]` · Ángel (Síntesis con IA Segura y Replay Determinista)
+#### `[10:50 – 12:15]` · Ángel (🎤 Interacción 3 + Laboratorio de Especies IA Seguro)
 - **Acción de Farid en pantalla:**
   1. Abre el **Laboratorio de Especies IA** (`+ IA`).
-  2. Pega el prompt preparado (`Ctrl+V`: *"Planta bioluminiscente de cuevas con ramas arqueadas y raíces profundas"*), pulsa **Generar** y planta la especie resultante con **`1`**.
+  2. Pega el prompt base (`Ctrl+V`) y le añade la palabra que sugiera el público (o usa el prompt base si no responden en 5 s), pulsa **Generar** y planta la especie resultante con **`1`**.
 - **Guión hablado:**
-  > "Cualquier usuario puede describir una planta en lenguaje natural y nuestra arquitectura consulta una cadena de modelos de lenguaje con respaldo automático y control de tasa.
-  > El gran reto técnico con la IA generativa es que puede alucinar símbolos inválidos o valores extremos que congelen la aplicación. Por eso implementamos una **doble barrera de seguridad**: filtramos la salida estrictamente al alfabeto válido de siete símbolos y aplicamos validación de esquema con acotamiento numérico en parámetros como longitud de paso y profundidad máxima. Así la especie nace sana, se registra en vivo y queda lista para **replay determinista**."
-- **Cue / Puente:** *"Pero lo más valioso de esta arquitectura es que no vive encerrada dentro de una pestaña del navegador."*
+  > **🎤 Interacción con el público:** *"Vamos a crear una especie desde cero con ustedes: díganos **un rasgo o estilo** para nuestra nueva planta —¿espinosa, colgante, bioluminiscente, gigante?— y la generamos en vivo."* *(Farid añade el rasgo al prompt y pulsa Generar).*
+  > "Mientras nuestra arquitectura consulta una cadena de modelos de lenguaje con respaldo automático y control de tasa, resolvemos el gran reto de la IA generativa: evitar que alucine símbolos inválidos o valores extremos que congelen la aplicación. Aplicamos una **doble barrera de seguridad**: filtramos la salida estrictamente al alfabeto válido de siete símbolos y acotamos cada parámetro numérico mediante validación de esquema. Así la especie que ustedes pidieron nace sana, se registra en vivo y es 100% reproducible."
+- **Cue / Puente:** *"Y lo más valioso de esta arquitectura es que no vive encerrada dentro de una pestaña del navegador."*
 
 ---
 
-#### `[11:50 – 12:45]` · Nicolas (Núcleo *Headless* y Cómo se Compara con Hoy en Día)
-- **Acción de Farid en pantalla:** Exporta un **SVG** rápido desde el HUD (o mantiene la especie IA creciendo en vivo mientras Nicolas explica el desacoplamiento).
+#### `[12:15 – 13:10]` · Nicolas (Núcleo *Headless* y Cómo se Compara con Hoy en Día)
+- **Acción de Farid en pantalla:** Exporta un **SVG** rápido desde el HUD (o mantiene la especie IA del público creciendo en vivo mientras Nicolas explica el desacoplamiento).
 - **Guión hablado:**
   > "Separamos el motor biológico del renderizado visual para crear un **núcleo *headless*** que corre en servidor o línea de comandos sin navegador. Esto permite simular crecimiento por lotes y exportar **SVGs multicapa** —separando raíces, tallos, follaje y terminales— u **hojas de *sprites* con atlas JSON** listos para motores de videojuegos.
   > Hoy en día, quienes hacen esto usan o bien motores 3D pesados que exigen hardware dedicado, o herramientas cerradas de escritorio donde las plantas son estáticas y no interactúan con un ecosistema. Nosotros unimos rigor formal, física interactiva y exportación profesional en una arquitectura web sin compilación."
@@ -192,14 +191,12 @@
 
 ---
 
-#### `[12:45 – 13:55]` · Farid (Para Qué Sirve, Aplicaciones y Cierre `[F]`)
-- **Acción de Farid en pantalla:** Pulsa **`F`** para dejar el terrario en **pantalla completa** limpio, con la especie generada por IA conviviendo con el ecosistema bajo el clima activo.
+#### `[13:10 – 14:05]` · Farid (Para Qué Sirve, Aplicaciones y Cierre `[F]`)
+- **Acción de Farid en pantalla:** Pulsa **`F`** para dejar el terrario en **pantalla completa** limpio, con la especie sugerida por el público conviviendo con el ecosistema.
 - **Guión hablado:**
-  > "Terrario Vivo sirve en tres grandes frentes. En **educación y divulgación científica**, convierte conceptos abstractos —como auxinas, quimiotropismo, competencia por luz o sistemas formales— en un laboratorio interactivo accesible desde cualquier navegador sin instalar nada.
-  > En **desarrollo de videojuegos y arte técnico**, permite prototipar flora procedural en estilo *pixel-art* o vectorial y exportar *spritesheets* listos para producción en segundos.
-  > Y en **investigación y diseño generativo**, demuestra cómo combinar reglas formales deterministas, física ambiental e inteligencia artificial segura.
-  > Empezamos con una fórmula ciega y terminamos con un ecosistema que siente, se adapta, se comparte y se exporta. Muchas gracias."
-- **Cue / Puente:** Pausa de cierre mirando al jurado para abrir el bloque de preguntas (`13:55 – 15:00`).
+  > "Terrario Vivo sirve en tres grandes frentes: en **educación y divulgación científica**, convierte conceptos abstractos —auxinas, quimiotropismo o sistemas formales— en un laboratorio interactivo sin instalar nada; en **videojuegos y arte técnico**, permite prototipar flora procedural y exportar *spritesheets* en segundos; y en **diseño generativo**, une reglas formales, física ambiental e IA segura.
+  > Empezamos con una fórmula ciega y terminamos con un ecosistema que siente, responde y creamos juntos hoy. Muchas gracias."
+- **Cue / Puente:** Pausa de cierre mirando al jurado para abrir el bloque de preguntas (`14:05 – 15:00`).
 
 ---
 
@@ -208,12 +205,12 @@
 | Criterio de Rúbrica | Dónde y cómo queda demostrado |
 | :--- | :--- |
 | **1. Definición del problema / objetivo** | **Acto I (`00:00–01:40`):** Por qué las plantas procedurales clásicas son ciegas/estáticas y cómo Open L-Systems + física 2D cierran el lazo. |
-| **2. Reto técnico** | **Actos I, III y IV:** Aislamiento por *snapshot* inmutable en 6 pasos, render incremental a 60 FPS sin aleatoriedad descontrolada, 1 barrido de luz por ciclo, compresión binaria LZ77 y sanitización estricta de IA. |
-| **3. Demostración de maestría técnica** | **Actos II, III y IV:** Escena 1 (*Competencia de Dosel*, Escáner `[H]`, latencia, `[4]` Vector, `[5]` Poda + auxinas), Escena 2 (*Arrecife* y *Cueva Árida* con quimiotropismo), Escena 3 (Editor SVG 40 ciclos + IA segura + exportación *headless*). |
+| **2. Reto técnico** | **Actos I, III y IV:** Aislamiento por *snapshot* inmutable en 6 pasos, render incremental a 60 FPS sin aleatoriedad descontrolada, 1 barrido de luz por ciclo, evaluación en vivo de retos ecológicos y sanitización estricta de IA. |
+| **3. Demostración de maestría técnica** | **Actos II, III y IV:** Escena 1 (*Competencia de Dosel*, Escáner `[H]`, latencia, `[4]` Vector, `[5]` Poda + auxinas), Escena 2 (*Arrecife* y *Cueva Árida* con quimiotropismo), Escena 3 (Reto Ecológico con confeti + Editor SVG 40 ciclos + IA segura + exportación *headless*). |
 | **4. Resultado final / Impacto visual** | Pantalla completa `[F]` al inicio y al cierre, HUD Pixel-Art, 3 biomas contrastantes, partículas acotadas, climas y ciclo diurno. |
-| **5. Story Telling** | Hilo narrativo continuo (*de la fórmula ciega al ecosistema que compite, se adapta, se comparte y trasciende la web*) con 15 micro-relevos causales sobre una única pantalla. |
-| **6. Manejo del tiempo (`15:00`)** | Exposición de **`13:55`** + **`01:05`** de margen = **`15:00` exactos**; participación equilibrada entre **3:20 y 3:45** por integrante. |
-| **Valor agregado (Conclusión)** | **Acto IV (`11:50–13:55`):** Para qué sirve, quién lo usa (docentes, estudios indie/videojuegos, divulgadores, diseño generativo) y comparativa frente a cómo se hace hoy en día. |
+| **5. Story Telling** | Hilo narrativo continuo (*de la fórmula ciega al ecosistema que compite, se adapta, se comparte y trasciende la web*) con 15 micro-relevos y **3 interacciones en vivo con el público**. |
+| **6. Manejo del tiempo (`15:00`)** | Exposición de **`14:05`** + **`00:55`** de margen = **`15:00` exactos**; participación equilibrada entre **3:20 y 3:50** por integrante. |
+| **Valor agregado (Conclusión)** | **Acto IV (`12:15–14:05`):** Para qué sirve, quién lo usa (docentes, estudios indie/videojuegos, divulgadores, diseño generativo) y comparativa frente a cómo se hace hoy en día. |
 
 ---
 
