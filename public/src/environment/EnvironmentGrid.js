@@ -1390,6 +1390,8 @@
         this._drawClouds(overlayB);
       } else if (this.biomeId === B.CORAL_REEF) {
         this._drawCurrentStreaks(surfaceY, overlayB);
+      } else if (this.biomeId === B.ARID_CAVE) {
+        this._drawCaveDrips(overlayB);
       }
       this._drawGroundFlora(overlayB);
       this._drawWeatherOverlay(surfaceY, overlayB);
@@ -2538,6 +2540,7 @@
       const ROCK = CAVE_ROCK;
       const OUTLINE = CAVE_ROCK_OUTLINE;
       const bright = new Set();   // wet tips and drops: never outlined
+      const tips = [];            // world px of each stalactite tip (for the drips)
       const cones = new Set();    // stalactite pixels (their undersides are not outlined)
       const isCone = (gx, gy) => cones.has(gy * GW + gx);
       // Underside edge of each shoulder (same silhouette as before), in px.
@@ -2585,6 +2588,7 @@
           }
           // Wet tip and, on some, a hanging water drop.
           set(cx, gy0 + lenV, [214, 196, 170]);
+          tips.push({ x: cx * P, y: (gy0 + lenV + 1) * P, seed: i * 2 + side });
           bright.add((gy0 + lenV) * GW + cx);
           if (h1 > 0.55) {
             set(cx, gy0 + lenV + 2, [186, 230, 253]);
@@ -2616,7 +2620,56 @@
         }
       }
       for (const [gx, gy] of out) set(gx, gy, OUTLINE);
+      this._stalactiteTips = tips;
       this._emitRuns(ctx, grid, GW, GH);
+    }
+
+    /**
+     * Water drops falling from about a third of the stalactite tips: each forms
+     * at the tip, falls under gravity to the sand and splashes. Deterministic
+     * per-tip cycles (4-11 s) from frameCount; tips above boulders never drip.
+     */
+    _drawCaveDrips(b = this._p5Backend()) {
+      const tips = this._stalactiteTips;
+      if (!tips || !tips.length) return;
+      const P = SKY_PX;
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      const groundY = this._surfaceRow() * this.cell;
+      const rocks = this._caveRockLayout();
+      const G = 900;                                   // px/s^2
+      const FORM = 0.7;                                // swelling at the tip
+      const SPLASH = 0.3;
+      b.noStroke();
+      for (const tip of tips) {
+        if (this._cellHash(tip.seed, 5, 301) < 0.66) continue;
+        if (rocks.some((r) => tip.x >= r.x - 4 && tip.x <= r.x + r.w + 4)) continue;
+        const period = 4 + this._cellHash(tip.seed, 6, 302) * 7;
+        const local = (t + this._cellHash(tip.seed, 7, 303) * period) % period;
+        const fall = Math.sqrt((2 * (groundY - tip.y)) / G);
+        if (local < FORM) {
+          const big = local > FORM * 0.5;
+          b.fill(96, 178, 232);
+          b.fillRect(tip.x, tip.y, P, big ? 2 * P : P);
+        } else if (local < FORM + fall) {
+          const tau = local - FORM;
+          const y = Math.floor((tip.y + 0.5 * G * tau * tau) / P) * P;
+          b.fill(96, 178, 232, 90);
+          b.fillRect(tip.x, y - 2 * P, P, 2 * P);      // faint trail
+          b.fill(96, 178, 232);
+          b.fillRect(tip.x, y, P, 3 * P);
+          b.fill(230, 246, 255);
+          b.fillRect(tip.x, y, P, P);                  // highlight on top
+        } else if (local < FORM + fall + SPLASH) {
+          const u = (local - FORM - fall) / SPLASH;     // 0 -> 1
+          const spread = (1 + Math.floor(u * 3)) * P;
+          const a = Math.round(230 * (1 - u));
+          b.fill(96, 178, 232, a);
+          b.fillRect(tip.x - spread, groundY - P - (u < 0.5 ? P : 0), P, P);
+          b.fillRect(tip.x + spread, groundY - P - (u < 0.5 ? P : 0), P, P);
+          if (u < 0.4) b.fillRect(tip.x, groundY - 2 * P, P, P);
+        }
+      }
     }
 
     /** Rock walls of the cave in the visual sky band (height E above the world). */

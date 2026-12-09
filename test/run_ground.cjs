@@ -174,6 +174,30 @@ console.log('\n[G7] Cave rocks, ceiling and walls');
   check(right.length > 50, 'the right shoulder mirrors the left one');
   check([...vault._ctx.fills].includes('rgb(186, 230, 253)'), 'some stalactites carry a water drop');
 
+  // Drips: a third of the tips drip, forming, falling and splashing over time.
+  const tips = env._stalactiteTips;
+  check(Array.isArray(tips) && tips.length > 20, `stalactite tips recorded (${tips && tips.length})`);
+  const surfaceY = env._surfaceRow() * env.cell;
+  const seen = { form: false, fall: false, splash: false };
+  let maxDrops = 0;
+  for (let f = 0; f < 60 * 12; f += 3) {
+    w.frameCount = f;
+    const ctx = fakeCtx();
+    env._drawCaveDrips(env._makeBackend(ctx));
+    const drops = ctx.rects.filter(([, , , h]) => h === 6).length;
+    maxDrops = Math.max(maxDrops, drops);
+    for (const [x, y] of ctx.rects) {
+      if (!onGrid([[x, y, 2, 2]])) seen.offgrid = true;
+      if (tips.some((tp) => tp.x === x && tp.y === y)) seen.form = true;
+      if (y > 200 && y < surfaceY - 8) seen.fall = true;
+      if (y >= surfaceY - 6 && y < surfaceY) seen.splash = true;
+    }
+  }
+  delete w.frameCount;
+  check(seen.form && seen.fall && seen.splash, `drops form, fall and splash (${JSON.stringify(seen)})`);
+  check(!seen.offgrid, 'drops stay on the PX = 2 grid');
+  check(maxDrops > 0 && maxDrops <= 6, `only a few drops at a time (max ${maxDrops} falling)`);
+
   check(env._caveWallTexture(0) === null, 'no sky band: no wall texture');
   const walls = env._caveWallTexture(150);
   check(Boolean(walls) && walls.height >= 150 && onGrid(walls._ctx.rects), 'sky-band rock walls painted on the grid');
