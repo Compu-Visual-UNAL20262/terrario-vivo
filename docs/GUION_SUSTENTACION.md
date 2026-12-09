@@ -17,8 +17,8 @@
 
 | Integrante | Rol en Demo | Intervenciones | Tiempo total | Ejes conceptuales que defiende |
 | :--- | :--- | :---: | :---: | :--- |
-| **Farid** | Piloto único + Narrador visual | 5 | **3:50** | Problema, estética Pixel-Art, interacción con público, biomas, impacto y aplicaciones |
-| **Nicolas** | Morfología, Biología & Gráficos | 4 | **3:30** | Open L-Systems, fisiología vegetal, render incremental a 60 FPS, exportación *headless* |
+| **Farid** | Piloto único + Narrador visual | 5 | **3:50** | Problema, estética *Stardew Valley*, interacción con público, biomas, impacto y aplicaciones |
+| **Nicolas** | Morfología, Biología & Comunidad | 4 | **3:30** | Open L-Systems, fisiología vegetal, render a 60 FPS, Galería Comunitaria y comparativa |
 | **Ángel** | Arquitectura & IA Segura | 3 | **3:25** | Desacoplamiento por *snapshots*, escalabilidad física, IA en vivo con el público y determinismo |
 | **Ariadna** | Experiencia, Clima & Retos | 3 | **3:20** | Flujo reactivo, auxinas, climas y ciclo diurno, Retos Ecológicos y Editor de Gramática |
 
@@ -41,7 +41,7 @@
 | `08:35 – 09:40` | `1:05` | **Acto III ·** Escalabilidad a 50 plantas y 1 barrido de luz | **Ángel** | Reto técnico (optimización física) |
 | `09:40 – 10:50` | `1:10` | **Acto IV ·** Reto Ecológico en vivo + Editor de Gramática | **Ariadna** | Maestría técnica (Escena 3) · Impacto visual |
 | `10:50 – 12:15` | `1:25` | **Acto IV ·** 🎤 *Público sugiere rasgo:* IA segura y determinismo | **Ángel** | Maestría técnica (Escena 3) · Reto |
-| `12:15 – 13:10` | `0:55` | **Acto IV ·** Núcleo *headless* y cómo se compara con hoy en día | **Nicolas** | Aplicabilidad · Comparativa |
+| `12:15 – 13:10` | `0:55` | **Acto IV ·** Galería Comunitaria en vivo y comparativa actual | **Nicolas** | Aplicabilidad · Impacto visual |
 | `13:10 – 14:05` | `0:55` | **Acto IV ·** Para qué sirve, quién lo usa y cierre `[F]` | **Farid** | Impacto visual · Story Telling · Conclusión |
 | `14:05 – 15:00` | `0:55` | **Margen / Buffer** de ritmo y preguntas del jurado | **Todos** | Manejo del tiempo (`15:00` exactos) |
 
@@ -55,7 +55,7 @@
 - **Acción de Farid en pantalla:** Navegador abierto en *Bosque Templado* con 2–3 plantas creciendo. Pulsa **`F`** para mostrar la vista limpia en pantalla completa y vuelve al HUD Pixel-Art (`F`), dejando ver el letrero colgante y la barra inferior.
 - **Guión hablado:**
   > "En computación gráfica y videojuegos, la mayoría de las plantas generadas por computadora son fórmulas ciegas: siguen una receta matemática fija sin saber si tienen sombra encima, una roca enfrente o nutrientes debajo. Si encuentran un obstáculo, simplemente lo atraviesan.
-  > **Terrario Vivo** nace para resolver ese problema: convertimos una gramática formal en un ecosistema vivo que compite por luz y suelo dentro de un simulador físico 2D en tiempo real, con una estética Pixel-Art pensada para observar cada cambio biológico."
+  > **Terrario Vivo** nace para resolver ese problema: convertimos una gramática formal en un ecosistema vivo que compite por luz y suelo en tiempo real, con una interfaz Pixel-Art inspirada visualmente en juegos como **Stardew Valley** —paneles de madera, letrero colgante e íconos artesanales— diseñada para que observar la biología sea tan disfrutable como jugar."
 - **Cue / Puente:** Farid pulsa **`1`** y planta un *Árbol de Dosel* mientras dice: *"Pero para que ese brote responda al mundo sin perder su forma natural, primero diseñamos cómo piensa una planta."*
 
 ---
@@ -182,19 +182,19 @@
 
 ---
 
-#### `[12:15 – 13:10]` · Nicolas (Núcleo *Headless* y Cómo se Compara con Hoy en Día)
-- **Acción de Farid en pantalla:** Exporta un **SVG** rápido desde el HUD (o mantiene la especie IA del público creciendo en vivo mientras Nicolas explica el desacoplamiento).
+#### `[12:15 – 13:10]` · Nicolas (Galería Comunitaria y Comparativa con Hoy en Día)
+- **Acción de Farid en pantalla:** Abre la **Galería** desde el HUD (`Publicar` / `Explorar`), publica en vivo el paisaje creado junto al público (poniéndole un título corto) y muestra brevemente la vista de **Explorar** con paisajes filtrables por bioma.
 - **Guión hablado:**
-  > "Separamos el motor biológico del renderizado visual para crear un **núcleo *headless*** que corre en servidor o línea de comandos sin navegador. Esto permite simular crecimiento por lotes y exportar **SVGs multicapa** —separando raíces, tallos, follaje y terminales— u **hojas de *sprites* con atlas JSON** listos para motores de videojuegos.
-  > Hoy en día, quienes hacen esto usan o bien motores 3D pesados que exigen hardware dedicado, o herramientas cerradas de escritorio donde las plantas son estáticas y no interactúan con un ecosistema. Nosotros unimos rigor formal, física interactiva y exportación profesional en una arquitectura web sin compilación."
-- **Cue / Puente:** *"Y eso nos lleva a la pregunta más importante: ¿quién puede aprovechar todo esto y en qué áreas?"*
+  > "Y para que todo lo que creamos aquí no se pierda al cerrar la pestaña, construimos una **Galería Comunitaria**: cualquiera puede diseñar su propio paisaje —combinando especies nativas, clima y plantas creadas con IA—, publicarlo con un clic y permitir que otras personas lo exploren, lo carguen y experimenten sobre él. Además, siempre pueden exportar su escena como imagen o vector listo para usar.
+  > Hoy en día, las herramientas para simular vegetación suelen ser software 3D pesado de escritorio o modelos estáticos donde nada interactúa. Aquí unimos rigor científico, física viva y creación comunitaria directo en el navegador."
+- **Cue / Puente:** *"Y eso nos lleva a lo más importante: ¿para qué sirve todo esto y quién lo puede usar?"*
 
 ---
 
 #### `[13:10 – 14:05]` · Farid (Para Qué Sirve, Aplicaciones y Cierre `[F]`)
-- **Acción de Farid en pantalla:** Pulsa **`F`** para dejar el terrario en **pantalla completa** limpio, con la especie sugerida por el público conviviendo con el ecosistema.
+- **Acción de Farid en pantalla:** Cierra el modal de Galería y pulsa **`F`** para dejar el terrario en **pantalla completa** limpio, con la especie sugerida por el público conviviendo con el ecosistema.
 - **Guión hablado:**
-  > "Terrario Vivo sirve en tres grandes frentes: en **educación y divulgación científica**, convierte conceptos abstractos —auxinas, quimiotropismo o sistemas formales— en un laboratorio interactivo sin instalar nada; en **videojuegos y arte técnico**, permite prototipar flora procedural y exportar *spritesheets* en segundos; y en **diseño generativo**, une reglas formales, física ambiental e IA segura.
+  > "Terrario Vivo sirve en tres grandes frentes: en **educación y divulgación científica**, convierte conceptos abstractos —auxinas, quimiotropismo o competencia por luz— en un laboratorio visual sin instalar nada; en **desarrollo de videojuegos indie y arte *pixel-art***, permite prototipar flora viva con la calidez visual de clásicos como *Stardew Valley* y exportarla al instante; y en **comunidad y diseño creativo**, invita a cualquiera a construir y compartir mundos vivos.
   > Empezamos con una fórmula ciega y terminamos con un ecosistema que siente, responde y creamos juntos hoy. Muchas gracias."
 - **Cue / Puente:** Pausa de cierre mirando al jurado para abrir el bloque de preguntas (`14:05 – 15:00`).
 
@@ -206,8 +206,8 @@
 | :--- | :--- |
 | **1. Definición del problema / objetivo** | **Acto I (`00:00–01:40`):** Por qué las plantas procedurales clásicas son ciegas/estáticas y cómo Open L-Systems + física 2D cierran el lazo. |
 | **2. Reto técnico** | **Actos I, III y IV:** Aislamiento por *snapshot* inmutable en 6 pasos, render incremental a 60 FPS sin aleatoriedad descontrolada, 1 barrido de luz por ciclo, evaluación en vivo de retos ecológicos y sanitización estricta de IA. |
-| **3. Demostración de maestría técnica** | **Actos II, III y IV:** Escena 1 (*Competencia de Dosel*, Escáner `[H]`, latencia, `[4]` Vector, `[5]` Poda + auxinas), Escena 2 (*Arrecife* y *Cueva Árida* con quimiotropismo), Escena 3 (Reto Ecológico con confeti + Editor SVG 40 ciclos + IA segura + exportación *headless*). |
-| **4. Resultado final / Impacto visual** | Pantalla completa `[F]` al inicio y al cierre, HUD Pixel-Art, 3 biomas contrastantes, partículas acotadas, climas y ciclo diurno. |
+| **3. Demostración de maestría técnica** | **Actos II, III y IV:** Escena 1 (*Competencia de Dosel*, Escáner `[H]`, latencia, `[4]` Vector, `[5]` Poda + auxinas), Escena 2 (*Arrecife* y *Cueva Árida* con quimiotropismo), Escena 3 (Reto Ecológico con confeti + Editor SVG 40 ciclos + IA segura + Galería Comunitaria). |
+| **4. Resultado final / Impacto visual** | Pantalla completa `[F]` al inicio y al cierre, HUD Pixel-Art inspirado en *Stardew Valley*, 3 biomas contrastantes, partículas acotadas, climas y ciclo diurno. |
 | **5. Story Telling** | Hilo narrativo continuo (*de la fórmula ciega al ecosistema que compite, se adapta, se comparte y trasciende la web*) con 15 micro-relevos y **3 interacciones en vivo con el público**. |
 | **6. Manejo del tiempo (`15:00`)** | Exposición de **`14:05`** + **`00:55`** de margen = **`15:00` exactos**; participación equilibrada entre **3:20 y 3:50** por integrante. |
 | **Valor agregado (Conclusión)** | **Acto IV (`12:15–14:05`):** Para qué sirve, quién lo usa (docentes, estudios indie/videojuegos, divulgadores, diseño generativo) y comparativa frente a cómo se hace hoy en día. |
@@ -229,6 +229,6 @@
 
 | Escenario | Qué hacer exactamente | Qué se protege |
 | :--- | :--- | :--- |
-| **Van `-60 s` atrasados al minuto 09:25** | En Acto IV, **Ariadna** muestra la vista previa del Editor de Gramática sin plantar la especie manual, y **Nicolas** resume la exportación *headless* en 30 s sin exportar archivo en vivo. | Se mantienen todos los criterios y la conclusión completa. |
+| **Van `-60 s` atrasados al minuto 09:40** | En Acto IV, **Ariadna** muestra la vista previa del Editor de Gramática sin plantar la especie manual, y **Nicolas** muestra la pestaña **Explorar** de la Galería en 30 s sin publicar un paisaje nuevo en vivo. | Se mantienen todos los criterios y la conclusión completa. |
 | **Van `-90 s` atrasados al minuto 06:50** | En Acto III, **Farid** muestra solo *Arrecife* **o** *Cueva Árida* (ahorrando 35 s), y se acorta el cierre visual de **Farid** a 45 s manteniendo los 3 campos de aplicación. | Se llega al cierre antes del minuto `14:15` sin sacrificar IA ni conclusión. |
 | **Falla el Wi-Fi o la API de IA** | Si corren localmente con `npm run dev:ai-mock`, la IA sintetiza especies offline sin internet. Si falla la red en vivo, Farid cambia a la **Pestaña 2 (`#scene=`)** y **Ángel** explica la validación de esquema y el *replay* determinista sobre la especie ya cargada. | Cero bloqueo en vivo y demostración real de portabilidad offline. |
