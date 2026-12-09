@@ -16,9 +16,9 @@
    - Executes each species' authentic `axiom` and `rules` over `{F, X, +, -, [, ], &}` with a deterministic per-plant PRNG seeded via resettable per-engine counters.
    - Models dual shoot/root morphogenesis fed by a shared energy reserve (`[0, 1.6]`), continuous pumping across consolidated `plant.rootNodes`, photosynthetic gain on sunlit shoots, **auxin apical dominance** (`INHIBITED` lateral buds released when leaders stall or are pruned), **Crown Shyness** away from neighboring crowns, **foliar senescence & decomposition** returning litter nutrients to substrate, and **cascade pruning / whole-plant uproot** (`pruneBranch`, `pruneAt`, `uprootPlant`).
    - Differential tropisms preserve wide natural crowns while steering smoothly under tilted sunlight (`VECTOR`) or lateral shadows; shaded apices transition reversibly between `DORMANT` and `ACTIVE`.
-2. **`PX = 2` Virtual-Grid Botanical Rendering & 3 Contrasting Biomes (`TurtleRenderer`, `EnvironmentGrid`, `Ecosystems`):**
-   - **Temperate Forest (`FOREST`)**, **Coral Reef (`CORAL_REEF`)**, and **Arid Cave (`ARID_CAVE`)** render via stepped gradients, parallax horizon/cave/reef silhouettes, deterministic `_cellHash` substrate details, upward sky extension (`skyExtra`) on tall screens, and procedural weather overlays (`normal`, `rain`, `drought`, `marine`).
-   - Renders 6 calibrated native species plus dynamic `custom_*` species onto a `1440×600` (`720×300` virtual pixel) `plantLayer` buffer with `12 px` horizontal pixel-band wind sway (`drawAll`), compiled leaf/flower/fruit stamps (`_spriteCache`), `4–5` pairs of fern pinnae, 3-ribbed spiny saguaros, reticulated coral fans, and translucent roots.
+2. **`PX = 2` Virtual-Grid Botanical Rendering, Ambient Fauna & 3 Contrasting Biomes (`TurtleRenderer`, `EnvironmentGrid`, `FaunaSystem`, `Ecosystems`):**
+   - **Temperate Forest (`FOREST`)**, **Coral Reef (`CORAL_REEF`)**, and **Arid Cave (`ARID_CAVE`)** render via stepped gradients, parallax far scenery silhouettes, deterministic `_cellHash` substrate details, animated living overlays (stalactite water drops, sand trickle, reef/forest ambient life), upward sky extension (`skyExtra`) on tall screens, and procedural weather overlays (`normal`, `rain`, `drought`, `marine`).
+   - Renders 6 calibrated native species plus dynamic `custom_*` species onto a `1440×600` (`720×300` virtual pixel) `plantLayer` buffer with `12 px` horizontal pixel-band wind sway (`drawAll`), compiled leaf/flower/fruit stamps (`_spriteCache`), `4–5` pairs of fern pinnae, 3-ribbed spiny saguaros, reticulated coral fans, and translucent roots, complemented by decorative day/night pixel-art fauna (`FaunaSystem`).
 3. **Cellular Environmental Physics, Brushes & Ecological Scanner (`EnvironmentGrid`, `BrushTool`, `UIManager`, `sketch.js`):**
    - `144 × 60` (`CELL_SIZE = 10 px`) double-buffered von Neumann diffusion grid supporting substrate regeneration, directional solar ray-marching + **understory diffuse skylight** (`CONFIG.UNDERSTORY_LIGHT`), optional `2°`-quantized diurnal cycling, wind/current flow fields, 5 brushes (`SEED`, `OBSTACLE` with Shift/right-click eraser & rock impact, `FERTILIZER`, `VECTOR`, `PRUNE`), and **Ecological Scanner `[H]`** (`Todo` / `Luz` / `Nutr.` filters, legend, floating cursor probe).
    - **Pixel-Art HUD (v2):** Hanging biome sign & rope-hung **3-tab panel** (`Ambiente`, `Observar`, `Jugar`), sliding **Seed Drawer** with custom AI trigger, **Plant Biological Inspector** + uproot action, **Climate Presets**, **Live Grammar Editor** (`GrammarEditor.js` + `GrammarValidator.js` with 40-tick inline SVG preview), **3 Guided Ecological Challenges**, **3 Curated Experiments**, PNG/SVG/JSON export, `[F]` fullscreen, and touch/mobile ergonomics.
@@ -35,12 +35,12 @@
 ```mermaid
 flowchart LR
     subgraph Browser["Browser Client (Zero-Build — public/)"]
-        HTML["index.html<br/>17 deferred scripts"]
+        HTML["index.html<br/>18 deferred scripts"]
         SK["sketch.js<br/>Composition Root, Pixel HUD & p5 Loop"]
         SIM["SimulationEngine<br/>6-Step Tick, Senescence & Replay"]
         ENV["EnvironmentGrid & BrushTool<br/>144x60 Physics, Scanner & Brushes"]
         LS["LSystemEngine · SegmentStyle · SvgExport<br/>GrammarValidator · TurtleRenderer"]
-        UI["AppState · UIManager · GrammarEditor<br/>3-Tab HUD, Probe & Codecs"]
+        UI["AppState · UIManager · GrammarEditor · FaunaSystem<br/>3-Tab HUD, Probe, Fauna & Codecs"]
         API_CL["ApiClient<br/>Health Probe & Graceful Fallback"]
 
         HTML --> SK
@@ -123,7 +123,7 @@ node cli/terrario.mjs sheet --species forest_canopy --frames 1,5,15,40,80 --out 
 | `npm run dev:ai-mock` | `LOCAL_AI_MOCK=1 node scripts/dev-server.mjs` | Local server with offline mock species synthesizer when API keys are unset. |
 | `npm run dev:static` | `python3 -m http.server 8000 --directory public` | Pure static frontend on port `8000` without backend. |
 | `npm run dev:vercel` | `vercel dev --listen 3000` | Optional Vercel CLI local runtime on port `3000`. |
-| `npm test` | Sequentially executes all `17` test suites | Full headless suite across core simulation, API, AI, redesign, headless SDK/exports/CLI, renderer, and benchmarks. |
+| `npm test` | Sequentially executes all `20` test suites | Full headless suite across core simulation, API, AI, redesign, headless SDK/exports/CLI, renderer, fauna/sky/ground, and benchmarks. |
 | `npm run deploy` | `vercel --prod` | Deploys production build to Vercel. |
 
 ---
@@ -146,13 +146,13 @@ Copy [`.env.example`](./.env.example) to `.env.local` (or `.env`) for local exec
 
 ## ✅ Automated Verification Suite
 
-Validate syntax across every JavaScript source file (browser, API, core SDK, CLI, server, and tests) and run the full **17-script** `npm test` suite:
+Validate syntax across every JavaScript source file (browser, API, core SDK, CLI, server, and tests) and run the full **20-script** `npm test` suite:
 
 ```bash
 for f in $(find public/src public/sketch.js api core cli scripts test -name '*.js' -o -name '*.mjs' -o -name '*.cjs'); do node --check "$f" || exit 1; done && npm test
 ```
 
-> Note: [`deploy-vercel.yml`](./.github/workflows/deploy-vercel.yml) executes the initial 4 fast suites (`run.cjs`, `run2.cjs`, `run_api.cjs`, `run_ai.cjs`) on push to `main` prior to Vercel deployment; run `npm test` locally for complete coverage across all `17` scripts.
+> Note: [`deploy-vercel.yml`](./.github/workflows/deploy-vercel.yml) executes the initial 4 fast suites (`run.cjs`, `run2.cjs`, `run_api.cjs`, `run_ai.cjs`) on push to `main` prior to Vercel deployment; run `npm test` locally for complete coverage across all `20` scripts.
 
 | Suite Script | Scope Verified |
 | :--- | :--- |
@@ -172,6 +172,9 @@ for f in $(find public/src public/sketch.js api core cli scripts test -name '*.j
 | `node test/run_grammar_editor.cjs` | [`GrammarValidator.js`](./public/src/lsystem/GrammarValidator.js) parity with backend Zod limits + [`GrammarEditor.js`](./public/src/ui/GrammarEditor.js) modal validation, 40-tick inline SVG preview, export actions. |
 | `node test/run_cli.cjs` | [`cli/terrario.mjs`](./cli/terrario.mjs) end-to-end subcommands (`species`, `grow`, `sheet`, `version`), SVG/JSON/PNG artifact generation & error exit codes. |
 | `node test/run_pixel_renderer.cjs` | [`TurtleRenderer.js`](./public/src/lsystem/TurtleRenderer.js) `PX = 2` virtual-grid fidelity, sprite cache reuse, band wind sway, bud markers, and rebuild timing gate (`[P4]`). |
+| `node test/run_fauna.cjs` | [`FaunaSystem.js`](./public/src/ui/FaunaSystem.js) biome/schedule species selection, day/night transitions (bats, fireflies, moths, seahorses, jellyfish), and `PX = 2` rendering. |
+| `node test/run_sky.cjs` | [`EnvironmentGrid.js`](./public/src/environment/EnvironmentGrid.js) day/twilight/night sky bands, nocturnal clouds, and `skyExtra` rendering. |
+| `node test/run_ground.cjs` | [`EnvironmentGrid.js`](./public/src/environment/EnvironmentGrid.js) far scenery, terrain cache fallback/invalidation, cave stalactite drops/sand trickle, forest/reef animated overlays. |
 | `node --expose-gc test/benchmark_angel.cjs` | Solar azimuth API, `2°`-quantized diurnal cycle, wind & `readCanopyDensity`, `pruneAt`, rock eraser, pointer mapping, `50`-plant tick performance gate (`[A7]`), heap delta, gallery paging. |
 
 ---

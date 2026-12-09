@@ -20,6 +20,8 @@ All biome and species presets follow the **Golden Rule**: they are **pure JSON d
 
 Active **climate profiles** (`normal`, `rain`, `drought`, `marine`) modulate substrate replenishment rates (`rain`: soil `1.6x`, sand `1.5x`, water `1.1x`; `drought`: soil `0.45x`, sand `0.35x`; `marine`: water `1.35x`, soil `1.1x`), wind vectors, and procedural sky/rain/heat-shimmer overlays.
 
+> **Living Scenery & Ambient Fauna (`EnvironmentGrid.js` + `FaunaSystem.js`):** Each biome renders animated `PX = 2` environmental overlays (stalactite water drops, sand trickle, and swaying roots in `ARID_CAVE`; far scenery and animated life in `FOREST` and `CORAL_REEF`) alongside purely decorative day/night pixel-art fauna (butterflies, fireflies, ladybugs, night moths, seahorses, bioluminescent jellyfish, crabs, and cave bats) that react to planting/pruning clicks without mutating simulation state.
+
 ### 1.2 Native Species Parameters (`public/src/lsystem/Ecosystems.js`)
 
 | Parameter | `forest_pioneer` | `forest_canopy` | `coral_fan` | `coral_branch` | `arid_cactus` | `arid_lichen` |

@@ -1,6 +1,6 @@
 # 🎬 Guión de Sustentación — Terrario Vivo (`15:00` exactos)
 
-> **Enfoque:** Presentación en vivo de **15:00 minutos** (`14:05` exposición + `00:55` margen/preguntas) sobre **una única pantalla compartida por Farid**, incluyendo **3 micro-interacciones en vivo con el público**.  
+> **Enfoque:** Presentación en vivo de **15:00 minutos** (`14:05` exposición + `00:55` margen/preguntas) sobre **una única pantalla compartida por Farid**, incluyendo **4 micro-interacciones en vivo con el público**.  
 > **Regla clave:** No se muestra código ni se citan archivos internos. El discurso explica **qué se ve en pantalla, qué conceptos científicos/técnicos se aplicaron, cómo se resolvió cada reto y por qué se tomó esa decisión**, cerrando con **para qué sirve, quién lo usa hoy y qué aporta Terrario Vivo**.
 
 ---
@@ -10,7 +10,7 @@
 ### Reglas de sincronización voz–pantalla
 1. **Regla del 1–2–3 (Cero silencios):** Farid **nunca** navega en silencio ni espera a terminar un clic para que empiece el siguiente hablante. Apenas escucha el *cue* del compañero saliente, pulsa el atajo (`1–5`, `H`, `F`, `Space`) en `< 1` segundo mientras el nuevo hablante arranca su frase.
 2. **Prohibido dirigir a Farid en voz alta:** Nunca decir *"Farid, dale clic arriba a la izquierda..."* ni usar frases robóticas (*"a continuación mi compañero..."*). El hablante describe el **fenómeno visual** que ya está ocurriendo en pantalla.
-3. **Teclado como metrónomo:** Farid opera casi toda la demo con la mano izquierda en **`1–5`**, **`H`**, **`Space`**, **`F`**, **`R`** y la derecha en el mouse. Los clics en el HUD se reservan solo para cambiar pestañas (`Ambiente` / `Observar` / `Jugar`), cargar los 3 experimentos curados y abrir los modales (`Editor de Gramática` e `IA`).
+3. **Teclado como metrónomo:** Farid opera casi toda la demo con la mano izquierda en **`1–5`**, **`G` / `6`**, **`H`**, **`Space`**, **`F`**, **`R`** y la derecha en el mouse. Los clics en el HUD se reservan para cambiar pestañas (`Ambiente` / `Observar` / `Jugar`), cargar los 3 experimentos curados y abrir los modales (`Editor de Gramática` e `IA`).
 4. **Prompt de IA en portapapeles:** Para el Acto IV, Farid ya tiene el prompt copiado (`Ctrl+V`) para pegarlo al instante sin perder tiempo frente al jurado.
 
 ### Balance de participación (Exposición: `14:05` + Margen: `00:55` = `15:00`)
@@ -41,7 +41,7 @@
 | `08:35 – 09:40` | `1:05` | **Acto III ·** Escalabilidad a 50 plantas y 1 barrido de luz | **Ángel** | Reto técnico (optimización física) |
 | `09:40 – 10:50` | `1:10` | **Acto IV ·** Reto Ecológico en vivo + Editor de Gramática | **Ariadna** | Maestría técnica (Escena 3) · Impacto visual |
 | `10:50 – 12:15` | `1:25` | **Acto IV ·** 🎤 *Público sugiere rasgo:* IA segura y determinismo | **Ángel** | Maestría técnica (Escena 3) · Reto |
-| `12:15 – 13:10` | `0:55` | **Acto IV ·** Galería Comunitaria en vivo y comparativa actual | **Nicolas** | Aplicabilidad · Impacto visual |
+| `12:15 – 13:10` | `0:55` | **Acto IV ·** 🎤 *Público participa:* Galería `[G]` prioritaria y comparativa | **Nicolas** | Aplicabilidad · Impacto visual · Story Telling |
 | `13:10 – 14:05` | `0:55` | **Acto IV ·** Para qué sirve, quién lo usa y cierre `[F]` | **Farid** | Impacto visual · Story Telling · Conclusión |
 | `14:05 – 15:00` | `0:55` | **Margen / Buffer** de ritmo y preguntas del jurado | **Todos** | Manejo del tiempo (`15:00` exactos) |
 
@@ -55,7 +55,7 @@
 - **Acción de Farid en pantalla:** Navegador abierto en *Bosque Templado* con 2–3 plantas creciendo. Pulsa **`F`** para mostrar la vista limpia en pantalla completa y vuelve al HUD Pixel-Art (`F`), dejando ver el letrero colgante y la barra inferior.
 - **Guión hablado:**
   > "En computación gráfica y videojuegos, la mayoría de las plantas generadas por computadora son fórmulas ciegas: siguen una receta matemática fija sin saber si tienen sombra encima, una roca enfrente o nutrientes debajo. Si encuentran un obstáculo, simplemente lo atraviesan.
-  > **Terrario Vivo** nace para resolver ese problema: convertimos una gramática formal en un ecosistema vivo que compite por luz y suelo en tiempo real, con una interfaz Pixel-Art inspirada visualmente en juegos como **Stardew Valley** —paneles de madera, letrero colgante e íconos artesanales— diseñada para que observar la biología sea tan disfrutable como jugar."
+  > **Terrario Vivo** nace para resolver ese problema: convertimos una gramática formal en un ecosistema vivo que compite por luz y suelo en tiempo real, con una interfaz Pixel-Art inspirada visualmente en juegos como **Stardew Valley** —paneles de madera, letrero colgante y un acceso prioritario a nuestra **Galería** (`G`)— para que observar, crear y compartir biología sea tan disfrutable como jugar."
 - **Cue / Puente:** Farid pulsa **`1`** y planta un *Árbol de Dosel* mientras dice: *"Pero para que ese brote responda al mundo sin perder su forma natural, primero diseñamos cómo piensa una planta."*
 
 ---
@@ -82,7 +82,7 @@
 - **Acción de Farid en pantalla:** Cambia brevemente entre las pestañas `Ambiente` / `Observar` / `Jugar` del panel colgante y aplica un toque de abono con **`3`** para disparar partículas de feedback.
 - **Guión hablado:**
   > "...separamos completamente el estado de la interfaz mediante un patrón **reactivo de publicación-suscripción**. Cuando el usuario cambia un parámetro o pausa el tiempo, solo se actualiza lo necesario sin reconstruir los controles.
-  > Para dar vida al entorno —lluvia, polen, hojas que caen y **fauna pixel-art** como mariposas que buscan hojas para posarse— diseñamos capas visuales estrictamente acotadas (máximo 300 partículas) para que la riqueza visual nunca degrade el rendimiento."
+  > Para dar vida al entorno —lluvia, polen, hojas que caen y **fauna pixel-art** como mariposas y mariquitas que buscan hojas para posarse— diseñamos capas visuales estrictamente acotadas (máximo 300 partículas) para que la riqueza visual nunca degrade el rendimiento."
 - **Cue / Puente:** *"Pongamos a prueba todo este diseño frente a una crisis ecológica real: la lucha por la luz."*
 
 ---
@@ -122,7 +122,7 @@
 - **Acción de Farid en pantalla:** Con el **Inspector Biológico** abierto sobre el árbol podado, señala la línea de brotes (`activos / dormantes / auxina`). Luego va a la pestaña `Ambiente` y activa **`Lluvia fértil`** (y opcionalmente el **ciclo diurno**).
 - **Guión hablado:**
   > "El **Inspector Biológico** traduce la simulación interna a datos legibles: proporción raíz-tallo, energía acumulada y el estado de cada yema. Esos puntos violetas que aparecen son brotes **inhibidos por auxinas** —la hormona vegetal con la que el tallo principal frena a las ramas laterales—; al podar arriba, esa inhibición se rompe y el árbol rebrota por los costados.
-  > Desde `Ambiente` también podemos someter el ecosistema a **presets climáticos** como *Lluvia fértil* o activar el **ciclo diurno**: noten cómo la fauna responde a la jornada —si llueve o cae la noche, las **mariposas** se retiran y emergen las **luciérnagas** entre el suelo, y si sembramos o podámos cerca, se espantan y huyen."
+  > Desde `Ambiente` también podemos someter el ecosistema a **presets climáticos** como *Lluvia fértil* o activar el **ciclo diurno**: noten cómo la fauna responde a la jornada —si llueve o cae la noche, las **mariposas y mariquitas** se retiran y emergen **luciérnagas y polillas** nocturnas, y si sembramos o podámos cerca, se espantan y huyen."
 - **Cue / Puente:** *"Pero un bosque templado es solo un escenario. ¿Qué ocurre cuando cambiamos por completo las leyes físicas del medio?"*
 
 ---
@@ -135,7 +135,7 @@
   2. Carga **`3. Oasis Subterráneo`**: pulsa **`H`** (capa `Nutr.`) para mostrar bolsas de nutrientes a la derecha de los cactus y cómo sus raíces se curvan hacia el abono.
 - **Guión hablado:**
   > **🎤 Interacción con el público:** *"En el **Arrecife de Coral** no hay viento sino corriente marina fuerte. Antes de que crezca: ¿hacia dónde creen que se orienta un coral abanico, **a favor de la corriente** o **atravesándola**?"* *(Pausa de 3–5 s; revela la respuesta en pantalla).*
-  > "Justo así: el *Coral Abanico* se alinea **perpendicular** al flujo para maximizar captura, mientras abajo **cangrejos** caminan de lado refugiándose entre rocas y corales. Y en la **Cueva Árida**, el Escáner revela bolsas de nutrientes hacia donde las raíces del *Cactus* hacen **quimiotropismo**, acompañados de **escarabajos** en el suelo y **abejorros** buscando sus flores."
+  > "Justo así: el *Coral Abanico* se alinea **perpendicular** al flujo para maximizar captura, mientras nadan **peces tropicales y caballitos de mar** entre los corales, **cangrejos** en el fondo y **medusas bioluminiscentes** si cae la noche. Y en la **Cueva Árida** —con gotas cayendo de las estalactitas— las raíces del *Cactus* hacen **quimiotropismo** acompañadas de **escarabajos, abejorros y murciélagos nocturnos**."
 - **Cue / Puente:** Farid pulsa **`H`** para apagar el escáner y dejar ver limpio el bioma.
 
 ---
@@ -152,8 +152,8 @@
 #### `[08:35 – 09:40]` · Ángel (Escalabilidad a 50 Plantas y 1 Barrido de Luz)
 - **Acción de Farid en pantalla:** Planta un par de semillas extra con **`1`** o realiza una poda rápida con **`5`** para mostrar fluidez inmediata sin tirones.
 - **Guión hablado:**
-  > "Acotamos el mundo a un máximo seguro de **50 plantas y 1,500 módulos por individuo**. Al sumar animalitos que buscan hojas, flores o refugios, el peligro era multiplicar el costo por cuadro buscando objetivos en toda la escena.
-  > Para evitar cuellos de botella, la fauna opera en modo **solo-lectura** sin tocar la física, con límites estrictos por especie, y refrescando sus objetivos y población por intervalos (cada medio segundo) en lugar de cada frame. A eso sumamos difusión de nutrientes en **doble buffer**, **un único barrido de luz por ciclo** y poda topológica en una sola pasada."
+  > "Acotamos el mundo a un máximo seguro de **50 plantas y 1,500 módulos por individuo**. Al sumar **13 especies de fauna** —peces, medusas, murciélagos, cangrejos o insectos que buscan hojas, flores o refugios según el clima y la hora—, el peligro era multiplicar el costo por cuadro buscando objetivos en toda la escena.
+  > Para evitar cuellos de botella, toda la fauna opera en modo **solo-lectura** sin tocar la física, con límites estrictos por especie, y refrescando sus objetivos y población por intervalos (cada medio segundo) en lugar de cada frame. A eso sumamos difusión de nutrientes en **doble buffer**, **un único barrido de luz por ciclo** y poda topológica en una sola pasada."
 - **Cue / Puente:** *"Hasta aquí vimos especies diseñadas por nosotros. ¿Qué pasa si el usuario quiere crear su propia biología desde cero?"*
 
 ---
@@ -182,11 +182,12 @@
 
 ---
 
-#### `[12:15 – 13:10]` · Nicolas (Galería Comunitaria y Comparativa con Hoy en Día)
-- **Acción de Farid en pantalla:** Abre la **Galería** desde el HUD (`Publicar` / `Explorar`), publica en vivo el paisaje creado junto al público (poniéndole un título corto) y muestra brevemente la vista de **Explorar** con paisajes filtrables por bioma.
+#### `[12:15 – 13:10]` · Nicolas (🎤 Interacción 4: Galería `[G]` Prioritaria y Comparativa Actual)
+- **Acción de Farid en pantalla:** Pulsa **`G`** (o **`6`**) para abrir la **Galería** desde su acceso principal en el HUD, pide al público un nombre corto para bautizar el terrario que acaban de crear con la especie IA, lo publica/guarda en vivo y muestra la vista **Explorar** filtrable por bioma.
 - **Guión hablado:**
-  > "Y para que todo lo que creamos aquí no se pierda al cerrar la pestaña, construimos una **Galería Comunitaria**: cualquiera puede diseñar su propio paisaje —combinando especies nativas, clima y plantas creadas con IA—, publicarlo con un clic y permitir que otras personas lo exploren, lo carguen y experimenten sobre él. Además, siempre pueden exportar su escena como imagen o vector listo para usar.
-  > Hoy en día, las herramientas para simular vegetación suelen ser software 3D pesado de escritorio o modelos estáticos donde nada interactúa. Aquí unimos rigor científico, física viva y creación comunitaria directo en el navegador."
+  > **🎤 Interacción con el público:** *"Como le dimos prioridad central a la **Galería** (`G`), queremos que el paisaje que creamos juntos quede guardado: ¿qué nombre le ponemos a este terrario?"* *(Farid escribe el nombre que diga el público y lo publica en vivo).*
+  > "Aquí cualquiera puede diseñar su propio paisaje, publicarlo con un clic y permitir que otros espectadores lo exploren, lo carguen en su pantalla o lo usen como punto de partida —e incluso exportarlo como imagen o vector.
+  > Hoy en día, las herramientas para simular vegetación suelen ser software 3D pesado de escritorio o modelos estáticos aislados. Aquí unimos rigor científico, fauna y física viva, y una comunidad abierta directo en el navegador."
 - **Cue / Puente:** *"Y eso nos lleva a lo más importante: ¿para qué sirve todo esto y quién lo puede usar?"*
 
 ---
@@ -207,8 +208,8 @@
 | **1. Definición del problema / objetivo** | **Acto I (`00:00–01:40`):** Por qué las plantas procedurales clásicas son ciegas/estáticas y cómo Open L-Systems + física 2D cierran el lazo. |
 | **2. Reto técnico** | **Actos I, III y IV:** Aislamiento por *snapshot* inmutable en 6 pasos, render incremental a 60 FPS, fauna en modo solo-lectura con refresco por intervalos, 1 barrido de luz por ciclo, evaluación en vivo de retos y sanitización estricta de IA. |
 | **3. Demostración de maestría técnica** | **Actos II, III y IV:** Escena 1 (*Competencia de Dosel*, Escáner `[H]`, latencia, `[4]` Vector, `[5]` Poda + auxinas), Escena 2 (*Arrecife* con cangrejos y *Cueva Árida* con quimiotropismo, escarabajos y abejorros), Escena 3 (Reto Ecológico con confeti + Editor SVG 40 ciclos + IA segura + Galería Comunitaria). |
-| **4. Resultado final / Impacto visual** | Pantalla completa `[F]` al inicio y al cierre, HUD Pixel-Art inspirado en *Stardew Valley*, 3 biomas contrastantes, fauna interactiva por jornada/clima (mariposas, luciérnagas, cangrejos, escarabajos, abejorros), partículas acotadas y ciclo diurno. |
-| **5. Story Telling** | Hilo narrativo continuo (*de la fórmula ciega al ecosistema que compite, se adapta, se comparte y trasciende la web*) con 15 micro-relevos y **3 interacciones en vivo con el público**. |
+| **4. Resultado final / Impacto visual** | Pantalla completa `[F]` al inicio y al cierre, HUD Pixel-Art inspirado en *Stardew Valley* con **Galería `[G]` prioritaria**, 3 biomas con fondos vivos, **13 especies de fauna** por jornada/clima, partículas acotadas y ciclo diurno. |
+| **5. Story Telling** | Hilo narrativo continuo (*de la fórmula ciega al ecosistema que compite, se adapta, se comparte y trasciende la web*) con 15 micro-relevos y **4 interacciones en vivo con el público**. |
 | **6. Manejo del tiempo (`15:00`)** | Exposición de **`14:05`** + **`00:55`** de margen = **`15:00` exactos**; participación equilibrada entre **3:20 y 3:50** por integrante. |
 | **Valor agregado (Conclusión)** | **Acto IV (`12:15–14:05`):** Para qué sirve, quién lo usa (docentes, estudios indie/videojuegos, divulgadores, diseño generativo) y comparativa frente a cómo se hace hoy en día. |
 
