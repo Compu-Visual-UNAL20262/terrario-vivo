@@ -1,5 +1,6 @@
 // @owner Farid
-// FaunaSystem — ambient pixel-art fauna (butterflies, fireflies, bumblebees...).
+// FaunaSystem — ambient pixel-art fauna (butterflies, fireflies, bumblebees,
+// crabs, beetles...).
 // Classic script: exposes `window.FaunaSystem`.
 //
 // Purely decorative: it reads the simulation (biome, plants, wind, climate,
@@ -7,11 +8,13 @@
 // Each species is data — char-map frames (1 char = 1 virtual pixel), palettes,
 // biome, schedule — plus one reusable behaviour:
 //   'flutter'  flies between targets (plant tips) and perches on them;
-//   'glow'     wanders slowly near the ground with a pulsing light.
+//   'glow'     wanders slowly near the ground with a pulsing light;
+//   'crawl'    walks along the ground and over rocks, pauses, shelters by rocks.
 // Sprites are drawn on the same PX = 2 virtual grid as the plants.
 //
 // Contract (called from sketch.js):
-//   update(dt, world)  world = { biomeId, plants, climate, windX, windY, isNight, surfaceY }
+//   update(dt, world)  world = { biomeId, plants, climate, windX, windY, isNight,
+//                               surfaceY, groundAt(x) -> y of the walkable top (rocks included) }
 //   draw()             inside the world transform, after the particles
 //   scareAt(x, y)      creatures near a planting / pruning click fly off
 //   reset()
@@ -95,6 +98,50 @@
       speed: 14,
       bandAboveGround: [12, 210], // px above the surface where they drift
       pulseS: [2.2, 3.6]
+    },
+
+    crab: {
+      biome: 'CORAL_REEF',
+      schedule: 'any',
+      behaviour: 'crawl',
+      palettes: [
+        { O: '#450a0a', C: '#ef4444', H: '#fca5a5', E: '#0b0b0b' }, // red reef crab
+        { O: '#431407', C: '#f97316', H: '#fed7aa', E: '#0b0b0b' }  // orange sand crab
+      ],
+      // claws up, legs alternate (11x6); crabs walk sideways, no turning
+      frames: [
+        ['OO.......OO', 'OCO.E.E.OCO', '.OCOOOOOCO.', '..OCHCCCO..', '.O.OOOOO.O.', 'O..O...O..O'],
+        ['OO.......OO', 'OCO.E.E.OCO', '.OCOOOOOCO.', '..OCHCCCO..', 'O..OOOOO..O', '.O.O...O.O.']
+      ],
+      faceVelocity: false,
+      count: 3,
+      speed: 26, stepS: 0.12,
+      roam: 320,                 // max px per walk
+      pauseS: [0.8, 2.6],
+      shelterS: [3.0, 6.0],      // longer rest next to a rock
+      shelterChance: 0.35
+    },
+
+    beetle: {
+      biome: 'ARID_CAVE',
+      schedule: 'any',
+      behaviour: 'crawl',
+      palettes: [
+        { O: '#0f172a', S: '#0e7490', H: '#67e8f9', A: '#0f172a', L: '#0f172a' }, // jewel beetle
+        { O: '#1c0f0a', S: '#9a3412', H: '#fdba74', A: '#1c0f0a', L: '#1c0f0a' }  // copper beetle
+      ],
+      // facing right, legs alternate (11x6)
+      frames: [
+        ['....OOOO..A', '..OOSHSSOA.', '.OSSSHSSOOO', '.OSSSSSSOOO', '..OOOOOOO..', '..L.L.L....'],
+        ['....OOOO.A.', '..OOSHSSOA.', '.OSSSHSSOOO', '.OSSSSSSOOO', '..OOOOOOO..', '...L.L.L...']
+      ],
+      faceVelocity: true,
+      count: 3,
+      speed: 16, stepS: 0.14,
+      roam: 220,
+      pauseS: [0.6, 2.0],
+      shelterS: [2.0, 4.5],      // basking on top of a rock
+      shelterChance: 0.4
     }
   };
 
@@ -156,9 +203,10 @@
       let keep = 0;
       for (let i = 0; i < this.creatures.length; i++) {
         const c = this.creatures[i];
-        const alive = c.sp.behaviour === 'glow'
-          ? this._updateGlow(c, dt, world)
-          : this._updateFlutter(c, dt);
+        const b = c.sp.behaviour;
+        const alive = b === 'glow' ? this._updateGlow(c, dt, world)
+          : b === 'crawl' ? this._updateCrawl(c, dt, world)
+            : this._updateFlutter(c, dt);
         if (alive) this.creatures[keep++] = c;
       }
       this.creatures.length = keep;
@@ -196,6 +244,15 @@
           for (let k = 0; k < Math.min(2, missing); k++) this._spawnGlow(id, world);
           continue;
         }
+        if (sp.behaviour === 'crawl') {
+          const have = this._count(id);
+          if (have === 0) {
+            for (let k = 0; k < sp.count; k++) this._spawnCrawl(id, world, true);
+          } else if (have < sp.count && Math.random() < 0.3) {
+            this._spawnCrawl(id, world, false);
+          }
+          continue;
+        }
         const targets = this._targets[id] || [];
         const max = targets.length > 0 ? sp.maxWithTargets : sp.maxWithout;
         const have = this._count(id);
@@ -211,7 +268,12 @@
       const H = CONFIG.CANVAS_HEIGHT;
       for (const id of Object.keys(SPECIES)) {
         const sp = SPECIES[id];
-        if (sp.behaviour !== 'flutter' || CONFIG.BIOMES[sp.biome] !== world.biomeId) continue;
+        if (CONFIG.BIOMES[sp.biome] !== world.biomeId) continue;
+        if (sp.behaviour === 'crawl') {
+          this._targets[id] = this._findShelters(world);
+          continue;
+        }
+        if (sp.behaviour !== 'flutter') continue;
         const maxY = sp.maxTargetY(H);
         const list = [];
         for (const p of world.plants || []) {
@@ -374,12 +436,116 @@
     }
 
     // -------------------------------------------------------------------------
+    // 'crawl' behaviour (crabs, beetles)
+    // -------------------------------------------------------------------------
+    _groundAt(world, x) {
+      return typeof world.groundAt === 'function' ? world.groundAt(x) : world.surfaceY;
+    }
+
+    /** x positions (every 20 px) where a rock stands above the ground. */
+    _findShelters(world) {
+      const out = [];
+      for (let x = 20; x < CONFIG.CANVAS_WIDTH - 20; x += 20) {
+        if (this._groundAt(world, x) < world.surfaceY - 4) out.push(x);
+      }
+      return out;
+    }
+
+    _spawnCrawl(id, world, inside) {
+      const sp = SPECIES[id];
+      const W = CONFIG.CANVAS_WIDTH;
+      const fromLeft = Math.random() < 0.5;
+      const c = {
+        id, sp,
+        x: inside ? rand(60, W - 60) : (fromLeft ? -12 : W + 12),
+        y: 0,
+        vx: 0,
+        frame: 0,
+        flap: 0,
+        pause: inside ? rand(0, 1.5) : 0,
+        dart: 0,
+        atShelter: false,
+        pal: pick(sp.palettes),
+        leaving: false
+      };
+      c.y = this._restY(c, world);
+      this._crawlRetarget(c, world);
+      this.creatures.push(c);
+    }
+
+    _restY(c, world) {
+      const h = c.sp.frames[0].length;
+      return this._groundAt(world, c.x) - (h * PX) / 2;
+    }
+
+    _crawlRetarget(c, world) {
+      const W = CONFIG.CANVAS_WIDTH;
+      const shelters = this._targets[c.id] || [];
+      if (shelters.length > 0 && Math.random() < c.sp.shelterChance) {
+        c.tx = pick(shelters) + rand(-8, 8);
+        c.atShelter = true;
+      } else {
+        c.tx = c.x + rand(-c.sp.roam, c.sp.roam);
+        c.atShelter = false;
+      }
+      c.tx = Math.max(30, Math.min(W - 30, c.tx));
+    }
+
+    /** Follow the ground (and rock tops) smoothly so climbing is visible. */
+    _settle(c, dt, world) {
+      const goal = this._restY(c, world);
+      c.y += (goal - c.y) * Math.min(1, dt * 10);
+    }
+
+    _updateCrawl(c, dt, world) {
+      const W = CONFIG.CANVAS_WIDTH;
+      const sp = c.sp;
+      if (c.leaving) {
+        c.vx = (c.x < W * 0.5 ? -1 : 1) * sp.speed * 2;
+        c.x += c.vx * dt;
+        this._settle(c, dt, world);
+        this._flapStep(c, dt, sp.stepS * 0.6);
+        return c.x > -30 && c.x < W + 30;
+      }
+      if (c.pause > 0) {
+        c.pause -= dt;
+        c.frame = 0;
+        c.flap = 0;
+        this._settle(c, dt, world);
+        if (c.pause <= 0) this._crawlRetarget(c, world);
+        return true;
+      }
+      const dx = c.tx - c.x;
+      if (Math.abs(dx) < 3) {
+        c.pause = c.atShelter ? rand(sp.shelterS[0], sp.shelterS[1]) : rand(sp.pauseS[0], sp.pauseS[1]);
+        return true;
+      }
+      if (c.dart > 0) c.dart -= dt;
+      const speed = sp.speed * (c.dart > 0 ? 2.6 : 1);
+      c.vx = Math.sign(dx) * speed;
+      const step = c.vx * dt;
+      c.x += Math.abs(step) > Math.abs(dx) ? dx : step;
+      this._settle(c, dt, world);
+      this._flapStep(c, dt, c.dart > 0 ? sp.stepS * 0.5 : sp.stepS);
+      return true;
+    }
+
+    // -------------------------------------------------------------------------
     // Interaction
     // -------------------------------------------------------------------------
     scareAt(x, y) {
       const W = CONFIG.CANVAS_WIDTH;
       for (const c of this.creatures) {
-        if (c.sp.behaviour !== 'flutter' || c.leaving) continue;
+        if (c.leaving) continue;
+        if (c.sp.behaviour === 'crawl') {
+          if (Math.hypot(c.x - x, c.y - y) >= 80) continue;
+          c.pause = 0;
+          c.dart = 1.0;
+          c.atShelter = false;
+          c.tx = Math.max(30, Math.min(W - 30, c.x + (c.x >= x ? 1 : -1) * 160));
+          continue;
+        }
+        if (c.sp.behaviour !== 'flutter') continue;
         if (Math.hypot(c.x - x, c.y - y) >= 95) continue;
         c.perch = 0;
         c.dart = 0.6;

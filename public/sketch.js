@@ -1106,8 +1106,19 @@ function _faunaWorld() {
     windX: wind ? wind.windX || 0 : 0,
     windY: wind ? wind.windY || 0 : 0,
     isNight: Boolean(solar && solar.isNight),
-    surfaceY: envGrid._surfaceRow() * CONFIG.CELL_SIZE
+    surfaceY: envGrid._surfaceRow() * CONFIG.CELL_SIZE,
+    groundAt: _faunaGroundAt
   };
+}
+
+/** Walkable top at x: the ground surface, or the top of a rock standing on it. */
+function _faunaGroundAt(x) {
+  const cols = envGrid.cols;
+  const cell = envGrid.cell;
+  const cx = Math.max(0, Math.min(cols - 1, Math.floor(x / cell)));
+  let row = envGrid._surfaceRow();
+  while (row > 0 && envGrid.cells[(row - 1) * cols + cx].isObstacle) row--;
+  return row * cell;
 }
 
 function mousePressed(event) {
