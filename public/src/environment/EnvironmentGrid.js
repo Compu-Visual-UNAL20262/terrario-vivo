@@ -590,33 +590,63 @@
         colB[x] = clampCol(x0 + 1);
       }
 
+      // Direct ray light is kept in its own field so the understory skylight added
+      // below never feeds back into the ray propagated to the next row.
+      const n = cols * rows;
+      if (!this._direct || this._direct.length !== n) this._direct = new Float64Array(n);
+      if (!this._coverAbove || this._coverAbove.length !== cols) this._coverAbove = new Float64Array(cols);
+      const direct = this._direct;
+      const cover = this._coverAbove;
+      cover.fill(0);
+      const UL = CONFIG.UNDERSTORY_LIGHT || {};
+      const skyDiffuse = (UL.DIFFUSE || 0) * incident;
+      const skyK = UL.EXTINCTION ?? 0.12;
+      const rockCover = UL.ROCK_COVER ?? 10;
+      const surfRow = this._surfaceRow();
+      const bandTop = surfRow - (UL.BAND_CELLS ?? 14);
+
       for (let y = 0; y < rows; y++) {
         const rowBase = y * cols;
         const upBase = rowBase - cols;
+        const inBand = skyDiffuse > 0 && y >= bandTop && y <= surfRow; // incl. the surface row where seeds sit
         for (let x = 0; x < cols; x++) {
-          const c = cells[rowBase + x];
+          const i = rowBase + x;
+          const c = cells[i];
+          let d;
           if (y === 0) {
             // Top boundary: full incident light unless blocked by an obstacle.
-            c.light = c.isObstacle ? 0 : incident;
-            continue;
+            d = c.isObstacle ? 0 : incident;
+          } else {
+            const frac = fracs[x];
+            const a = upBase + colA[x];
+            const b = upBase + colB[x];
+            const incoming = direct[a] * (1 - frac) + direct[b] * frac;
+
+            // Attenuation from upstream cell opacity (shadow cast by branches/rocks above).
+            const cA = cells[a];
+            const cB = cells[b];
+            const oA = cA.isObstacle ? 1.0 : cA.opacity;
+            const oB = cB.isObstacle ? 1.0 : cB.opacity;
+            const occlusion = oA * (1 - frac) + oB * frac;
+
+            d = incoming * (1.0 - (occlusion < 1.0 ? occlusion : 1.0));
+            // Solid obstacle cells block all light.
+            if (c.isObstacle) d = 0;
+            // Anchorable substrate strongly attenuates residual light.
+            else if (c.isAnchorable) d *= 0.6;
           }
-          const frac = fracs[x];
-          const cA = cells[upBase + colA[x]];
-          const cB = cells[upBase + colB[x]];
-          const incoming = cA.light * (1 - frac) + cB.light * frac;
+          direct[i] = d;
 
-          // Attenuation from upstream cell opacity (shadow cast by branches/rocks above).
-          const oA = cA.isObstacle ? 1.0 : cA.opacity;
-          const oB = cB.isObstacle ? 1.0 : cB.opacity;
-          const occlusion = oA * (1 - frac) + oB * frac;
+          // Understory skylight: dimmed by everything stacked above in this column.
+          let L = d;
+          // Substrate gets it only on its top row (where seeds sit), attenuated like direct light.
+          if (inBand && !c.isObstacle && (!c.isAnchorable || y === surfRow)) {
+            const sky = skyDiffuse * Math.exp(-skyK * cover[x]);
+            L += c.isAnchorable ? sky * 0.6 : sky;
+          }
+          cover[x] += c.isObstacle ? rockCover : c.opacity;
 
-          let transmitted = incoming * (1.0 - (occlusion < 1.0 ? occlusion : 1.0));
-          // Solid obstacle cells block all light.
-          if (c.isObstacle) transmitted = 0;
-          // Anchorable substrate strongly attenuates residual light.
-          else if (c.isAnchorable) transmitted *= 0.6;
-
-          c.light = transmitted < 0 ? 0 : (transmitted > 1 ? 1 : transmitted);
+          c.light = L < 0 ? 0 : (L > 1 ? 1 : L);
         }
       }
       this._dirtyLight = false;

@@ -46,6 +46,17 @@
       NIGHT_LIGHT_FLOOR: 0.35   // incident light at night (keeps terrain and open plants legible)
     },
 
+    // --- Understory diffuse skylight (EnvironmentGrid.recomputeLight) ---
+    // Near the ground, light also arrives scattered from the whole sky, dimmed
+    // once by the plant cover above (DIFFUSE * exp(-EXTINCTION * cover)). Crowns
+    // keep the direct-ray self-shading that regulates tree size.
+    UNDERSTORY_LIGHT: {
+      DIFFUSE: 0.30,      // share of incident light reaching an open understory as skylight
+      EXTINCTION: 0.12,   // dimming per unit of plant opacity stacked above the cell
+      BAND_CELLS: 14,     // rows above the ground surface that receive skylight (140 px)
+      ROCK_COVER: 10      // a rock cell counts as this much cover (overhangs stay dark)
+    },
+
     // --- Canopy neighborhood lookup (snapshot.readCanopyDensity) ---
     CANOPY_RADIUS_CELLS: 2,     // fixed 5x5 cell window => O(1) per query
 
