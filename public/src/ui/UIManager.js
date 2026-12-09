@@ -1205,7 +1205,7 @@
           if (item.dataset.challenge === id) item.classList.remove('completed');
         });
         const prompts = {
-          fern: 'Objetivo: gira el sol con Vector [4] para despertar un helecho bajo el dosel.',
+          fern: 'Objetivo: siembra un helecho bajo la copa de un árbol y haz que crezca a su sombra (bosque de dos pisos).',
           oasis: 'Objetivo: siembra un cactus cerca de una bolsa fértil y ayúdalo a desarrollar raíces.',
           reef: 'Objetivo: siembra ambos tipos de coral, cambia la corriente con Vector [4] y hazlos crecer.'
         };
@@ -1227,14 +1227,17 @@
       const metrics = this.simEngine.getMetrics();
       let complete = false;
       if (active === 'fern') {
-        const currentAngle = this.simEngine.envGrid?.getLightAngleDeg?.() ?? 90;
-        const sunWasRotated = Math.abs(currentAngle - this._challengeBaseline.sunAngleDeg) >= 4;
-        const advanced = metrics.tickCount > this._challengeBaseline.tickCount;
-        const fernAwoke = plants.some((p) =>
-          p.speciesId === 'forest_pioneer' &&
-          (p.tickEvents || []).some((event) => event.type === 'awake')
-        );
-        complete = sunWasRotated && advanced && fernAwoke;
+        // Two-story forest: a fern the player sowed grows (>= 20 shoots) with a
+        // leafy canopy crown overhead (within 40 px sideways, >= 120 px above).
+        const shoots = (p) => (p.segments || []).filter((s) => !s.isRoot).length;
+        const underCrown = (f) => plants.some((t) =>
+          t.speciesId === 'forest_canopy' && t.alive !== false &&
+          (t.segments || []).some((s) =>
+            !s.isRoot && !s.leafDetached && Math.abs(s.x2 - f.x) <= 40 && s.y2 < f.y - 120));
+        complete = metrics.tickCount > this._challengeBaseline.tickCount && plants.some((p) =>
+          p.speciesId === 'forest_pioneer' && p.alive !== false &&
+          !this._challengeBaseline.plantIds.has(p.id) &&
+          shoots(p) >= 20 && underCrown(p));
       } else if (active === 'oasis') {
         complete = plants.some((p) =>
           p.speciesId === 'arid_cactus' &&

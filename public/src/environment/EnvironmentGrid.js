@@ -639,10 +639,9 @@
 
           // Understory skylight: dimmed by everything stacked above in this column.
           let L = d;
-          // Substrate gets it only on its top row (where seeds sit), attenuated like direct light.
+          // Substrate only gets it on its exposed top row, where seeds sit.
           if (inBand && !c.isObstacle && (!c.isAnchorable || y === surfRow)) {
-            const sky = skyDiffuse * Math.exp(-skyK * cover[x]);
-            L += c.isAnchorable ? sky * 0.6 : sky;
+            L += skyDiffuse * Math.exp(-skyK * cover[x]);
           }
           cover[x] += c.isObstacle ? rockCover : c.opacity;
 

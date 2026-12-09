@@ -46,7 +46,7 @@
           branchDepth: 5,
           rootDepth: 2,
           branchProb: 0.70,
-          minLight: 0.28,
+          minLight: 0.10,        // shade-tolerant understory fern (grows under canopy gaps/edges)
           energyCost: 0.014,
           rootCost: 0.015,
           growthIntervalTicks: 2,

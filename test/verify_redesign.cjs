@@ -315,23 +315,20 @@ console.log('\n[R3] Energy Economy, Root Pumping & Real Botanical Scale');
   console.log(`  coral_fan: height=${mFan.height.toFixed(0)}px, span=${mFan.span.toFixed(0)}px | coral_branch: height=${mBranch.height.toFixed(0)}px`);
   assert(mFan.height >= 130 && mBranch.height >= 130, 'corals reach realistic reef scale', 'R3');
 
-  // 4. Real canopy shade competition: understory fern enters DORMANT & awakens on sun rotation
+  // 4. Two-story forest: the shade-tolerant fern grows under the canopy crown
+  //    (understory diffuse skylight), while the ground under the crown stays
+  //    clearly darker than open ground.
   const comp = makeSim('FOREST');
   comp.sim.loadExperiment('canopy_competition');
   runTicks(comp.sim, 30);
   const ferns = comp.sim.plants.filter((p) => p.speciesId === 'forest_pioneer');
-  const shadedFern = ferns.find((f) => f.apices.some((a) => a.kind === 'shoot' && a.state === 'DORMANT'));
-  assert(Boolean(shadedFern), 'canopy_competition naturally shades understory fern into DORMANT state', 'R3');
-
-  if (shadedFern) {
-    const segsBeforeSunShift = shadedFern.segments.length;
-    // Rotate sun opposite so canopy shadow swings away from the shaded fern
-    comp.envGrid.setLightDirection(-0.65, 0.75);
-    runTicks(comp.sim, 8);
-    const wokeOrGrew =
-      shadedFern.segments.length > segsBeforeSunShift ||
-      shadedFern.apices.some((a) => a.kind === 'shoot' && a.state === 'ACTIVE');
-    assert(wokeOrGrew, 'shaded understory fern awakens and grows when lightDir rotates', 'R3');
+  const crownOver = (f) => comp.sim.plants.some((t) => t.speciesId === 'forest_canopy' &&
+    t.segments.some((s) => !s.isRoot && !s.leafDetached && Math.abs(s.x2 - f.x) <= 40 && s.y2 < f.y - 120));
+  const understoryFern = ferns.find((f) => crownOver(f) && f.segments.filter((s) => !s.isRoot).length >= 20);
+  assert(Boolean(understoryFern), 'canopy_competition: shade-tolerant fern grows under the canopy crown (two-story forest)', 'R3');
+  if (understoryFern) {
+    const shadeLight = comp.envGrid.getCellAt(understoryFern.x, understoryFern.y - 25)?.light ?? 1;
+    assert(shadeLight < 0.6, `understory under the crown stays shaded (light ${shadeLight.toFixed(2)} < 0.6)`, 'R3');
   }
 }
 

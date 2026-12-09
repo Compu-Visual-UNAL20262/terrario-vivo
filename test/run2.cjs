@@ -270,6 +270,18 @@ section('R3', 'Inspector de Gramática y Telemetría');
   challengeUi._refreshChallenges();
   mark('R3', assert(challengeUi._challengeCompleted.fern !== true,
     'el reto del helecho exige una acción posterior y no se completa al cargar'));
+  // Two-story forest: a fern sown far from the trees does not count; one sown
+  // under a canopy crown completes the challenge once it grows in its shade.
+  challengeEng.sim.spawnPlant(1250, 470, 'forest_pioneer');
+  for (let i = 0; i < 40; i++) { challengeEng.sim.stepOnce(); challengeUi._refreshChallenges(); }
+  mark('R3', assert(challengeUi._challengeCompleted.fern !== true,
+    'un helecho sembrado lejos de los árboles no completa el bosque de dos pisos'));
+  challengeEng.sim.spawnPlant(300, 470, 'forest_pioneer');
+  for (let i = 0; i < 40 && !challengeUi._challengeCompleted.fern; i++) {
+    challengeEng.sim.stepOnce(); challengeUi._refreshChallenges();
+  }
+  mark('R3', assert(challengeUi._challengeCompleted.fern === true,
+    'un helecho sembrado bajo la copa crece a su sombra y completa el reto'));
   mark('R3', assert(challengeUi._loadChallenge('oasis') === true,
     'el reto del oasis se activa desde el panel de retos'));
   challengeUi._refreshChallenges();

@@ -337,9 +337,12 @@ function countCalls(obj, method) {
       'pruneAt on empty scene / NaN returns zeros', 'A4');
   }
   {
-    // Synthetic canopy shading a fern: pruning it wakes the fern.
+    // Synthetic canopy shading a light-demanding seedling: pruning it wakes it.
+    // The fern itself is now shade-tolerant (minLight 0.10, grows in the
+    // understory), so this fixture raises its light need back to 0.28.
     const { w, sim, envGrid, turtleRenderer } = makeSim('FOREST');
     const fern = sim.spawnPlant(480, 470, 'forest_pioneer');
+    fern.preset = Object.assign({}, fern.preset, { minLight: 0.28 });
     const tree = sim.spawnPlant(300, 470, 'forest_canopy');
     for (let i = 0; i < 2; i++) sim.stepOnce();
     tree.growing = false;

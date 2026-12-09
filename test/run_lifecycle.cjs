@@ -93,7 +93,11 @@ console.log('\n[L2] Natural decomposition of starved & chronically shaded plants
   const shadeSim = makeSim('FOREST');
   const under = shadeSim.sim.spawnPlant(480, 480, 'forest_pioneer');
   for (let i = 0; i < 40; i++) shadeSim.sim.stepOnce();
-  for (let cx = 42; cx <= 54; cx++) shadeSim.envGrid.paintObstacle(cx, 30, true);
+  // Two-row rock roof wider than the fern (413-538 px): no sunflecks or skylight at its edges.
+  for (let cx = 38; cx <= 58; cx++) {
+    shadeSim.envGrid.paintObstacle(cx, 29, true);
+    shadeSim.envGrid.paintObstacle(cx, 30, true);
+  }
   shadeSim.envGrid.recomputeLight();
   under.growing = false;
   under.apices = [];
