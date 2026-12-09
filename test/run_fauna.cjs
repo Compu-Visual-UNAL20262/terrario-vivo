@@ -9,6 +9,7 @@
 //   [F8] coral reef: crabs walk the seabed, climb rocks and shelter by them
 //   [F9] arid cave: beetles walk the ground and bask on rocks, facing their way
 //   [F10] coral reef: fish schools swim in the water band, keep formation, ride the current
+//   [F11] arid cave at night: bats drop in through the skylight, zigzag, fly out at dawn
 'use strict';
 
 const { createWorld } = require('./harness.cjs');
@@ -284,6 +285,74 @@ console.log('\n[F10] Coral reef fish');
     f.scareAt(520, 300);
     check(fishNow.dart > 0 && fishNow.tx < fishNow.x, 'a click next to a school makes it dart away');
   }
+}
+
+console.log('\n[F11] Arid cave bats');
+{
+  const cave = (isNight) => world({ biomeId: CONFIG.BIOMES.ARID_CAVE, plants: [], isNight });
+  const sp = SPECIES_OF('bat');
+  const day = new FaunaSystem();
+  run(day, cave(false), 10);
+  check(count(day, 'bat') === 0, 'no bats in the cave by day');
+  const forest = new FaunaSystem();
+  run(forest, world({ isNight: true }), 10);
+  check(count(forest, 'bat') === 0, 'no bats in the forest at night');
+
+  // Entering the cave at night: the whole colony is already out, inside the flight band.
+  const f = new FaunaSystem();
+  f.update(0.05, cave(true));
+  const bats = f.creatures.filter((c) => c.id === 'bat');
+  check(bats.length === sp.count && bats.every((c) => c.y >= sp.band[0] && c.y <= SURFACE_Y - sp.band[1]),
+    `the colony is out on entry (${bats.length})`);
+
+  // Dusk: they drop in one by one through the skylight.
+  const g = new FaunaSystem();
+  run(g, cave(false), 2);
+  let first = null;
+  let maxAtOnce = 0;
+  for (let t = 0; t < 24; t += 0.05) {
+    const before = count(g, 'bat');
+    g.update(0.05, cave(true));
+    maxAtOnce = Math.max(maxAtOnce, count(g, 'bat') - before);
+    if (!first) first = g.creatures.find((c) => c.id === 'bat');
+  }
+  check(Boolean(first) && maxAtOnce === 1, 'at dusk the bats arrive one at a time');
+  check(count(g, 'bat') === sp.count, `the colony fills up during the night (${count(g, 'bat')})`);
+  const entered = new FaunaSystem();
+  run(entered, cave(false), 1);
+  let newcomer = null;
+  for (let t = 0; t < 10 && !newcomer; t += 0.05) {
+    entered.update(0.05, cave(true));
+    newcomer = entered.creatures.find((c) => c.id === 'bat');
+  }
+  check(Boolean(newcomer) && newcomer.y < 0, 'a newcomer enters from above the cave');
+
+  // Zigzag: the heading keeps changing.
+  const b = g.creatures.find((c) => c.id === 'bat');
+  let turns = 0;
+  let prev = Math.atan2(b.vy, b.vx);
+  for (let i = 0; i < 12; i++) {
+    for (let k = 0; k < 5; k++) g.update(0.05, cave(true));
+    const h = Math.atan2(b.vy, b.vx);
+    let d = Math.abs(h - prev);
+    if (d > Math.PI) d = 2 * Math.PI - d;
+    if (d > 0.5) turns++;
+    prev = h;
+  }
+  check(turns >= 3, `bats fly an erratic path (${turns} sharp turns in 3 s)`);
+  check(g.creatures.filter((c) => c.id === 'bat').every((c) => c.x >= 10 && c.x <= CONFIG.CANVAS_WIDTH - 10 && c.y <= SURFACE_Y - sp.band[1] + 60),
+    'bats stay under the ceiling, above the floor');
+
+  // Scare: a click next to a bat makes it dart away.
+  b.x = 600; b.y = 200; b.leaving = false;
+  g.scareAt(620, 210);
+  check(b.dart > 0 && b.tx < b.x, 'a click next to a bat makes it dart away');
+
+  // Dawn: everyone flies back out through the skylight.
+  run(g, cave(false), 0.7);
+  check(g.creatures.filter((c) => c.id === 'bat').every((c) => c.leaving), 'at dawn the bats leave');
+  run(g, cave(false), 12);
+  check(count(g, 'bat', true) === 0, 'and they are gone after flying out the top');
 }
 
 console.log('\n============================');

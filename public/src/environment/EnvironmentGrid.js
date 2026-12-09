@@ -168,6 +168,14 @@
   const CAVE_VAULT_H = 180;
   const CAVE_ROCK = [[150, 116, 86], [128, 98, 72], [110, 84, 62], [92, 70, 52], [74, 56, 42]];
   const CAVE_ROCK_OUTLINE = [52, 38, 28];         // ceiling shoulders (<= 96 px) + stalactites
+  // Far cave scenery: hazier (lighter) than the foreground rock so it reads as depth.
+  const CAVE_FAR_WALL = [[219, 177, 124], [209, 166, 115], [197, 155, 106], [185, 143, 97]];
+  const CAVE_FAR_LEDGE = [231, 195, 141];
+  const CAVE_COLUMN = [[198, 156, 111], [182, 141, 100], [165, 126, 90], [147, 111, 79]];
+  const CAVE_MITE = [[200, 158, 110], [182, 141, 98], [162, 123, 86]];
+  const CAVE_ROOT = [[96, 70, 45], [76, 55, 36], [138, 108, 74]];   // strand, knot, tip
+  const CAVE_ROOT_LEAF = [[110, 152, 68], [80, 120, 52]];
+  const CAVE_SAND_GRAIN = [[228, 180, 98], [198, 148, 70], [170, 124, 56]];
 
   class EnvironmentGrid {
     constructor() {
@@ -1392,6 +1400,7 @@
         this._drawCurrentStreaks(surfaceY, overlayB);
       } else if (this.biomeId === B.ARID_CAVE) {
         this._drawCaveDrips(overlayB);
+        this._drawCaveLife(overlayB);
       }
       this._drawGroundFlora(overlayB);
       this._drawWeatherOverlay(surfaceY, overlayB);
@@ -2527,6 +2536,11 @@
       return canvas;
     }
 
+    /** Underside of the left ceiling shoulder at x (px; mirror for the right one), -1 past the rim. */
+    _caveEdge(x) {
+      return x <= 150 ? 92 - 50 * (x / 150) : (x <= 290 ? 42 * (1 - (x - 150) / 140) : -1);
+    }
+
     /** Ceiling shoulders (strata + outline) and stalactites hanging from their edge. */
     _paintCaveVault(ctx, widthPx, heightPx) {
       const P = SKY_PX;
@@ -2544,7 +2558,7 @@
       const cones = new Set();    // stalactite pixels (their undersides are not outlined)
       const isCone = (gx, gy) => cones.has(gy * GW + gx);
       // Underside edge of each shoulder (same silhouette as before), in px.
-      const edge = (x) => (x <= 150 ? 92 - 50 * (x / 150) : (x <= 290 ? 42 * (1 - (x - 150) / 140) : -1));
+      const edge = (x) => this._caveEdge(x);
       const inner = (x) => (x <= 105 ? 64 - 38 * (x / 105) : (x <= 220 ? 26 * (1 - (x - 105) / 115) : -1));
 
       for (const side of [0, 1]) {
@@ -2669,6 +2683,271 @@
           b.fillRect(tip.x + spread, groundY - P - (u < 0.5 ? P : 0), P, P);
           if (u < 0.4) b.fillRect(tip.x, groundY - 2 * P, P, P);
         }
+      }
+    }
+
+    /** Far-scenery layout of the cave: stepped side walls, two columns, background stalagmites. */
+    _caveBackdropLayout() {
+      const W = CONFIG.CANVAS_WIDTH;
+      // Wall top (px) at distance x from the side; left and right differ a little.
+      const left = [[0, 118], [44, 150], [150, 172], [232, 184], [300, 236], [362, 300], [420, 380], [472, 482]];
+      const right = [[0, 124], [64, 160], [168, 180], [262, 192], [326, 258], [396, 340], [460, 482]];
+      const columns = [{ x: 262, lit: 1 }, { x: W - 252, lit: -1 }];
+      const mites = [118, 470, 522, 612, 893, 946, 1248, 1322].map((x, i) => {
+        const h1 = this._cellHash(i, 1, 411);
+        const h2 = this._cellHash(i, 2, 412);
+        return { x: Math.round((x * W) / 1440), h: Math.round(24 + h1 * 38), w: 5 + Math.floor(h2 * 4) };
+      });
+      return { left, right, columns, mites };
+    }
+
+    _caveBackdropTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const key = `${CONFIG.CANVAS_WIDTH}|${surfaceY}`;
+      if (this._caveFarTex && this._caveFarTexKey === key) return this._caveFarTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = surfaceY;
+      this._paintCaveBackdrop(ctx, canvas.width, surfaceY);
+      this._caveFarTex = canvas;
+      this._caveFarTexKey = key;
+      return canvas;
+    }
+
+    _paintCaveBackdrop(ctx, widthPx, surfaceY) {
+      const P = SKY_PX;
+      const W = widthPx;
+      const GW = Math.floor(W / P);
+      const GH = Math.floor(surfaceY / P);
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const L = this._caveBackdropLayout();
+      const interp = (nodes, x) => {
+        for (let i = 1; i < nodes.length; i++) {
+          const [x0, y0] = nodes[i - 1];
+          const [x1, y1] = nodes[i];
+          if (x <= x1) return y0 + (y1 - y0) * ((x - x0) / (x1 - x0));
+        }
+        return Infinity;
+      };
+
+      // 1. Far walls: irregular ledges (8-26 px wide, jittered height) following
+      // the wall profile, with world-fixed strata and a shaded face on each drop.
+      const tops = new Array(GW).fill(Infinity);
+      const shift = new Array(GW).fill(0);           // strata offset per ledge block
+      for (const side of [0, 1]) {
+        const nodes = side === 0 ? L.left : L.right;
+        let d = 0;
+        let i = 0;
+        while (d < W / 2) {
+          const wSeg = Math.round((6 + hash(i, side, 415) * 26) / P) * P;
+          const base = interp(nodes, d + wSeg / 2);
+          const slope = Math.abs(interp(nodes, d + wSeg) - interp(nodes, d)) / Math.max(1, wSeg);
+          const jitter = (hash(i, side, 416) - 0.5) * (14 + 26 * Math.min(1, slope));  // rougher on the slope
+          const top = Math.round((base + jitter) / P) * P;
+          const off = Math.floor(hash(i, side, 417) * 4) * P;
+          for (let dd = d; dd < d + wSeg && dd < W / 2; dd += P) {
+            const gx = side === 0 ? Math.floor(dd / P) : GW - 1 - Math.floor(dd / P);
+            tops[gx] = top;
+            shift[gx] = off;
+          }
+          d += wSeg;
+          i++;
+        }
+      }
+      for (let gx = 0; gx < GW; gx++) {
+        const top = tops[gx];
+        if (!Number.isFinite(top) || top >= surfaceY) continue;
+        const towardMid = gx < GW / 2 ? 1 : -1;
+        const nextTop = gx + towardMid >= 0 && gx + towardMid < GW ? tops[gx + towardMid] : Infinity;
+        for (let gy = Math.floor(top / P); gy < GH; gy++) {
+          const y = gy * P;
+          let c;
+          if (y - top < P) c = CAVE_FAR_LEDGE;                             // lit ledge lip
+          else if (y < nextTop) c = CAVE_FAR_WALL[3];                      // exposed face of a drop
+          else {
+            const ys = y + shift[gx];
+            const band = Math.floor(ys / 14);
+            let t = band % 3 === 0 ? 2 : (band % 3 === 1 ? 0 : 1);
+            if (ys % 14 < P && (gx + gy) % 2 === 0) t = 3;                  // dithered seam
+            if (y - top < 3 * P) t = Math.max(t, 2);                        // shadow under the lip
+            if (hash(gx >> 1, gy >> 1, 413) > 0.9) t = Math.max(0, t - 1);
+            c = CAVE_FAR_WALL[t];
+          }
+          set(gx, gy, c);
+        }
+      }
+
+      // 3. Natural columns (stalactite met stalagmite): flared ends, ringed body,
+      // lit on the side that faces the central skylight.
+      for (const col of L.columns) {
+        for (let gy = 0; gy < GH; gy++) {
+          const y = gy * P;
+          const flareTop = Math.max(0, 1 - y / 80);
+          const flareBot = Math.max(0, 1 - (surfaceY - y) / 56);
+          const hw = 8 + 14 * flareTop * flareTop + 12 * flareBot * flareBot + Math.sin(y / 23) * 1.6 + Math.sin(y / 61) * 1.4;
+          const g0 = Math.floor((col.x - hw) / P);
+          const g1 = Math.floor((col.x + hw) / P);
+          for (let gx = g0; gx <= g1; gx++) {
+            const u = (gx - g0) / Math.max(1, g1 - g0);                     // 0 left .. 1 right
+            const v = col.lit > 0 ? 1 - u : u;                              // 0 lit side .. 1 shade
+            let t = v < 0.22 ? 0 : (v > 0.78 ? 3 : (v > 0.55 ? 2 : 1));
+            if (gy % 9 === 0 && t < 3) t += 1;                              // growth rings
+            if (hash(gx, gy >> 1, 414) > 0.93) t = Math.max(0, t - 1);
+            set(gx, gy, CAVE_COLUMN[t]);
+          }
+        }
+      }
+
+      // 4. Background stalagmites rising from the floor.
+      const midX = W / 2;
+      for (const m of L.mites) {
+        const cx = Math.floor(m.x / P);
+        const hV = Math.max(4, Math.round(m.h / P));
+        const litLeft = m.x > midX;                                         // faces the skylight
+        for (let d = 0; d < hV; d++) {
+          const wd = Math.max(1, Math.round(m.w * (1 - d / hV)));
+          const left = cx - (wd >> 1);
+          for (let k = 0; k < wd; k++) {
+            let t = 1;
+            if (wd > 1 && k === 0) t = litLeft ? 0 : 2;
+            if (wd > 1 && k === wd - 1) t = litLeft ? 2 : 0;
+            if (wd === 1) t = 0;
+            set(left + k, GH - 1 - d, CAVE_MITE[t]);
+          }
+        }
+      }
+      this._emitRuns(ctx, grid, GW, GH);
+    }
+
+    /** Roots hanging from the rim of the skylight opening (anchor, length, leaves, forks). */
+    _caveRootLayout() {
+      const W = CONFIG.CANVAS_WIDTH;
+      if (this._caveRoots && this._caveRootsW === W) return this._caveRoots;
+      const roots = [];
+      for (const side of [0, 1]) {
+        for (let i = 0; i < 11; i++) {
+          const h = (s) => this._cellHash(i, side, s);
+          if (h(421) < 0.28) continue;
+          const d = 226 + i * 8 + Math.floor(h(422) * 5);             // distance from the side wall
+          const y = d <= 290 ? this._caveEdge(d) : -(d - 290) / 0.35;  // ceiling edge or sky-band wall
+          const x = side === 0 ? d : W - 1 - d;
+          const len = Math.round(26 + h(423) * 56);
+          const leaves = [];
+          for (let k = 0; k < 3; k++) if (h(430 + k) > 0.45) leaves.push({ at: 0.25 + 0.25 * k + h(440 + k) * 0.15, dir: h(450 + k) > 0.5 ? 1 : -1 });
+          roots.push({
+            x: Math.floor(x / SKY_PX) * SKY_PX,
+            y: Math.floor(y / SKY_PX) * SKY_PX,
+            len,
+            amp: 3 + h(424) * 3,
+            phase: h(425) * Math.PI * 2,
+            fork: h(426) > 0.55 ? { at: 0.35 + h(427) * 0.2, len: 0.3 + h(428) * 0.2, dir: side === 0 ? 1 : -1 } : null,
+            leaves
+          });
+        }
+      }
+      this._caveRoots = roots;
+      this._caveRootsW = W;
+      return roots;
+    }
+
+    /** Where the sand trickles from a crack in the ceiling: the first spot clear of boulders. */
+    _caveTrickleSpot() {
+      const W = CONFIG.CANVAS_WIDTH;
+      const rocks = this._caveRockLayout();
+      for (const d of [196, 120, 230]) {
+        for (const x of [d, W - 1 - d]) {
+          if (rocks.some((r) => x >= r.x - 26 && x <= r.x + r.w + 26)) continue;
+          const xs = Math.floor(x / SKY_PX) * SKY_PX;
+          return { x: xs, y: Math.floor(this._caveEdge(d) / SKY_PX) * SKY_PX };
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Per-frame cave life: roots swaying from the skylight rim (wind leans them)
+     * and a thin trickle of sand falling from a ceiling crack onto a small pile.
+     * Deterministic from frameCount; dimmed at night like the ground flora.
+     */
+    _drawCaveLife(b = this._p5Backend()) {
+      const P = SKY_PX;
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      const night = this._skyBodies().stars.alpha;
+      const dim = 1 - 0.45 * night;
+      const fillC = (c, a) => {
+        if (a === undefined) b.fill(Math.round(c[0] * dim), Math.round(c[1] * dim), Math.round(c[2] * dim));
+        else b.fill(Math.round(c[0] * dim), Math.round(c[1] * dim), Math.round(c[2] * dim), a);
+      };
+      const wind = Math.max(-1, Math.min(1, this.windX || 0));
+      b.noStroke();
+
+      // Swaying roots: the offset grows towards the tip.
+      const strand = (x0, y0, len, sway, phase, offset0, colour) => {
+        let prevDx = offset0;
+        const n = Math.max(2, Math.round(len / P));
+        for (let j = 0; j < n; j++) {
+          const f = j / n;
+          const dx = offset0 + Math.floor(((Math.sin(t * 0.9 + phase + f * 1.3) * sway + wind * 9) * Math.pow(f, 1.5)) / P) * P;
+          const c = j >= n - 2 ? CAVE_ROOT[2] : (j % 6 === 3 ? CAVE_ROOT[1] : colour);
+          fillC(c);
+          b.fillRect(x0 + dx, y0 + j * P, P, P);
+          if (Math.abs(dx - prevDx) >= 2 * P) b.fillRect(x0 + (dx + prevDx) / 2, y0 + j * P, P, P);
+          prevDx = dx;
+        }
+        return (f) => offset0 + Math.floor(((Math.sin(t * 0.9 + phase + f * 1.3) * sway + wind * 9) * Math.pow(f, 1.5)) / P) * P;
+      };
+      for (const r of this._caveRootLayout()) {
+        const at = strand(r.x, r.y, r.len, r.amp, r.phase, 0, CAVE_ROOT[0]);
+        for (const lf of r.leaves) {
+          const j = Math.round((lf.at * r.len) / P);
+          fillC(CAVE_ROOT_LEAF[j % 2]);
+          b.fillRect(r.x + at(lf.at) + lf.dir * P, r.y + j * P, P, P);
+          fillC(CAVE_ROOT_LEAF[0]);
+          b.fillRect(r.x + at(lf.at) + lf.dir * 2 * P, r.y + (j - 1) * P, P, P);
+        }
+        if (r.fork) {
+          const j0 = Math.round((r.fork.at * r.len) / P);
+          strand(r.x + r.fork.dir * P, r.y + j0 * P, r.len * r.fork.len, r.amp * 0.8, r.phase + 1.1, at(r.fork.at), CAVE_ROOT[1]);
+        }
+      }
+
+      // Sand trickle: a broken stream of grains scrolling down, a pile, a few hops.
+      const spot = this._caveTrickleSpot();
+      if (!spot) return;
+      const groundY = this._surfaceRow() * this.cell;
+      fillC(CAVE_ROCK_OUTLINE);
+      b.fillRect(spot.x - P, spot.y - 2 * P, P, P);
+      b.fillRect(spot.x, spot.y - P, P, P);
+      b.fillRect(spot.x + P, spot.y - 2 * P, P, P);
+      const pileTop = groundY - 4 * P;
+      const speed = 150;
+      for (let y = spot.y; y < pileTop; y += P) {
+        const cell = Math.floor((y - t * speed) / P);
+        const h = this._cellHash(cell, 3, 461);
+        if (h < 0.2) continue;                                   // gaps between clumps
+        let x = spot.x;
+        if (y > pileTop - 30 && h > 0.86) x += (h > 0.93 ? P : -P);  // grains spread near the pile
+        fillC(CAVE_SAND_GRAIN[h < 0.62 ? 1 : 2]);
+        b.fillRect(x, y, P, P);
+      }
+      for (let r = 0; r < 4; r++) {
+        const half = 7 - 2 * r;
+        fillC(CAVE_SAND_GRAIN[r === 3 ? 0 : (r === 0 ? 2 : 1)]);
+        b.fillRect(spot.x - half * P, groundY - (r + 1) * P, (2 * half + 1) * P, P);
+      }
+      for (let k = 0; k < 2; k++) {
+        const u = (t * 1.6 + k * 0.5) % 1;
+        const dir = k === 0 ? -1 : 1;
+        const gx = spot.x + dir * Math.floor((2 + u * 6)) * P;
+        const gy = pileTop - Math.floor((Math.sin(u * Math.PI) * 8) / P) * P + Math.floor(u * 3) * P;
+        fillC(CAVE_SAND_GRAIN[0], Math.round(255 * (1 - u * 0.6)));
+        b.fillRect(gx, gy, P, P);
       }
     }
 
@@ -2929,10 +3208,16 @@
     _drawAridCanyonBackdrop(surfaceY, b = this._p5Backend()) {
       const W = CONFIG.CANVAS_WIDTH;
       b.noStroke();
-      // Back canyon sandstone wall strata.
-      b.fill(217, 164, 88, 135);
-      b.rect(0, surfaceY - 120, 210, 120, 0, 26, 0, 0);
-      b.rect(W - 220, surfaceY - 135, 220, 135, 28, 0, 0, 0);
+      // Far stratified walls, natural columns and background stalagmites (cached
+      // pixel art); two translucent wall blocks as headless fallback.
+      const far = b && typeof b.blit === 'function' ? this._caveBackdropTexture() : null;
+      if (far) {
+        b.blit(far, 0, 0);
+      } else {
+        b.fill(217, 164, 88, 135);
+        b.rect(0, surfaceY - 120, 210, 120, 0, 26, 0, 0);
+        b.rect(W - 220, surfaceY - 135, 220, 135, 28, 0, 0, 0);
+      }
 
       // Soft warm sand dunes rolling across the cave floor horizon.
       b.fill(224, 168, 46, 175);

@@ -6,6 +6,7 @@
 //   [G5] headless fallback and weather invalidation
 //   [G6] reef boulders: pixel-art texture sitting on the sand, no seagrass through them
 //   [G7] cave: sandstone boulders, ceiling with stalactites and drops, textured sky-band walls
+//   [G8] cave scenery: far walls, columns, stalagmites; swaying roots and a sand trickle
 'use strict';
 
 const { bootSimWorld } = require('./harness.cjs');
@@ -202,6 +203,70 @@ console.log('\n[G7] Cave rocks, ceiling and walls');
   const walls = env._caveWallTexture(150);
   check(Boolean(walls) && walls.height >= 150 && onGrid(walls._ctx.rects), 'sky-band rock walls painted on the grid');
   check(env._caveWallTexture(150) === walls && env._caveWallTexture(200) !== walls, 'walls are cached per band height');
+}
+
+console.log('\n[G8] Cave scenery and life');
+{
+  const env = makeEnv('ARID_CAVE');
+  const surfaceY = env._surfaceRow() * env.cell;
+  const W = CONFIG.CANVAS_WIDTH;
+  const far = env._caveBackdropTexture();
+  check(Boolean(far) && far.width === W && far.height === surfaceY && onGrid(far._ctx.rects),
+    `far scenery painted on the grid (${far && far._ctx.rects.length} runs)`);
+  check(env._caveBackdropTexture() === far, 'the far scenery is cached');
+  const fills = [...far._ctx.fills];
+  check(fills.includes('rgb(231, 195, 141)') && fills.includes('rgb(185, 143, 97)'), 'far walls: lit ledges and shaded faces');
+  check(fills.includes('rgb(147, 111, 79)') && fills.includes('rgb(162, 123, 86)'), 'columns and background stalagmites are painted');
+  const L = env._caveBackdropLayout();
+  const reaches = (x, y) => far._ctx.rects.some(([rx, ry, wd]) => ry === y && rx <= x && rx + wd > x);
+  check(L.columns.length === 2 && L.columns.every((c) => reaches(c.x, 120) && reaches(c.x, surfaceY - 2)),
+    'both columns run from the ceiling to the floor');
+  check(!reaches(W / 2, 200), 'the middle of the cave stays open');
+
+  // Per-frame life: roots sway, the wind leans them, the sand trickles down.
+  const origRandom = w.Math.random;
+  let randomCalls = 0;
+  w.Math.random = () => { randomCalls += 1; return origRandom(); };
+  const frame = (f, wind = 0, incident = 1) => {
+    w.frameCount = f;
+    env.setWindVector(wind, 0);
+    env.setIncidentLight(incident);
+    const ctx = fakeCtx();
+    const lum = [];
+    const b = env._makeBackend(ctx);
+    const origFill = b.fill.bind(b);
+    b.fill = (r, g, bl, a) => { lum.push(r + g + bl); origFill(r, g, bl, a); };
+    env._drawCaveLife(b);
+    return { rects: ctx.rects, lum: lum.reduce((s, v) => s + v, 0) / Math.max(1, lum.length) };
+  };
+  const roots = env._caveRootLayout();
+  check(roots.length >= 8 && roots.some((r) => r.x < W / 2) && roots.some((r) => r.x > W / 2), `roots hang on both sides (${roots.length})`);
+  const tipX = (rects, r) => {
+    const y = r.y + (Math.max(2, Math.round(r.len / 2)) - 1) * 2;
+    const near = rects.filter(([x, ry]) => ry === y && Math.abs(x - r.x) < 40);
+    return near.length ? near[0][0] : null;
+  };
+  const a = frame(0);
+  const bF = frame(90);
+  const r0 = roots.find((r) => !r.fork) || roots[0];
+  check(onGrid(a.rects) && a.rects.length > 150, `roots and sand drawn on the grid (${a.rects.length} rects)`);
+  const sway = roots.some((r) => tipX(a.rects, r) !== tipX(bF.rects, r));
+  check(sway, 'roots sway over time');
+  const calm = frame(0, 0);
+  const windy = frame(0, 1);
+  check(tipX(windy.rects, r0) > tipX(calm.rects, r0), `wind leans the roots (${tipX(calm.rects, r0)} -> ${tipX(windy.rects, r0)})`);
+  const spot = env._caveTrickleSpot();
+  const rocks = env._caveRockLayout();
+  check(Boolean(spot) && !rocks.some((r) => spot.x >= r.x - 20 && spot.x <= r.x + r.w + 20), 'the sand falls clear of the boulders');
+  const stream = (rects) => rects.filter(([x, y]) => Math.abs(x - spot.x) <= 2 && y > spot.y && y < surfaceY - 8).map(([, y]) => y).join(',');
+  check(stream(a.rects).split(',').length > 60, 'a long thin stream of grains reaches the floor');
+  check(stream(a.rects) !== stream(frame(7).rects), 'the grains move down the stream');
+  check(a.rects.some(([x, y, wd]) => y === surfaceY - 2 && wd >= 20 && x < spot.x && x + wd > spot.x), 'a small sand pile under the stream');
+  const night = frame(0, 0, CONFIG.DIURNAL.NIGHT_LIGHT_FLOOR);
+  check(night.lum < calm.lum * 0.8, `roots and sand are dimmer at night (${night.lum.toFixed(0)} vs ${calm.lum.toFixed(0)})`);
+  w.Math.random = origRandom;
+  delete w.frameCount;
+  check(randomCalls === 0, 'zero Math.random() calls');
 }
 
 console.log('\n[G5] Fallback & invalidation');

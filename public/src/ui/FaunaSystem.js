@@ -12,6 +12,8 @@
 //   'crawl'    walks along the ground and over rocks, pauses, shelters by rocks;
 //   'swim'     schools: a leader roams the water (often around coral tips),
 //              followers keep formation, the marine current carries them.
+//   'bat'      night flyers: drop in one by one through the skylight at dusk,
+//              zigzag under the ceiling and fly back out at dawn.
 // Sprites are drawn on the same PX = 2 virtual grid as the plants.
 //
 // Contract (called from sketch.js):
@@ -207,6 +209,28 @@
     }
   };
 
+  SPECIES.bat = {
+    biome: 'ARID_CAVE',
+    schedule: 'night',
+    behaviour: 'bat',
+    palettes: [
+      { W: '#4a3346', B: '#2b1d29', E: '#2b1d29', R: '#fda4af' },
+      { W: '#3d3140', B: '#211a24', E: '#211a24', R: '#fda4af' }
+    ],
+    // wings up / wings down (11x5), symmetric so no flip is needed
+    frames: [
+      ['W.........W', 'WW..E.E..WW', '.WWWRBRWWW.', '..WWBBBWW..', '.....B.....'],
+      ['...........', '....E.E....', '..WWRBRWW..', '.WWWBBBWWW.', 'WW.W.B.W.WW']
+    ],
+    faceVelocity: false,
+    count: 5,
+    speed: 74,
+    flapS: 0.075,
+    jitterS: [0.15, 0.4],      // how often the flight path jinks
+    band: [36, 150],           // flight band: from y = band[0] down to surfaceY - band[1]
+    entryY: -40                // the skylight opening, above the world top
+  };
+
   // Pixel offsets of the glow halo rings (in virtual pixels), computed once.
   function discOffsets(r) {
     const out = [];
@@ -252,6 +276,7 @@
       if (world.biomeId !== this._biome) {
         this.reset();
         this._biome = world.biomeId;
+        this._fresh = true;
         this._targetClock = TARGET_REFRESH_S; // refresh now
         this._popClock = POPULATION_CHECK_S;
       }
@@ -266,6 +291,7 @@
       if (this._popClock >= POPULATION_CHECK_S) {
         this._popClock = 0;
         this._managePopulation(world);
+        this._fresh = false;
       }
 
       let keep = 0;
@@ -275,7 +301,8 @@
         const alive = b === 'glow' ? this._updateGlow(c, dt, world)
           : b === 'crawl' ? this._updateCrawl(c, dt, world)
             : b === 'swim' ? this._updateSwim(c, dt, world)
-              : this._updateFlutter(c, dt);
+              : b === 'bat' ? this._updateBat(c, dt, world)
+                : this._updateFlutter(c, dt);
         if (alive) this.creatures[keep++] = c;
         else c.gone = true;
       }
@@ -321,6 +348,17 @@
             for (let k = 0; k < sp.schools; k++) this._spawnSchool(id, world, true);
           } else if (leaders < sp.schools && Math.random() < 0.25) {
             this._spawnSchool(id, world, false);   // a lost school swims back in
+          }
+          continue;
+        }
+        if (sp.behaviour === 'bat') {
+          // Entering a cave at night: the colony is already out. At dusk they
+          // drop in one at a time through the skylight.
+          const have = this._count(id);
+          if (have === 0 && this._fresh) {
+            for (let k = 0; k < sp.count; k++) this._spawnBat(id, world, true);
+          } else if (have < sp.count && Math.random() < 0.45) {
+            this._spawnBat(id, world, false);
           }
           continue;
         }
@@ -620,6 +658,79 @@
     }
 
     // -------------------------------------------------------------------------
+    // 'bat' behaviour (cave bats, night only)
+    // -------------------------------------------------------------------------
+    _batBand(world) {
+      const band = SPECIES.bat.band;
+      return [band[0], Math.max(band[0] + 40, world.surfaceY - band[1])];
+    }
+
+    _spawnBat(id, world, inside) {
+      const sp = SPECIES[id];
+      const W = CONFIG.CANVAS_WIDTH;
+      const [top, bottom] = this._batBand(world);
+      const c = {
+        id, sp,
+        x: inside ? rand(120, W - 120) : rand(W * 0.38, W * 0.62),
+        y: inside ? rand(top, bottom) : sp.entryY,
+        vx: 0, vy: inside ? 0 : 40,
+        frame: 0,
+        flap: rand(0, sp.flapS),
+        jink: 0, jx: 0, jy: 0,
+        dart: 0,
+        pal: pick(sp.palettes),
+        leaving: false
+      };
+      this._batRetarget(c, world);
+      this.creatures.push(c);
+    }
+
+    _batRetarget(c, world) {
+      const W = CONFIG.CANVAS_WIDTH;
+      const [top, bottom] = this._batBand(world);
+      c.tx = rand(60, W - 60);
+      c.ty = rand(top, bottom);
+    }
+
+    /** Erratic flight: steer to a target, with short random jinks layered on top. */
+    _updateBat(c, dt, world) {
+      const sp = c.sp;
+      const W = CONFIG.CANVAS_WIDTH;
+      if (c.leaving) {
+        // Back out through the skylight.
+        c.tx = W * 0.5 + (c.x < W * 0.5 ? -60 : 60);
+        c.ty = sp.entryY - 120;
+      }
+      c.jink -= dt;
+      if (c.jink <= 0) {
+        c.jink = rand(sp.jitterS[0], sp.jitterS[1]);
+        const a = rand(0, Math.PI * 2);
+        c.jx = Math.cos(a) * sp.speed * 1.3;
+        c.jy = Math.sin(a) * sp.speed * 0.8;
+      }
+      const dx = c.tx - c.x;
+      const dy = c.ty - c.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      if (!c.leaving && dist < 14) this._batRetarget(c, world);
+      if (c.dart > 0) c.dart -= dt;
+      const speed = sp.speed * (c.dart > 0 ? 2 : 1) * (c.leaving ? 1.3 : 1);
+      const wantX = (dx / dist) * speed + c.jx;
+      const wantY = (dy / dist) * speed + c.jy;
+      const k = Math.min(1, dt * 8);
+      c.vx += (wantX - c.vx) * k;
+      c.vy += (wantY - c.vy) * k;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      this._flapStep(c, dt, sp.flapS);
+      if (c.leaving) return c.y > sp.entryY - 100;
+      const [top, bottom] = this._batBand(world);
+      if (c.y > bottom + 20) c.vy = -Math.abs(c.vy);
+      else if (c.y < top - 16) c.vy = Math.abs(c.vy);
+      c.x = Math.max(10, Math.min(W - 10, c.x));
+      return true;
+    }
+
+    // -------------------------------------------------------------------------
     // 'swim' behaviour (reef fish schools)
     // -------------------------------------------------------------------------
     /** Water band where fish swim: below the top of the world, above the seabed. */
@@ -740,6 +851,13 @@
           const lead = c.leader || c;
           lead.dart = 0.8;
           lead.tx = Math.max(30, Math.min(W - 30, lead.x + (lead.x >= x ? 1 : -1) * 220));
+          continue;
+        }
+        if (c.sp.behaviour === 'bat') {
+          if (Math.hypot(c.x - x, c.y - y) >= 110) continue;
+          c.dart = 0.7;
+          c.tx = Math.max(60, Math.min(W - 60, c.x + (c.x >= x ? 1 : -1) * 260));
+          c.ty = Math.max(SPECIES.bat.band[0], c.y - 60);
           continue;
         }
         if (c.sp.behaviour === 'crawl') {
