@@ -141,24 +141,16 @@ function buildInstruction({ prompt, biomeId }) {
  * rethrow, letting the caller fall back to OpenAI or return 502. */
 async function callGemini({ prompt, biomeId }) {
   const apiKey = process.env.GEMINI_API_KEY;
-  // Ordered fallback chain: fast models first, resilient models last.
-  // Disable thinking on 2.5+ models so short JSON generation doesn't burn the serverless timeout.
-  const models = [
-    { id: 'gemini-flash-latest', disableThinking: true },
-    { id: 'gemini-flash-lite-latest', disableThinking: true },
-    { id: 'gemini-2.0-flash', disableThinking: false }
-  ];
+  // Ordered fallback chain: fast Flash-Lite first (minimal thinking by default),
+  // then standard Flash, then 2.0-flash.
+  const models = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-2.0-flash'];
   // HTTP statuses that justify trying the next model in the chain.
-  const RETRYABLE = new Set([404, 429, 503]);
+  const RETRYABLE = new Set([400, 404, 429, 503]);
 
   let lastErr = null;
-  for (const { id: model, disableThinking } of models) {
+  for (const model of models) {
     const url =
       'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
-    const generationConfig = { responseMimeType: 'application/json', temperature: 0.7 };
-    if (disableThinking) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
     try {
       const resp = await fetchWithTimeout(url, {
         method: 'POST',
@@ -168,13 +160,14 @@ async function callGemini({ prompt, biomeId }) {
         },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: buildInstruction({ prompt, biomeId }) }] }],
-          generationConfig
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
         })
       });
       if (!resp.ok) {
-        const err = new Error('Gemini HTTP ' + resp.status);
+        const errBody = await resp.text().catch(() => '');
+        const err = new Error(`Gemini ${model} HTTP ${resp.status}: ${errBody.slice(0, 200)}`);
         err.status = resp.status;
-        // Retryable status (unavailable / overloaded / model not found): try next model.
+        // Retryable status (unavailable / overloaded / model not found / unsupported param): try next model.
         if (RETRYABLE.has(resp.status)) { lastErr = err; continue; }
         throw err;
       }
