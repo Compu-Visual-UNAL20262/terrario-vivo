@@ -210,6 +210,36 @@ section('R3', 'Inspector de Gramática y Telemetría');
   const { w, sim, appState } = makeEngine('FOREST');
   const uiManager = new w.UIManager({ appState, simEngine: sim, apiClient: null });
   uiManager.build();
+  mark('R3', assert(
+    uiManager.refs.nightModeCheckbox && uiManager.refs.ambientFaunaCheckbox,
+    'Ambiente expone controles independientes de noche y fauna'
+  ));
+  mark('R3', assert(
+    appState.ambientFaunaEnabled && uiManager.refs.ambientFaunaCheckbox.checked,
+    'Fauna Ambiental inicia activada'
+  ));
+  appState.nightMode = true;
+  mark('R3', assert(
+    sim.envGrid.nightMode && uiManager.refs.nightModeCheckbox.checked && !appState.diurnalEnabled,
+    'Modo Noche oscurece el cielo sin activar el ciclo día / noche'
+  ));
+  appState.diurnalEnabled = true;
+  mark('R3', assert(
+    appState.nightMode && !sim.envGrid.nightMode && uiManager.refs.nightModeCheckbox.checked,
+    'el ciclo controla la escena aunque Modo Noche manual siga marcado'
+  ));
+  appState.diurnalEnabled = false;
+  mark('R3', assert(
+    sim.envGrid.nightMode,
+    'Modo Noche manual vuelve a aplicarse al apagar el ciclo'
+  ));
+  appState.nightMode = false;
+  appState.ambientFaunaEnabled = true;
+  mark('R3', assert(
+    uiManager.refs.ambientFaunaCheckbox.checked,
+    'Fauna Ambiental se sincroniza independientemente'
+  ));
+  appState.ambientFaunaEnabled = false;
 
   // Upon building, the inspector displays the active species grammar.
   appState.activeSpeciesId = 'forest_canopy';

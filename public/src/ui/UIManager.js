@@ -87,6 +87,7 @@
       this._simControls();
 
       // Ambiente — what you change in the world.
+      const secAmbient = this._section('Ambiente', [this._ambientControls()], 'control');
       const secSun = this._section('Sol', [
         this._sunCompass(),
         this._diurnalControls()
@@ -111,7 +112,7 @@
       const secChallenges = this._section('Retos ecológicos', [this._challengeStrip()], 'play');
       const secExperiments = this._section('Escenas de ejemplo', [this._experimentButtons()], 'play');
 
-      [secSun, secClimate, secWind, secParams, secMetrics, secInspector, secGrammar, secChallenges, secExperiments]
+      [secAmbient, secSun, secClimate, secWind, secParams, secMetrics, secInspector, secGrammar, secChallenges, secExperiments]
         .forEach((sec) => this.root.appendChild(sec));
 
       if (CONFIG.FEATURES.GALLERY_ENABLED) {
@@ -158,6 +159,9 @@
           this._syncEnvironmentalControls();
           this._syncScannerLegend();
         }
+        if (key === 'nightMode' || key === 'ambientFaunaEnabled' || key === 'diurnalEnabled') {
+          this._syncAmbientControls();
+        }
         if (key === 'showHeatmap' || key === 'heatmapLayer') this._syncHeatmapControls();
         if (key === 'isPaused') this._syncPlayButtons();
         if (this.refs.sliders && this.refs.sliders[key] && typeof this.refs.sliders[key]._syncVal === 'function') {
@@ -173,9 +177,57 @@
       this._syncPlayButtons();
       this._refreshGrammar();
       this._syncEnvironmentalControls();
+      this._syncAmbientControls();
       this._refreshPlantInspector();
       this._refreshChallenges();
       this.refreshAiAvailability();
+    }
+
+    _ambientControls() {
+      const wrap = document.createElement('div');
+      wrap.className = 'hud-field ambient-controls';
+
+      const makeToggle = (labelText, title, checked, onChange) => {
+        const label = document.createElement('label');
+        label.className = 'hud-check hud-switch';
+        label.title = title;
+        const text = document.createElement('span');
+        text.textContent = labelText;
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = checked;
+        checkbox.addEventListener('change', () => onChange(checkbox.checked));
+        label.append(text, checkbox);
+        return { label, checkbox };
+      };
+
+      const nightToggle = makeToggle(
+        'Modo Noche',
+        'Fija la noche cuando el ciclo está apagado; al activar el ciclo, este controla la escena',
+        this.appState.nightMode,
+        (enabled) => { this.appState.nightMode = enabled; }
+      );
+      const faunaToggle = makeToggle(
+        'Fauna Ambiental',
+        'Activa o pausa los animales decorativos de la escena',
+        this.appState.ambientFaunaEnabled,
+        (enabled) => { this.appState.ambientFaunaEnabled = enabled; }
+      );
+      this.refs.nightModeCheckbox = nightToggle.checkbox;
+      this.refs.ambientFaunaCheckbox = faunaToggle.checkbox;
+      wrap.append(nightToggle.label, faunaToggle.label);
+      return wrap;
+    }
+
+    _syncAmbientControls() {
+      if (this.refs.nightModeCheckbox) {
+        this.refs.nightModeCheckbox.checked = Boolean(this.appState.nightMode);
+      }
+      if (this.refs.ambientFaunaCheckbox) {
+        this.refs.ambientFaunaCheckbox.checked = Boolean(this.appState.ambientFaunaEnabled);
+      }
+      const env = this.simEngine.envGrid;
+      if (env) env.nightMode = Boolean(this.appState.nightMode && !this.appState.diurnalEnabled);
     }
 
     // --- DOM Builders ---

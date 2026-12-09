@@ -432,6 +432,20 @@ console.log('\n[F13] Forest ladybugs (day) & night moths');
   check(count(f, 'moth', true) === 0, 'moths leave during rain');
 }
 
+console.log('\n[F14] Fauna toggle');
+{
+  const f = new FaunaSystem();
+  run(f, world(), 10);
+  check(f.creatures.length > 0, 'fauna starts populated when enabled');
+  f.setEnabled(false);
+  check(!f.enabled && f.creatures.length === 0, 'disabling fauna clears active creatures');
+  f.update(10, world());
+  check(f.creatures.length === 0, 'disabled fauna does not spawn or update creatures');
+  f.setEnabled(true);
+  run(f, world(), 10);
+  check(f.enabled && f.creatures.length > 0, 'fauna can be enabled again');
+}
+
 console.log('\n============================');
 console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
 process.exit(failed ? 1 : 0);

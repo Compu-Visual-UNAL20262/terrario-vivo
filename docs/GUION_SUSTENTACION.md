@@ -114,6 +114,7 @@
 - **Guión hablado:**
   > **🎤 Interacción con el público:** *"Tenemos dos formas reales de rescatar estos helechos dormantes: ¿prefieren que **inclinemos la luz del sol** o que **podemos una rama líder** de arriba?"* *(Pausa de 3–5 s; escucha al público y ejecuta su elección).*
   > "Perfecto, hacemos eso primero: con **Vector** (`4`) inclinamos la luz lateral bajo las copas —o con **Poda** (`5`) abrimos un claro en cascada—. De inmediato los helechos superan su umbral mínimo, despiertan y el árbol reacciona activando brotes nuevos."
+  > "También podemos intervenir el terreno con la **herramienta de piedra** (`2`): alternamos entre colocar y quitar rocas y elegimos el tamaño de la brocha. No son solo decoración: bloquean el paso de los brotes, proyectan sombras que cambian la luz disponible y sirven de soporte para los líquenes."
 - **Cue / Puente:** Farid hace clic sobre el árbol podado para abrir el **Inspector Biológico** y pulsa **`H`** para limpiar el mapa de calor.
 
 ---

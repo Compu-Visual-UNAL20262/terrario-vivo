@@ -58,6 +58,32 @@ console.log('\n[S3] Day, twilight and night');
   env.weatherProfile = 'rain';
   check(at(90, 1).sun.alpha < 0.5, 'rain clouds dim the sun');
   env.weatherProfile = 'normal';
+  const nightIncident = w.CONFIG.DIURNAL.NIGHT_LIGHT_FLOOR;
+  env.setIncidentLight(nightIncident);
+  env.setLightAngleDeg(90);
+  const cycleNight = env._skyBodies();
+  const cycleNightColors = env.getSkyAndGroundColors();
+  const readVeilAlpha = () => {
+    let alpha = null;
+    env._drawNightVeil({
+      noStroke() {},
+      fill(_r, _g, _b, nextAlpha) { alpha = nextAlpha; },
+      fillRect() {}
+    }, env.nightMode ? nightIncident : env.incidentLight);
+    return alpha;
+  };
+  const cycleNightVeil = readVeilAlpha();
+  env.nightMode = true;
+  env.setIncidentLight(1);
+  env.setLightAngleDeg(90);
+  const forcedNight = env._skyBodies();
+  check(JSON.stringify(forcedNight) === JSON.stringify(cycleNight),
+    'visual night mode matches cycle-night sun, moon and stars');
+  check(env.getIncidentLight() === 1, 'visual night mode leaves simulation incident light unchanged');
+  check(JSON.stringify(env.getSkyAndGroundColors()) === JSON.stringify(cycleNightColors) &&
+    readVeilAlpha() === cycleNightVeil,
+  'visual night mode matches the cycle-night backdrop tint');
+  env.nightMode = false;
 }
 
 console.log('\n[S4] Drawing');
