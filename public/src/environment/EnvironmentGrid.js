@@ -64,8 +64,21 @@
       this._nutrientBuffer = null;
       // Offscreen static terrain cache (invalidated on light/rock/fertilizer edits).
       this._terrainCache = null;
+      this._terrainCtx = null;
       this._dirtyTerrain = true;
       this._terrainTick = 0;
+      this._terrainHasVisibleNutrients = false;
+      // Offscreen Ecological Scanner [H] cache (invalidated only when grid/options change).
+      this._heatmapCache = null;
+      this._heatmapCtx = null;
+      this._heatmapKey = '';
+      this._heatmapVersion = 0;
+      // Cached mean marine current vector (O(1) lookup for streaks, BrushTool, UIManager).
+      this._avgFlowX = 0;
+      this._avgFlowY = 0;
+      this._flowCacheDirty = true;
+      // Small memoized CSS rgba string cache for direct Canvas2D paths.
+      this._cssColorCache = new Map();
       this.reset(this.biomeId);
     }
 
@@ -162,8 +175,113 @@
       }
 
       // Recompute initial lighting over the freshly initialized grid.
+      this._flowCacheDirty = true;
+      this._terrainHasVisibleNutrients = false;
+      this._heatmapVersion += 1;
       this._dirtyLight = true;
       this.recomputeLight();
+    }
+
+    /** Returns the cached mean water flow vector (recomputed lazily when water cells change). */
+    getAverageWaterFlow() {
+      if (this._flowCacheDirty) {
+        const S = CONFIG.SUBSTRATES;
+        let sx = 0;
+        let sy = 0;
+        let n = 0;
+        const cells = this.cells;
+        for (let i = 0; i < cells.length; i++) {
+          const c = cells[i];
+          if (c && !c.isObstacle && c.substrateType === S.WATER) {
+            sx += c.flowX;
+            sy += c.flowY;
+            n++;
+          }
+        }
+        this._avgFlowX = n ? sx / n : 0;
+        this._avgFlowY = n ? sy / n : 0;
+        this._flowCacheDirty = false;
+      }
+      return { flowX: this._avgFlowX, flowY: this._avgFlowY };
+    }
+
+    /** True once an offscreen static terrain canvas has been populated. */
+    isTerrainCached() {
+      return Boolean(this._terrainCache && !this._dirtyTerrain);
+    }
+
+    /**
+     * Computes exact top-sky and bottom-ground CSS rgb() strings analytically
+     * (replaces slow canvas `getImageData` GPU readbacks in sketch.js).
+     */
+    getSkyAndGroundColors() {
+      const B = CONFIG.BIOMES;
+      const E = this.skyExtra || 0;
+      let sky;
+      let ground;
+      if (this.biomeId === B.CORAL_REEF) {
+        sky = E > 0 ? [224, 252, 255] : [165, 243, 252];
+        ground = [234, 197, 102];
+      } else if (this.biomeId === B.ARID_CAVE) {
+        sky = E > 0 ? [255, 251, 235] : [254, 243, 199];
+        ground = [168, 108, 6];
+      } else {
+        sky = E > 0 ? [96, 165, 250] : [147, 213, 253];
+        ground = [102, 52, 20];
+      }
+
+      const blend = (base, ovR, ovG, ovB, a255) => {
+        if (a255 <= 0) return base;
+        const a = a255 / 255;
+        const inv = 1 - a;
+        return [
+          Math.round(base[0] * inv + ovR * a),
+          Math.round(base[1] * inv + ovG * a),
+          Math.round(base[2] * inv + ovB * a)
+        ];
+      };
+
+      const dim = 1 - this.incidentLight;
+      if (dim > 0.01) {
+        const na = Math.min(72, Math.floor(dim * 110));
+        sky = blend(sky, 30, 27, 75, na);
+        ground = blend(ground, 30, 27, 75, na);
+      }
+
+      if (this.rows > 1 && this.cells.length > this.cols) {
+        let lightSum = 0;
+        let count = 0;
+        const start = Math.floor(this.cols * 0.35);
+        const end = Math.floor(this.cols * 0.65);
+        for (let x = start; x < end; x++) {
+          const c = this.cells[this.cols + x];
+          if (c && !c.isObstacle) {
+            lightSum += c.light;
+            count++;
+          }
+        }
+        if (count > 0) {
+          const shade = 0.74 - lightSum / count;
+          if (shade > 0.04) {
+            sky = blend(sky, 15, 23, 42, Math.min(48, Math.floor(shade * 72)));
+          }
+        }
+      }
+
+      const weather = this.weatherProfile || 'normal';
+      const isReef = this.biomeId === B.CORAL_REEF;
+      if (weather === 'rain') {
+        sky = blend(sky, 71, 96, 132, isReef ? 28 : 48);
+      } else if (weather === 'drought') {
+        sky = blend(sky, 245, 158, 11, isReef ? 18 : 30);
+      } else if (weather === 'marine') {
+        sky = blend(sky, 56, 189, 248, 22);
+      }
+
+      return {
+        sky: `rgb(${sky[0]}, ${sky[1]}, ${sky[2]})`,
+        ground: `rgb(${ground[0]}, ${ground[1]}, ${ground[2]})`
+      };
     }
 
     /** Converts pixel coordinates to a grid cell. @returns {object|null} */
@@ -281,6 +399,7 @@
       const c = this.cells[this._idx(cx, cy)];
       const taken = Math.min(c.nutrients, cost);
       c.nutrients -= taken;
+      if (taken > 0) this._heatmapVersion += 1;
       return taken;
     }
 
@@ -290,7 +409,10 @@
       const c = this.cells[this._idx(cx, cy)];
       c.nutrients = Math.min(1.0, c.nutrients + amount);
       if (amount > 0 && markFertilized) c._fertilized = true;
-      if (amount > 0) this._dirtyTerrain = true;
+      if (amount > 0) {
+        this._dirtyTerrain = true;
+        this._heatmapVersion += 1;
+      }
     }
 
     /** Sets absolute nutrient value in [0..1] (used by experiments/import). */
@@ -300,6 +422,7 @@
       c.nutrients = Math.max(0, Math.min(1.0, value));
       c._fertilized = c.nutrients >= 0.9;
       this._dirtyTerrain = true;
+      this._heatmapVersion += 1;
     }
 
     /**
@@ -321,19 +444,26 @@
         c.opacity = 0.0;
         c.substrateType = isSubstrate ? this._substrateBottom : this._substrateTop;
         c.isAnchorable = isSubstrate;
-        if (c.substrateType === CONFIG.SUBSTRATES.WATER) this._adoptNeighborFlow(cx, cy);
+        if (c.substrateType === CONFIG.SUBSTRATES.WATER) {
+          this._adoptNeighborFlow(cx, cy);
+          this._flowCacheDirty = true;
+        }
         this._dirtyLight = true;
+        this._heatmapVersion += 1;
         return true;
       }
       const wasObstacle = c.isObstacle;
+      const wasWater = c.substrateType === CONFIG.SUBSTRATES.WATER;
       c.isObstacle = true;
       c.opacity = 1.0;
       c.substrateType = CONFIG.SUBSTRATES.ROCK;
       if (!wasObstacle) this._obstacleCount += 1;
+      if (wasWater) this._flowCacheDirty = true;
       // In coral reefs and arid caves, rock is anchorable (corals/lichens).
       const B = CONFIG.BIOMES;
       c.isAnchorable = this.biomeId === B.CORAL_REEF || this.biomeId === B.ARID_CAVE;
       this._dirtyLight = true;
+      this._heatmapVersion += 1;
       return true;
     }
 
@@ -364,6 +494,7 @@
         if (!c.isObstacle) c.opacity = 0.0;
       }
       this._dirtyLight = true;
+      this._heatmapVersion += 1;
     }
 
     /** Sets the flow vector in a cell. */
@@ -372,6 +503,8 @@
       const c = this.cells[this._idx(cx, cy)];
       c.flowX = fx;
       c.flowY = fy;
+      this._flowCacheDirty = true;
+      this._heatmapVersion += 1;
     }
 
     /** Paints or erases a circular rock brush and recomputes shadows when changed. */
@@ -421,6 +554,8 @@
           this._addNutrientsIdx(i, amount);
         }
       }
+      this._dirtyTerrain = true;
+      this._heatmapVersion += 1;
     }
 
     /**
@@ -466,6 +601,10 @@
           c.flowY = vy;
         }
       }
+      this._avgFlowX = vx;
+      this._avgFlowY = vy;
+      this._flowCacheDirty = false;
+      this._heatmapVersion += 1;
     }
 
     /**
@@ -535,6 +674,7 @@
       if (next === this.incidentLight) return;
       this.incidentLight = next;
       this._dirtyLight = true;
+      this._heatmapVersion += 1;
     }
 
     /** @returns {number} Incident sun intensity in [0, 1]. */
@@ -572,8 +712,12 @@
     setWindVector(wx, wy) {
       const x = Number(wx);
       const y = Number(wy);
-      this.windX = Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0;
-      this.windY = Number.isFinite(y) ? Math.max(-1, Math.min(1, y)) : 0;
+      const nx = Number.isFinite(x) ? Math.max(-1, Math.min(1, x)) : 0;
+      const ny = Number.isFinite(y) ? Math.max(-1, Math.min(1, y)) : 0;
+      if (nx === this.windX && ny === this.windY) return;
+      this.windX = nx;
+      this.windY = ny;
+      this._heatmapVersion += 1;
     }
 
     /** @returns {{ windX: number, windY: number }} */
@@ -616,6 +760,7 @@
         if (e2 < dx) { err += dx; cy += sy; }
       }
       this._dirtyLight = true;
+      this._heatmapVersion += 1;
     }
 
     /**
@@ -723,6 +868,7 @@
       }
       this._dirtyLight = false;
       this._dirtyTerrain = true;
+      this._heatmapVersion += 1;
     }
 
     /** Returns cell light with boundary clamping (above top edge => incident sun light). */
@@ -812,6 +958,9 @@
       const regenSoil = 0.03 * dt * target * soilFactor;
       const regenSand = 0.006 * dt * target * sandFactor;
       const regenWater = 0.05 * dt * target * waterFactor; // marine current nutrient replenishment
+      const waterPocketThresh = Math.max(0.55, target + 0.08);
+      const soilPocketThresh = target + 0.06;
+      let hasVisibleNutrients = false;
       const hypot = Math.hypot; // local alias: avoids repeated global lookups in the hot loop
       for (let y = 0; y < rows; y++) {
         const rowBase = y * cols;
@@ -822,20 +971,27 @@
           if (!c.isObstacle) {
             if (c.substrateType === SOIL) {
               if (n < target) n = Math.min(target, n + regenSoil);
+              if (!hasVisibleNutrients && n >= 0.72 && (c._fertilized || n > soilPocketThresh)) hasVisibleNutrients = true;
             } else if (c.substrateType === SAND) {
               if (n < target) n = Math.min(target, n + regenSand);
+              if (!hasVisibleNutrients && n >= 0.72 && (c._fertilized || n > soilPocketThresh)) hasVisibleNutrients = true;
             } else if (c.substrateType === WATER) {
               // Marine current renews dissolved nutrients proportionally to flow magnitude.
               const mag = hypot(c.flowX, c.flowY);
               const flowMag = mag < 1 ? mag : 1;
               if (n < target) n = Math.min(target, n + regenWater * (0.3 + 0.7 * flowMag));
+              if (!hasVisibleNutrients && n >= 0.45 && (c._fertilized || n >= waterPocketThresh)) hasVisibleNutrients = true;
             }
           }
           c.nutrients = n < 0 ? 0 : (n > 1.0 ? 1.0 : n);
         }
       }
+      this._heatmapVersion += 1;
       this._terrainTick = (this._terrainTick || 0) + 1;
-      if (this._terrainTick % 8 === 0) this._dirtyTerrain = true;
+      if (this._terrainTick % 8 === 0 && (hasVisibleNutrients || this._terrainHasVisibleNutrients)) {
+        this._dirtyTerrain = true;
+      }
+      this._terrainHasVisibleNutrients = hasVisibleNutrients;
     }
 
     /** Returns true if two cells share the same diffusive medium. */
@@ -886,49 +1042,213 @@
       this._dirtyTerrain = true;
     }
 
+    _cssRgba(r, g, b, a) {
+      if (a === undefined || a >= 255) {
+        const key = (r << 16) | (g << 8) | b;
+        let s = this._cssColorCache.get(key);
+        if (!s) {
+          s = `rgb(${r},${g},${b})`;
+          this._cssColorCache.set(key, s);
+        }
+        return s;
+      }
+      const ai = a <= 0 ? 0 : (a >= 255 ? 255 : Math.round(a));
+      const key = `${r},${g},${b},${ai}`;
+      let s = this._cssColorCache.get(key);
+      if (!s) {
+        s = `rgba(${r},${g},${b},${Math.round((ai / 255) * 1000) / 1000})`;
+        this._cssColorCache.set(key, s);
+      }
+      return s;
+    }
+
+    _makeBackend(ctx) {
+      if (!ctx) return this._p5Backend();
+      const self = this;
+      let lastFill = null;
+      let lastStroke = null;
+      let lastWeight = -1;
+      return {
+        isCtx: true,
+        save() { ctx.save(); },
+        restore() { ctx.restore(); lastFill = null; lastStroke = null; lastWeight = -1; },
+        noStroke() {},
+        fill(r, g, b, a) {
+          const col = self._cssRgba(r, g, b, a);
+          if (lastFill !== col) { lastFill = col; ctx.fillStyle = col; }
+        },
+        fillRect(x, y, w, h) { ctx.fillRect(x, y, w, h); },
+        rect(x, y, w, h, tl = 0, tr = tl, br = tl, bl = tl) {
+          if (tl === 0 && tr === 0 && br === 0 && bl === 0) {
+            ctx.fillRect(x, y, w, h);
+            return;
+          }
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, [tl, tr, br, bl]);
+          else ctx.rect(x, y, w, h);
+          ctx.fill();
+        },
+        strokeRect(x, y, w, h, tl = 0, tr = tl, br = tl, bl = tl) {
+          ctx.beginPath();
+          if ((tl || tr || br || bl) && typeof ctx.roundRect === 'function') {
+            ctx.roundRect(x, y, w, h, [tl, tr, br, bl]);
+          } else {
+            ctx.rect(x, y, w, h);
+          }
+          ctx.fill();
+          ctx.stroke();
+        },
+        stroke(r, g, b, a, w) {
+          const col = self._cssRgba(r, g, b, a);
+          if (lastStroke !== col) { lastStroke = col; ctx.strokeStyle = col; }
+          if (w !== undefined && lastWeight !== w) { lastWeight = w; ctx.lineWidth = w; }
+        },
+        strokeWeight(w) { if (lastWeight !== w) { lastWeight = w; ctx.lineWidth = w; } },
+        line(x1, y1, x2, y2) {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        },
+        beginLines() { ctx.beginPath(); },
+        addLine(x1, y1, x2, y2) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); },
+        strokeLines() { ctx.stroke(); },
+        circle(cx, cy, d) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, d * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+        },
+        ellipse(cx, cy, w, h) {
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, w * 0.5, h * 0.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        },
+        quad(x1, y1, x2, y2, x3, y3, x4, y4) {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.lineTo(x3, y3);
+          ctx.lineTo(x4, y4);
+          ctx.closePath();
+          ctx.fill();
+        },
+        triangle(x1, y1, x2, y2, x3, y3, withStroke = false) {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.lineTo(x3, y3);
+          ctx.closePath();
+          ctx.fill();
+          if (withStroke) ctx.stroke();
+        },
+        text(str, x, y, sizePx) {
+          ctx.font = `${sizePx || 11}px sans-serif`;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(str, x, y);
+        }
+      };
+    }
+
+    _p5Backend() {
+      let lastFillKey = '';
+      return {
+        isCtx: false,
+        save() { push(); },
+        restore() { pop(); lastFillKey = ''; },
+        noStroke() { noStroke(); },
+        fill(r, g, b, a) {
+          const k = a === undefined ? `${r},${g},${b}` : `${r},${g},${b},${a}`;
+          if (lastFillKey === k) return;
+          lastFillKey = k;
+          if (a === undefined) fill(r, g, b);
+          else fill(r, g, b, a);
+        },
+        fillRect(x, y, w, h) { rect(x, y, w, h); },
+        rect(x, y, w, h, tl, tr, br, bl) {
+          if (tl === undefined) rect(x, y, w, h);
+          else rect(x, y, w, h, tl, tr, br, bl);
+        },
+        strokeRect(x, y, w, h, tl, tr, br, bl) {
+          if (tl === undefined) rect(x, y, w, h);
+          else rect(x, y, w, h, tl, tr, br, bl);
+        },
+        stroke(r, g, b, a, w) {
+          if (w !== undefined) strokeWeight(w);
+          if (a === undefined) stroke(r, g, b);
+          else stroke(r, g, b, a);
+        },
+        strokeWeight(w) { strokeWeight(w); },
+        line(x1, y1, x2, y2) { line(x1, y1, x2, y2); },
+        beginLines() {},
+        addLine(x1, y1, x2, y2) { line(x1, y1, x2, y2); },
+        strokeLines() {},
+        circle(cx, cy, d) { circle(cx, cy, d); },
+        ellipse(cx, cy, w, h) { ellipse(cx, cy, w, h); },
+        quad(x1, y1, x2, y2, x3, y3, x4, y4) { quad(x1, y1, x2, y2, x3, y3, x4, y4); },
+        triangle(x1, y1, x2, y2, x3, y3) { triangle(x1, y1, x2, y2, x3, y3); },
+        text(str, x, y, sizePx) {
+          textSize(sizePx || 11);
+          textAlign(LEFT, CENTER);
+          text(str, x, y);
+        }
+      };
+    }
+
     drawTerrain() {
       const B = CONFIG.BIOMES;
       const canCache =
         typeof drawingContext !== 'undefined' &&
         drawingContext &&
         drawingContext.canvas &&
+        typeof drawingContext.drawImage === 'function' &&
         typeof document !== 'undefined' &&
         typeof document.createElement === 'function';
 
+      let directCtx = null;
       if (canCache) {
         const src = drawingContext.canvas;
         if (!this._terrainCache) {
           this._terrainCache = document.createElement('canvas');
+          this._terrainCtx = this._terrainCache.getContext ? this._terrainCache.getContext('2d') : null;
         }
         const cache = this._terrainCache;
-        if (this._dirtyTerrain || cache.width !== src.width || cache.height !== src.height) {
-          this._drawTerrainStatic();
-          if (cache.width !== src.width) cache.width = src.width;
-          if (cache.height !== src.height) cache.height = src.height;
-          const ctx = cache.getContext && cache.getContext('2d');
-          if (ctx) {
+        const ctx = this._terrainCtx;
+        if (ctx && typeof ctx.fillRect === 'function') {
+          if (this._dirtyTerrain || cache.width !== src.width || cache.height !== src.height) {
+            if (cache.width !== src.width) cache.width = src.width;
+            if (cache.height !== src.height) cache.height = src.height;
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
             ctx.clearRect(0, 0, cache.width, cache.height);
-            ctx.drawImage(src, 0, 0);
+            ctx.translate(0, this.skyExtra || 0);
+            this._drawTerrainStatic(this._makeBackend(ctx));
+            ctx.restore();
             this._dirtyTerrain = false;
           }
-        } else {
           drawingContext.save();
           drawingContext.setTransform(1, 0, 0, 1, 0, 0);
           drawingContext.drawImage(cache, 0, 0);
           drawingContext.restore();
+          directCtx = drawingContext;
+        } else {
+          this._drawTerrainStatic(this._p5Backend());
         }
       } else {
-        this._drawTerrainStatic();
+        this._drawTerrainStatic(this._p5Backend());
       }
 
       // Per-frame animated atmospheric overlays (never baked into static cache).
+      const overlayB = (directCtx && typeof directCtx.fillRect === 'function' && typeof directCtx.beginPath === 'function')
+        ? this._makeBackend(directCtx)
+        : this._p5Backend();
       const surfaceY = this._surfaceRow() * this.cell;
       if (this.biomeId === B.FOREST) {
-        this._drawClouds();
+        this._drawClouds(overlayB);
       } else if (this.biomeId === B.CORAL_REEF) {
-        this._drawCurrentStreaks(surfaceY);
+        this._drawCurrentStreaks(surfaceY, overlayB);
       }
-      this._drawWeatherOverlay(surfaceY);
+      this._drawWeatherOverlay(surfaceY, overlayB);
     }
 
     /**
@@ -936,7 +1256,7 @@
      * for 'rain', 'drought', and 'marine' so climate presets are immediately
      * legible across sky, horizon, and wind streaks.
      */
-    _drawWeatherOverlay(surfaceY) {
+    _drawWeatherOverlay(surfaceY, b = this._p5Backend()) {
       const weather = this.weatherProfile || 'normal';
       if (weather === 'normal') return;
       const W = CONFIG.CANVAS_WIDTH;
@@ -944,84 +1264,87 @@
       const isReef = this.biomeId === CONFIG.BIOMES.CORAL_REEF;
       const E = this.skyExtra || 0; // sky band above the world
 
-      noStroke();
+      b.noStroke();
       if (weather === 'rain') {
-        fill(71, 96, 132, isReef ? 28 : 48);
-        rect(0, -E, W, surfaceY + E);
+        b.fill(71, 96, 132, isReef ? 28 : 48);
+        b.fillRect(0, -E, W, surfaceY + E);
         if (isReef) {
-          fill(165, 243, 252, 28);
-          rect(0, 0, W, 18);
+          b.fill(165, 243, 252, 28);
+          b.fillRect(0, 0, W, 18);
           return;
         }
-        fill(56, 189, 248, 24);
-        rect(0, surfaceY, W, 12);
-        stroke(186, 230, 253, 125);
-        strokeWeight(1.5);
+        b.fill(56, 189, 248, 24);
+        b.fillRect(0, surfaceY, W, 12);
+        b.stroke(186, 230, 253, 125, 1.5);
+        b.beginLines();
         const windDx = this.windX * 10;
         for (let i = 0; i < 42; i++) {
           const h = this._cellHash(i, 7, 13);
           const rx = (((h * W + fc * (this.windX * 3.5 + 0.5)) % W) + W) % W;
           const ry = -E + (i * 53 + fc * 7.5) % Math.max(20, surfaceY + E - 10);
-          line(rx, ry, rx + windDx, Math.min(surfaceY, ry + 11));
+          b.addLine(rx, ry, rx + windDx, Math.min(surfaceY, ry + 11));
         }
-        noStroke();
+        b.strokeLines();
+        b.noStroke();
       } else if (weather === 'drought') {
-        fill(245, 158, 11, isReef ? 18 : 30);
-        rect(0, -E, W, surfaceY + E);
+        b.fill(245, 158, 11, isReef ? 18 : 30);
+        b.fillRect(0, -E, W, surfaceY + E);
         if (!isReef) {
-          fill(180, 83, 9, 34);
-          rect(0, surfaceY, W, 12);
-          stroke(253, 224, 71, 80);
-          strokeWeight(1.2);
+          b.fill(180, 83, 9, 34);
+          b.fillRect(0, surfaceY, W, 12);
+          b.stroke(253, 224, 71, 80, 1.2);
+          b.beginLines();
           const vx = Math.abs(this.windX) > 0.05 ? this.windX * 2.4 : -1.2;
           for (let i = 0; i < 18; i++) {
             const h = this._cellHash(i, 19, 37);
             const sx = (((h * W + fc * vx) % W) + W) % W;
             const sy = surfaceY - 12 - (i * 19) % 130;
-            line(sx, sy, sx + (vx >= 0 ? 18 : -18), sy);
+            b.addLine(sx, sy, sx + (vx >= 0 ? 18 : -18), sy);
           }
-          noStroke();
+          b.strokeLines();
+          b.noStroke();
         }
       } else if (weather === 'marine') {
-        fill(56, 189, 248, 22);
-        rect(0, -E, W, surfaceY + E);
+        b.fill(56, 189, 248, 22);
+        b.fillRect(0, -E, W, surfaceY + E);
         if (isReef) {
-          fill(165, 243, 252, 24);
-          rect(0, 0, W, 22);
+          b.fill(165, 243, 252, 24);
+          b.fillRect(0, 0, W, 22);
           return;
         }
-        stroke(224, 247, 255, 105);
-        strokeWeight(1.5);
+        b.stroke(224, 247, 255, 105, 1.5);
+        b.beginLines();
         const vx = Math.abs(this.windX) > 0.05 ? this.windX * 4.2 : 3.2;
         const dir = vx >= 0 ? 1 : -1;
         for (let i = 0; i < 20; i++) {
           const h = this._cellHash(i, 23, 53);
           const sx = (((h * W + fc * vx) % W) + W) % W;
           const sy = 28 + ((i * 37) % Math.max(40, surfaceY - 60));
-          line(sx, sy, sx + dir * 26, sy + this.windY * 8);
+          b.addLine(sx, sy, sx + dir * 26, sy + this.windY * 8);
         }
-        noStroke();
+        b.strokeLines();
+        b.noStroke();
       }
     }
 
-    _drawTerrainStatic() {
+    _drawTerrainStatic(b = this._p5Backend()) {
       const B = CONFIG.BIOMES;
-      this._drawSkyExtension();
+      this._drawSkyExtension(b);
       switch (this.biomeId) {
-        case B.CORAL_REEF: this._drawReef(); break;
-        case B.ARID_CAVE: this._drawArid(); break;
+        case B.CORAL_REEF: this._drawReef(b); break;
+        case B.ARID_CAVE: this._drawArid(b); break;
         case B.FOREST:
-        default: this._drawForest(); break;
+        default: this._drawForest(b); break;
       }
-      this._drawNightVeil();
-      this._drawObstacles();
+      this._drawNightVeil(b);
+      this._drawObstacles(b);
       // Subtle atmospheric shadow veil + organic fertilizer pockets visible even
       // without enabling the Heatmap (deterministic, flicker-free, cheap).
-      this._drawAmbientShadows();
-      this._drawFertilizerPockets();
-      this._drawSurfaceLine();
+      this._drawAmbientShadows(b);
+      this._drawFertilizerPockets(b);
+      this._drawSurfaceLine(b);
       if (this.biomeId === B.FOREST) {
-        this._drawGrassTufts(this._surfaceRow() * this.cell);
+        this._drawGrassTufts(this._surfaceRow() * this.cell, b);
       }
     }
 
@@ -1030,7 +1353,7 @@
      * biome's backdrop upward: deeper blue sky (forest), brighter water near
      * the surface (reef), open amber skylight framed by rock walls (cave).
      */
-    _drawSkyExtension() {
+    _drawSkyExtension(b = this._p5Backend()) {
       const E = this.skyExtra || 0;
       if (E <= 0) return;
       const W = CONFIG.CANVAS_WIDTH;
@@ -1038,16 +1361,16 @@
       const stepped = (zenith, top) => {
         const bands = Math.max(6, Math.ceil(E / 26));
         const stepH = Math.ceil(E / bands);
-        noStroke();
+        b.noStroke();
         for (let i = 0; i < bands; i++) {
           const u = bands > 1 ? i / (bands - 1) : 1;
-          fill(
+          b.fill(
             Math.round(zenith[0] + (top[0] - zenith[0]) * u),
             Math.round(zenith[1] + (top[1] - zenith[1]) * u),
             Math.round(zenith[2] + (top[2] - zenith[2]) * u)
           );
           const yy = -E + i * stepH;
-          rect(0, yy, W, Math.min(stepH + 1, -yy));
+          b.fillRect(0, yy, W, Math.min(stepH + 1, -yy));
         }
       };
       if (this.biomeId === B.CORAL_REEF) {
@@ -1058,13 +1381,13 @@
         stepped([255, 251, 235], [254, 243, 199]);
         // Rock walls rising from the vault shoulders, funnelling the skylight.
         const spread = E * 0.35;
-        noStroke();
-        fill(120, 92, 68);
-        quad(0, -E, 290 + spread, -E, 290, 0, 0, 0);
-        quad(W - 290 - spread, -E, W, -E, W, 0, W - 290, 0);
-        fill(87, 65, 47);
-        quad(0, -E, 220 + spread * 0.8, -E, 220, 0, 0, 0);
-        quad(W - 220 - spread * 0.8, -E, W, -E, W, 0, W - 220, 0);
+        b.noStroke();
+        b.fill(120, 92, 68);
+        b.quad(0, -E, 290 + spread, -E, 290, 0, 0, 0);
+        b.quad(W - 290 - spread, -E, W, -E, W, 0, W - 290, 0);
+        b.fill(87, 65, 47);
+        b.quad(0, -E, 220 + spread * 0.8, -E, 220, 0, 0, 0);
+        b.quad(W - 220 - spread * 0.8, -E, W, -E, W, 0, W - 220, 0);
         return;
       }
       stepped([96, 165, 250], [147, 213, 253]);
@@ -1074,46 +1397,62 @@
      * Twilight/night tint over the backdrop, proportional to `1 - incidentLight`
      * and capped at alpha 72 so terrain stays readable. No-op at full daylight.
      */
-    _drawNightVeil() {
+    _drawNightVeil(b = this._p5Backend()) {
       const dim = 1 - this.incidentLight;
       if (dim <= 0.01) return;
-      noStroke();
-      fill(30, 27, 75, Math.min(72, Math.floor(dim * 110)));
+      b.noStroke();
+      b.fill(30, 27, 75, Math.min(72, Math.floor(dim * 110)));
       const E = this.skyExtra || 0;
-      rect(0, -E, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT + E);
+      b.fillRect(0, -E, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT + E);
     }
 
     /**
      * Renders a subtle cool shadow veil over AIR/WATER and topsoil cells where
      * trees or rocks attenuate incident light (`light < 0.72`), making canopy
      * shade competition and sun rotation immediately legible without Heatmap.
+     * Merges horizontal contiguous runs with the same alpha to minimize draw calls.
      */
-    _drawAmbientShadows() {
+    _drawAmbientShadows(b = this._p5Backend()) {
       const cell = this.cell;
-      const maxRow = Math.min(this.rows, this._surfaceRow() + 2);
-      noStroke();
+      const surfRow = this._surfaceRow();
+      const maxRow = Math.min(this.rows, surfRow + 2);
+      const cols = this.cols;
+      const cells = this.cells;
+      b.noStroke();
+
+      const shadeAlphaAt = (x, y, thresh) => {
+        const c = cells[y * cols + x];
+        if (!c || c.isObstacle) return 0;
+        const shade = thresh - c.light;
+        return shade > 0.04 ? Math.min(48, Math.floor(shade * 72)) : 0;
+      };
+
       // Continue the open-sky shading (e.g. at night) up through row 0 and the
       // visual sky band, using each column's top air cell, so no seam appears.
       const E = this.skyExtra || 0;
       if (E > 0 && this.rows > 1) {
-        for (let x = 0; x < this.cols; x++) {
-          const c = this.cells[this._idx(x, 1)];
-          if (!c || c.isObstacle) continue;
-          const shade = 0.74 - c.light;
-          if (shade <= 0.04) continue;
-          fill(15, 23, 42, Math.min(48, Math.floor(shade * 72)));
-          rect(x * cell, -E, cell, E + cell);
+        let x = 0;
+        while (x < cols) {
+          const a = shadeAlphaAt(x, 1, 0.74);
+          if (!a) { x++; continue; }
+          const x0 = x;
+          while (x + 1 < cols && shadeAlphaAt(x + 1, 1, 0.74) === a) x++;
+          b.fill(15, 23, 42, a);
+          b.fillRect(x0 * cell, -E, (x - x0 + 1) * cell, E + cell);
+          x++;
         }
       }
       for (let y = 1; y < maxRow; y++) {
-        for (let x = 0; x < this.cols; x++) {
-          const c = this.cells[this._idx(x, y)];
-          if (!c || c.isObstacle) continue;
-          const shade = y >= this._surfaceRow() ? (0.58 - c.light) : (0.74 - c.light);
-          if (shade <= 0.04) continue;
-          const alpha = Math.min(48, Math.floor(shade * 72));
-          fill(15, 23, 42, alpha);
-          rect(x * cell, y * cell, cell, cell);
+        const thresh = y >= surfRow ? 0.58 : 0.74;
+        let x = 0;
+        while (x < cols) {
+          const a = shadeAlphaAt(x, y, thresh);
+          if (!a) { x++; continue; }
+          const x0 = x;
+          while (x + 1 < cols && shadeAlphaAt(x + 1, y, thresh) === a) x++;
+          b.fill(15, 23, 42, a);
+          b.fillRect(x0 * cell, y * cell, (x - x0 + 1) * cell, cell);
+          x++;
         }
       }
     }
@@ -1123,56 +1462,75 @@
      * and deterministic mineral/humus granules in SOIL/SAND (or cyan plankton
      * shimmer in WATER) so fertilization is clearly visible without Heatmap.
      */
-    _drawFertilizerPockets() {
+    _drawFertilizerPockets(b = this._p5Backend()) {
       const S = CONFIG.SUBSTRATES;
+      const WATER = S.WATER;
+      const SOIL = S.SOIL;
+      const SAND = S.SAND;
       const cell = this.cell;
+      const cols = this.cols;
+      const cells = this.cells;
       const target = this._lastNutrientTarget ?? 0.7;
-      noStroke();
+      const waterThresh = Math.max(0.55, target + 0.08);
+      b.noStroke();
+
+      const waterAlpha = (c) => {
+        if (!c || c.isObstacle || c.substrateType !== WATER) return 0;
+        if (!c._fertilized && c.nutrients < waterThresh) return 0;
+        if (c.nutrients < 0.45) return 0;
+        return Math.min(70, Math.floor((c.nutrients - 0.45) * 130));
+      };
+
       for (let y = 0; y < this.rows; y++) {
-        for (let x = 0; x < this.cols; x++) {
-          const c = this.cells[this._idx(x, y)];
-          if (!c || c.isObstacle) continue;
-          if (c.substrateType === S.WATER) {
-            if (!c._fertilized && c.nutrients < Math.max(0.55, target + 0.08)) continue;
-            if (c.nutrients < 0.45) continue;
-            const a = Math.min(70, Math.floor((c.nutrients - 0.45) * 130));
-            fill(165, 243, 252, a);
-            rect(x * cell, y * cell, cell, cell);
+        const rowBase = y * cols;
+        let x = 0;
+        while (x < cols) {
+          const c = cells[rowBase + x];
+          if (!c || c.isObstacle) { x++; continue; }
+          if (c.substrateType === WATER) {
+            const a = waterAlpha(c);
+            if (!a) { x++; continue; }
+            const x0 = x;
+            while (x + 1 < cols && waterAlpha(cells[rowBase + x + 1]) === a) x++;
+            b.fill(165, 243, 252, a);
+            b.fillRect(x0 * cell, y * cell, (x - x0 + 1) * cell, cell);
+            x++;
             continue;
           }
-          if (c.substrateType !== S.SOIL && c.substrateType !== S.SAND) continue;
-          if (c.nutrients < 0.72) continue;
-          if (!c._fertilized && c.nutrients <= target + 0.06) continue;
-          const strength = Math.min(1, (c.nutrients - 0.72) / 0.28);
-          fill(187, 247, 208, Math.floor(32 + strength * 68));
-          rect(x * cell + 1, y * cell + 1, cell - 2, cell - 2, 2);
-          const h = this._cellHash(x, y, 79);
-          if (h > 0.45) {
-            fill(74, 222, 128, Math.floor(90 + strength * 110));
-            rect(x * cell + ((h * 29) % 6) + 2, y * cell + ((h * 53) % 6) + 2, 2, 2);
+          if ((c.substrateType === SOIL || c.substrateType === SAND) &&
+              c.nutrients >= 0.72 && (c._fertilized || c.nutrients > target + 0.06)) {
+            const strength = Math.min(1, (c.nutrients - 0.72) / 0.28);
+            b.fill(187, 247, 208, Math.floor(32 + strength * 68));
+            b.rect(x * cell + 1, y * cell + 1, cell - 2, cell - 2, 2);
+            const h = this._cellHash(x, y, 79);
+            if (h > 0.45) {
+              b.fill(74, 222, 128, Math.floor(90 + strength * 110));
+              b.fillRect(x * cell + ((h * 29) % 6) + 2, y * cell + ((h * 53) % 6) + 2, 2, 2);
+            }
           }
+          x++;
         }
       }
     }
 
     /** Helper: stepped horizontal gradient bands (fast pixel-art sky/water). */
-    _drawGradientBands(y0, y1, rgbTop, rgbMid, rgbBot, bands = 20) {
+    _drawGradientBands(y0, y1, rgbTop, rgbMid, rgbBot, bands = 20, b = this._p5Backend()) {
       const totalH = y1 - y0;
       const stepH = Math.ceil(totalH / bands);
-      noStroke();
+      b.noStroke();
       for (let i = 0; i < bands; i++) {
         const t = i / Math.max(1, bands - 1);
         const a = t < 0.5 ? rgbTop : rgbMid;
-        const b = t < 0.5 ? rgbMid : rgbBot;
+        const c = t < 0.5 ? rgbMid : rgbBot;
         const u = t < 0.5 ? t * 2 : (t - 0.5) * 2;
-        const r = Math.round(a[0] + (b[0] - a[0]) * u);
-        const g = Math.round(a[1] + (b[1] - a[1]) * u);
-        const bl = Math.round(a[2] + (b[2] - a[2]) * u);
+        const r = Math.round(a[0] + (c[0] - a[0]) * u);
+        const g = Math.round(a[1] + (c[1] - a[1]) * u);
+        const bl = Math.round(a[2] + (c[2] - a[2]) * u);
         const yy = y0 + i * stepH;
         const hh = Math.min(stepH + 1, y1 - yy);
         if (hh <= 0) break;
-        fill(r, g, bl);
-        rect(0, yy, CONFIG.CANVAS_WIDTH, hh);
+        b.fill(r, g, bl);
+        b.fillRect(0, yy, CONFIG.CANVAS_WIDTH, hh);
       }
     }
 
@@ -1180,20 +1538,20 @@
      * Draws soft diagonal sunbeams in the sky aligned with `(lightDirX, lightDirY)`.
      * Dragging the VECTOR brush rotates the sun and beams follow immediately.
      */
-    _drawSunBeams(surfaceY, alpha = 30) {
+    _drawSunBeams(surfaceY, alpha = 30, b = this._p5Backend()) {
       const W = CONFIG.CANVAS_WIDTH;
       const E = this.skyExtra || 0;
       const slope = this.lightDirX / (this.lightDirY || 1);
       const beamW = 52;
       const gap = W / 4;
-      noStroke();
-      fill(255, 248, 198, alpha);
+      b.noStroke();
+      b.fill(255, 248, 198, alpha);
       for (let i = 0; i < 4; i++) {
         const topX = gap * i + gap * 0.42 - slope * 90;
         const dxBottom = slope * surfaceY;
         const bx = topX - slope * E; // same line, extended up into the sky band
         const bxB = topX + dxBottom;
-        quad(bx, -E, bx + beamW, -E, bxB + beamW * 1.25, surfaceY, bxB, surfaceY);
+        b.quad(bx, -E, bx + beamW, -E, bxB + beamW * 1.25, surfaceY, bxB, surfaceY);
       }
     }
 
@@ -1201,20 +1559,10 @@
      * Draws smoothly drifting marine current streaks across the water column
      * oriented with `(flowX, flowY)`. Deterministic phase (zero Math.random()).
      */
-    _drawCurrentStreaks(surfaceY) {
-      const S = CONFIG.SUBSTRATES;
-      let fx = 0;
-      let fy = 0;
-      let n = 0;
-      for (let y = 0; y < this._surfaceRow(); y++) {
-        for (let x = 0; x < this.cols; x += 6) {
-          const c = this.cells[this._idx(x, y)];
-          if (c && c.substrateType === S.WATER) { fx += c.flowX; fy += c.flowY; n++; }
-        }
-      }
-      if (n === 0) return;
-      fx /= n;
-      fy /= n;
+    _drawCurrentStreaks(surfaceY, b = this._p5Backend()) {
+      const avg = this.getAverageWaterFlow();
+      const fx = avg.flowX;
+      const fy = avg.flowY;
       const mag = Math.hypot(fx, fy);
       if (mag < 0.01) return;
       const ux = fx / mag;
@@ -1223,20 +1571,34 @@
       const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
       const phase = (fc * (0.4 + mag * 1.1)) % 140;
 
-      strokeWeight(2);
+      // Batch tail pass and highlight pass so browser Canvas2D executes 2 strokes total.
+      b.stroke(224, 247, 255, 68, 2);
+      b.beginLines();
       for (let row = 0, gy = 48; gy < surfaceY - 28; gy += 62, row++) {
+        const ox = ((row * 47) % 70);
         for (let gx = -80; gx < CONFIG.CANVAS_WIDTH + 80; gx += 140) {
-          const ox = ((row * 47) % 70);
           const sx = gx + ox + ux * phase;
           const sy = gy + ((gx * 13) % 19) + uy * phase * 0.35;
           if (sy < 12 || sy > surfaceY - 14) continue;
-          stroke(224, 247, 255, 68);
-          line(sx, sy, sx + ux * len, sy + uy * len);
-          stroke(255, 255, 255, 110);
-          line(sx + ux * len * 0.55, sy + uy * len * 0.55, sx + ux * len, sy + uy * len);
+          b.addLine(sx, sy, sx + ux * len, sy + uy * len);
         }
       }
-      noStroke();
+      b.strokeLines();
+
+      b.stroke(255, 255, 255, 110, 2);
+      b.beginLines();
+      const headStart = len * 0.55;
+      for (let row = 0, gy = 48; gy < surfaceY - 28; gy += 62, row++) {
+        const ox = ((row * 47) % 70);
+        for (let gx = -80; gx < CONFIG.CANVAS_WIDTH + 80; gx += 140) {
+          const sx = gx + ox + ux * phase;
+          const sy = gy + ((gx * 13) % 19) + uy * phase * 0.35;
+          if (sy < 12 || sy > surfaceY - 14) continue;
+          b.addLine(sx + ux * headStart, sy + uy * headStart, sx + ux * len, sy + uy * len);
+        }
+      }
+      b.strokeLines();
+      b.noStroke();
     }
 
     /** Grid row where the substrate starts (consistent with reset()). */
@@ -1245,75 +1607,76 @@
     }
 
     /** Draws the crisp black line separating surface from substrate. */
-    _drawSurfaceLine() {
+    _drawSurfaceLine(b = this._p5Backend()) {
       const y = this._surfaceRow() * this.cell;
-      stroke(26, 26, 26);
-      strokeWeight(2);
-      line(0, y, CONFIG.CANVAS_WIDTH, y);
-      noStroke();
+      b.stroke(26, 26, 26, 255, 2);
+      b.line(0, y, CONFIG.CANVAS_WIDTH, y);
+      b.noStroke();
     }
 
     /** Draws obstacle cells (rocks) with layered pixel-art facets and outlines. */
-    _drawObstacles() {
+    _drawObstacles(b = this._p5Backend()) {
+      if (this._obstacleCount === 0) return;
       const cell = this.cell;
+      b.stroke(26, 26, 26, 255, 1);
       for (let y = 0; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
           if (!c.isObstacle) continue;
           const h = this._cellHash(x, y, 31);
           const shade = h > 0.66 ? 138 : (h < 0.33 ? 104 : 120);
-          stroke(26, 26, 26);
-          strokeWeight(1);
-          fill(shade, shade - 4, shade - 10);
-          rect(x * cell, y * cell, cell, cell);
-          // Top highlight bevel if cell above is open space.
+          b.fill(shade, shade - 4, shade - 10);
+          b.strokeRect(x * cell, y * cell, cell, cell);
+        }
+      }
+      b.noStroke();
+      b.fill(214, 211, 209, 170);
+      for (let y = 0; y < this.rows; y++) {
+        for (let x = 0; x < this.cols; x++) {
+          const c = this.cells[this._idx(x, y)];
+          if (!c.isObstacle) continue;
           const above = y > 0 ? this.cells[this._idx(x, y - 1)] : null;
           if (!above || !above.isObstacle) {
-            noStroke();
-            fill(214, 211, 209, 170);
-            rect(x * cell + 1, y * cell + 1, cell - 2, 2);
+            b.fillRect(x * cell + 1, y * cell + 1, cell - 2, 2);
           }
         }
       }
-      noStroke();
     }
 
     // ------------------------------------------------------------------
     // FOREST: stepped sky gradient + distant hills/treeline + sunbeams + grass tufts
     // ------------------------------------------------------------------
-    _drawForest() {
+    _drawForest(b = this._p5Backend()) {
       const surfaceY = this._surfaceRow() * this.cell;
       // Soft atmospheric sky gradient: sky blue -> pale cyan -> warm mist horizon.
-      this._drawGradientBands(0, surfaceY, [147, 213, 253], [198, 236, 255], [222, 247, 232], 18);
+      this._drawGradientBands(0, surfaceY, [147, 213, 253], [198, 236, 255], [222, 247, 232], 18, b);
 
       // Soft sun disc tracking `-lightDirX` near the upper sky.
       const sunX = CONFIG.CANVAS_WIDTH * 0.5 - this.lightDirX * 320;
       const sunY = 68 - (this.skyExtra || 0) * 0.55; // rises into the sky band
-      noStroke();
-      fill(254, 249, 195, 130);
-      circle(sunX, sunY, 92);
-      fill(253, 224, 71, 150);
-      circle(sunX, sunY, 54);
+      b.noStroke();
+      b.fill(254, 249, 195, 130);
+      b.circle(sunX, sunY, 92);
+      b.fill(253, 224, 71, 150);
+      b.circle(sunX, sunY, 54);
 
-      this._drawForestHorizon(surfaceY);
-      this._drawSunBeams(surfaceY, 28);
+      this._drawForestHorizon(surfaceY, b);
+      this._drawSunBeams(surfaceY, 28, b);
 
       // Rich turf band + layered forest loam below y = 480.
-      noStroke();
-      fill(34, 166, 92);
-      rect(0, surfaceY, CONFIG.CANVAS_WIDTH, 12);
-      stroke(26, 26, 26);
-      strokeWeight(2);
-      line(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, surfaceY + 12);
-      noStroke();
-      fill(124, 65, 26);
-      rect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, 34);
-      fill(102, 52, 20);
-      rect(0, surfaceY + 46, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 46);
-      this._drawSoilDetail(surfaceY);
+      b.noStroke();
+      b.fill(34, 166, 92);
+      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 12);
+      b.stroke(26, 26, 26, 255, 2);
+      b.line(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, surfaceY + 12);
+      b.noStroke();
+      b.fill(124, 65, 26);
+      b.fillRect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, 34);
+      b.fill(102, 52, 20);
+      b.fillRect(0, surfaceY + 46, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 46);
+      this._drawSoilDetail(b);
     }
 
-    /** Pale blue-green distant rolling hills & pixel-art treeline silhouette. */
     /**
      * Horizontal scale for decorative backdrop layouts authored on the original
      * 960 px-wide world, so hills/reefs/dunes span any CONFIG.CANVAS_WIDTH.
@@ -1323,42 +1686,42 @@
       return CONFIG.CANVAS_WIDTH / 960;
     }
 
-    _drawForestHorizon(surfaceY) {
+    _drawForestHorizon(surfaceY, b = this._p5Backend()) {
       const W = CONFIG.CANVAS_WIDTH;
       const k = this._decorScaleX();
-      noStroke();
+      b.noStroke();
       // Far misty ridge (#b5dfd6).
-      fill(176, 221, 212);
+      b.fill(176, 221, 212);
       const farHills = [
         [0, 74, 240], [180, 92, 280], [410, 68, 250], [610, 88, 260], [810, 72, 220]
       ];
       for (const [hx, hh, hw] of farHills) {
-        ellipse((hx + hw * 0.5) * k, surfaceY, hw * 1.25 * k, hh * 2);
+        b.ellipse((hx + hw * 0.5) * k, surfaceY, hw * 1.25 * k, hh * 2);
       }
 
       // Closer blue-green forested ridge (#8cc9b5) + pixel conifer silhouettes.
-      fill(140, 201, 181);
+      b.fill(140, 201, 181);
       const nearHills = [
         [-30, 48, 230], [160, 56, 240], [360, 42, 220], [540, 58, 250], [750, 46, 250]
       ];
       for (const [hx, hh, hw] of nearHills) {
-        ellipse((hx + hw * 0.5) * k, surfaceY, hw * 1.2 * k, hh * 1.9);
+        b.ellipse((hx + hw * 0.5) * k, surfaceY, hw * 1.2 * k, hh * 1.9);
       }
 
       // Stepped distant treeline silhouettes along horizon.
-      fill(112, 179, 156);
+      b.fill(112, 179, 156);
       for (let x = 12; x < W; x += 28) {
         const h = this._cellHash(x, 3, 61);
         if (h < 0.25) continue;
         const th = 16 + Math.floor(h * 24);
-        triangle(x, surfaceY, x + 14, surfaceY, x + 7, surfaceY - th);
-        triangle(x + 2, surfaceY - th * 0.45, x + 12, surfaceY - th * 0.45, x + 7, surfaceY - th - 7);
+        b.triangle(x, surfaceY, x + 14, surfaceY, x + 7, surfaceY - th);
+        b.triangle(x + 2, surfaceY - th * 0.45, x + 12, surfaceY - th * 0.45, x + 7, surfaceY - th - 7);
       }
     }
 
     /** Deterministic pixel-art grass blades rising above the surface line (`y = 480`). */
-    _drawGrassTufts(surfaceY) {
-      noStroke();
+    _drawGrassTufts(surfaceY, b = this._p5Backend()) {
+      b.noStroke();
       for (let cx = 0; cx < this.cols; cx++) {
         const cAbove = this.cells[this._idx(cx, this._surfaceRow() - 1)];
         const cSoil = this.cells[this._idx(cx, this._surfaceRow())];
@@ -1367,44 +1730,44 @@
         if (h < 0.32) continue;
         const bx = cx * this.cell + 2;
         const bh = 4 + Math.floor(h * 5);
-        fill(22, 101, 52);
-        rect(bx, surfaceY - bh, 2, bh);
-        fill(74, 222, 128);
-        rect(bx + 3, surfaceY - bh + 1, 2, Math.max(2, bh - 1));
+        b.fill(22, 101, 52);
+        b.fillRect(bx, surfaceY - bh, 2, bh);
+        b.fill(74, 222, 128);
+        b.fillRect(bx + 3, surfaceY - bh + 1, 2, Math.max(2, bh - 1));
         if (h > 0.72) {
-          fill(34, 197, 94);
-          rect(bx + 6, surfaceY - bh + 2, 2, Math.max(2, bh - 2));
+          b.fill(34, 197, 94);
+          b.fillRect(bx + 6, surfaceY - bh + 2, 2, Math.max(2, bh - 2));
         }
       }
     }
 
     /** Deterministic pebbles and organic specks in forest soil (below grass strip). */
-    _drawSoilDetail() {
+    _drawSoilDetail(b = this._p5Backend()) {
       const cell = this.cell;
       const startRow = this._surfaceRow() + 2;
-      noStroke();
+      b.noStroke();
       for (let y = startRow; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
           if (!c || c.isObstacle) continue;
           const h = this._cellHash(x, y, 11);
           if (h < 0.14) {
-            fill(82, 43, 14);
+            b.fill(82, 43, 14);
             const px = x * cell + ((h * 10) % (cell - 4));
             const py = y * cell + ((h * 37) % (cell - 4));
-            rect(px, py, 4, 3);
+            b.fillRect(px, py, 4, 3);
           } else if (h > 0.90) {
-            fill(161, 98, 7);
+            b.fill(161, 98, 7);
             const px = x * cell + ((h * 53) % (cell - 2));
             const py = y * cell + ((h * 19) % (cell - 2));
-            rect(px, py, 2, 2);
+            b.fillRect(px, py, 2, 2);
           }
         }
       }
     }
 
     /** Decorative slow-drifting pixel-art clouds modulated by wind & weather. */
-    _drawClouds() {
+    _drawClouds(b = this._p5Backend()) {
       const weather = this.weatherProfile || 'normal';
       const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
       const drift = Math.abs(this.windX) > 0.05 ? this.windX * 1.4 : 0.15;
@@ -1431,104 +1794,104 @@
       const lift = (this.skyExtra || 0) * 0.45; // keep clouds in the upper sky
       for (const cl of clouds) {
         const cx = (((cl.x * k + t) % span) + span) % span - 70;
-        this._pixelCloud(cx, cl.y - lift, cl.s, weather);
+        this._pixelCloud(cx, cl.y - lift, cl.s, weather, b);
       }
     }
 
     /** Stepped pixel-art cloud: shifts between crisp white, rain slate, and drought wisp. */
-    _pixelCloud(x, y, s, weather = 'normal') {
-      noStroke();
+    _pixelCloud(x, y, s, weather = 'normal', b = this._p5Backend()) {
+      b.noStroke();
       if (weather === 'rain') {
-        fill(100, 116, 139, 210);
-        rect(x, y + s * 0.6, s * 3.2, s * 0.85);
-        fill(148, 163, 184, 235);
+        b.fill(100, 116, 139, 210);
+        b.fillRect(x, y + s * 0.6, s * 3.2, s * 0.85);
+        b.fill(148, 163, 184, 235);
       } else if (weather === 'drought') {
-        fill(254, 240, 138, 95);
-        rect(x, y + s * 0.6, s * 3, s * 0.7);
-        fill(255, 251, 235, 115);
+        b.fill(254, 240, 138, 95);
+        b.fillRect(x, y + s * 0.6, s * 3, s * 0.7);
+        b.fill(255, 251, 235, 115);
       } else {
-        fill(147, 197, 253, 180);
-        rect(x, y + s * 0.6, s * 3, s * 0.8);
-        fill(255, 255, 255, 235);
+        b.fill(147, 197, 253, 180);
+        b.fillRect(x, y + s * 0.6, s * 3, s * 0.8);
+        b.fill(255, 255, 255, 235);
       }
-      rect(x, y + s * 0.4, s * 3, s * 0.8);
-      rect(x + s * 0.6, y, s * 1.8, s * 0.8);
-      rect(x + s * 1.4, y + s * 0.2, s * 1.2, s * 0.8);
+      b.fillRect(x, y + s * 0.4, s * 3, s * 0.8);
+      b.fillRect(x + s * 0.6, y, s * 1.8, s * 0.8);
+      b.fillRect(x + s * 1.4, y + s * 0.2, s * 1.2, s * 0.8);
     }
 
     // ------------------------------------------------------------------
     // CORAL_REEF: rich ocean depth gradient + distant reef silhouettes + currents
     // ------------------------------------------------------------------
-    _drawReef() {
+    _drawReef(b = this._p5Backend()) {
       const surfaceY = this._surfaceRow() * this.cell;
       // Rich stepped turquoise-to-cerulean ocean depth gradient (20 bands).
-      this._drawGradientBands(0, surfaceY, [165, 243, 252], [56, 189, 248], [14, 116, 144], 20);
+      this._drawGradientBands(0, surfaceY, [165, 243, 252], [56, 189, 248], [14, 116, 144], 20, b);
 
       // Sunlit underwater caustic shafts from water surface.
-      this._drawSunBeams(surfaceY * 0.82, 20);
+      this._drawSunBeams(surfaceY * 0.82, 20, b);
 
       // Distant soft reef ridge & coral head silhouettes on the horizon.
-      this._drawReefHorizon(surfaceY);
+      this._drawReefHorizon(surfaceY, b);
 
       // Layered reef seabed sand + coralline sub-layer.
-      noStroke();
-      fill(253, 230, 138);
-      rect(0, surfaceY, CONFIG.CANVAS_WIDTH, 18);
-      fill(234, 197, 102);
-      rect(0, surfaceY + 18, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 18);
-      this._drawReefFloorDetail();
-      this._reefFormations(surfaceY);
+      b.noStroke();
+      b.fill(253, 230, 138);
+      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 18);
+      b.fill(234, 197, 102);
+      b.fillRect(0, surfaceY + 18, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 18);
+      this._drawReefFloorDetail(b);
+      this._reefFormations(surfaceY, b);
     }
 
     /** Soft distant reef seamounts and coral head silhouettes in deep teal. */
-    _drawReefHorizon(surfaceY) {
+    _drawReefHorizon(surfaceY, b = this._p5Backend()) {
       const k = this._decorScaleX();
-      noStroke();
-      fill(12, 92, 118, 135);
+      b.noStroke();
+      b.fill(12, 92, 118, 135);
       const mounts = [
         [20, 96, 210], [210, 74, 180], [420, 108, 240], [650, 82, 200], [820, 94, 180]
       ];
       for (const [mx, mh, mw] of mounts) {
-        rect(mx * k, surfaceY - mh, mw * k, mh, 28, 28, 0, 0);
+        b.rect(mx * k, surfaceY - mh, mw * k, mh, 28, 28, 0, 0);
       }
       // Distant branching/table coral silhouettes along reef crest.
-      fill(8, 74, 98, 150);
+      b.fill(8, 74, 98, 150);
       const tables = [
         [70, 112, 54], [280, 92, 46], [510, 124, 62], [735, 98, 50]
       ];
       for (const [tx0, tyOff, tw] of tables) {
         const tx = tx0 * k;
-        rect(tx + tw * 0.38, surfaceY - tyOff, tw * 0.24, tyOff);
-        ellipse(tx + tw * 0.5, surfaceY - tyOff, tw, 14);
+        b.fillRect(tx + tw * 0.38, surfaceY - tyOff, tw * 0.24, tyOff);
+        b.ellipse(tx + tw * 0.5, surfaceY - tyOff, tw, 14);
       }
     }
 
     /** Shells and pebbles in seabed sand + rocky speckles in REEF cells. */
-    _drawReefFloorDetail() {
+    _drawReefFloorDetail(b = this._p5Backend()) {
       const cell = this.cell;
       const S = CONFIG.SUBSTRATES;
       const startRow = this._surfaceRow();
-      noStroke();
+      b.noStroke();
       for (let y = startRow; y < this.rows; y++) {
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
           if (!c || c.isObstacle) continue;
           const h = this._cellHash(x, y, 23);
           if (c.substrateType === S.REEF && h > 0.80) {
-            fill(148, 163, 184);
-            rect(x * cell + ((h * 31) % (cell - 3)), y * cell + ((h * 17) % (cell - 3)), 4, 3);
+            b.fill(148, 163, 184);
+            b.fillRect(x * cell + ((h * 31) % (cell - 3)), y * cell + ((h * 17) % (cell - 3)), 4, 3);
           } else if (h < 0.11) {
-            fill(255, 251, 235);
-            rect(x * cell + ((h * 71) % (cell - 3)), y * cell + ((h * 41) % (cell - 2)), 3, 2);
+            b.fill(255, 251, 235);
+            b.fillRect(x * cell + ((h * 71) % (cell - 3)), y * cell + ((h * 41) % (cell - 2)), 3, 2);
           } else if (h > 0.92) {
-            fill(180, 120, 8);
-            rect(x * cell + ((h * 53) % (cell - 2)), y * cell + ((h * 29) % (cell - 2)), 2, 2);
+            b.fill(180, 120, 8);
+            b.fillRect(x * cell + ((h * 53) % (cell - 2)), y * cell + ((h * 29) % (cell - 2)), 2, 2);
           }
         }
       }
     }
 
-    _reefFormations(surfaceY) {
+    _reefFormations(surfaceY, b = this._p5Backend()) {
       const rocks = [
         { x: 84, w: 68, h: 36, c: [148, 163, 184] },
         { x: 305, w: 96, h: 48, c: [100, 116, 139] },
@@ -1536,63 +1899,62 @@
         { x: 775, w: 104, h: 44, c: [100, 116, 139] }
       ];
       const k = this._decorScaleX();
-      stroke(26, 26, 26);
-      strokeWeight(2);
+      b.stroke(26, 26, 26, 255, 2);
       for (const r of rocks) {
-        fill(r.c[0], r.c[1], r.c[2]);
-        rect(r.x * k, surfaceY - r.h, r.w, r.h, 8, 8, 0, 0);
+        b.fill(r.c[0], r.c[1], r.c[2]);
+        b.strokeRect(r.x * k, surfaceY - r.h, r.w, r.h, 8, 8, 0, 0);
       }
-      noStroke();
+      b.noStroke();
     }
 
     // ------------------------------------------------------------------
     // ARID_CAVE: warm canyon walls + skylight sunbeams + cave vault stalactites + dunes
     // ------------------------------------------------------------------
-    _drawArid() {
+    _drawArid(b = this._p5Backend()) {
       const surfaceY = this._surfaceRow() * this.cell;
       // Warm amber canyon backdrop illuminated from an upper cave skylight opening.
-      this._drawGradientBands(0, surfaceY, [254, 243, 199], [253, 230, 138], [235, 192, 112], 18);
+      this._drawGradientBands(0, surfaceY, [254, 243, 199], [253, 230, 138], [235, 192, 112], 18, b);
 
       // Skylight glow + directional sunbeams pouring into the cave chamber.
       const skyX = CONFIG.CANVAS_WIDTH * 0.5 - this.lightDirX * 220;
-      noStroke();
-      fill(255, 251, 235, 160);
-      ellipse(skyX, 18 - (this.skyExtra || 0) * 0.5, 340, 110);
-      this._drawSunBeams(surfaceY, 36);
+      b.noStroke();
+      b.fill(255, 251, 235, 160);
+      b.ellipse(skyX, 18 - (this.skyExtra || 0) * 0.5, 340, 110);
+      this._drawSunBeams(surfaceY, 36, b);
 
       // Distant canyon strata walls & rolling sand dunes on the floor horizon.
-      this._drawAridCanyonBackdrop(surfaceY);
+      this._drawAridCanyonBackdrop(surfaceY, b);
 
       // Subtle upper-left and upper-right cave ceiling vault with stalactites
       // framing the central overhead skylight opening (purely atmospheric).
-      this._drawCaveVault();
+      this._drawCaveVault(b);
 
       // Stratified desert sand below y = 480.
-      noStroke();
-      fill(234, 179, 8);
-      rect(0, surfaceY, CONFIG.CANVAS_WIDTH, 14);
-      fill(202, 138, 4);
-      rect(0, surfaceY + 14, CONFIG.CANVAS_WIDTH, 38);
-      fill(168, 108, 6);
-      rect(0, surfaceY + 52, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 52);
-      this._drawSandStrata();
+      b.noStroke();
+      b.fill(234, 179, 8);
+      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 14);
+      b.fill(202, 138, 4);
+      b.fillRect(0, surfaceY + 14, CONFIG.CANVAS_WIDTH, 38);
+      b.fill(168, 108, 6);
+      b.fillRect(0, surfaceY + 52, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 52);
+      this._drawSandStrata(b);
     }
 
     /** Layered warm sandstone canyon ledges and desert dunes along the horizon. */
-    _drawAridCanyonBackdrop(surfaceY) {
+    _drawAridCanyonBackdrop(surfaceY, b = this._p5Backend()) {
       const W = CONFIG.CANVAS_WIDTH;
-      noStroke();
+      b.noStroke();
       // Back canyon sandstone wall strata.
-      fill(217, 164, 88, 135);
-      rect(0, surfaceY - 120, 210, 120, 0, 26, 0, 0);
-      rect(W - 220, surfaceY - 135, 220, 135, 28, 0, 0, 0);
+      b.fill(217, 164, 88, 135);
+      b.rect(0, surfaceY - 120, 210, 120, 0, 26, 0, 0);
+      b.rect(W - 220, surfaceY - 135, 220, 135, 28, 0, 0, 0);
 
       // Soft warm sand dunes rolling across the cave floor horizon.
-      fill(224, 168, 46, 175);
+      b.fill(224, 168, 46, 175);
       const k = this._decorScaleX();
-      ellipse(180 * k, surfaceY, 380 * k, 64);
-      ellipse(520 * k, surfaceY, 440 * k, 52);
-      ellipse(830 * k, surfaceY, 340 * k, 68);
+      b.ellipse(180 * k, surfaceY, 380 * k, 64);
+      b.ellipse(520 * k, surfaceY, 440 * k, 52);
+      b.ellipse(830 * k, surfaceY, 340 * k, 68);
 
       // Decorative limestone boulders resting on the surface.
       const rocks = [
@@ -1600,60 +1962,58 @@
         { x: 435, w: 102, h: 42 },
         { x: 705, w: 72, h: 28 }
       ];
-      stroke(26, 26, 26);
-      strokeWeight(2);
-      fill(214, 211, 209);
-      for (const r of rocks) rect(r.x * k, surfaceY - r.h, r.w, r.h, 6, 6, 0, 0);
-      noStroke();
+      b.stroke(26, 26, 26, 255, 2);
+      b.fill(214, 211, 209);
+      for (const r of rocks) b.strokeRect(r.x * k, surfaceY - r.h, r.w, r.h, 6, 6, 0, 0);
+      b.noStroke();
     }
 
     /** Draws atmospheric cave ceiling arches & stalactites on upper left/right corners. */
-    _drawCaveVault() {
+    _drawCaveVault(b = this._p5Backend()) {
       const W = CONFIG.CANVAS_WIDTH;
-      noStroke();
+      b.noStroke();
       // Dark warm sandstone ceiling shoulders leaving central skylight wide open.
-      fill(120, 92, 68);
-      quad(0, 0, 290, 0, 150, 42, 0, 92);
-      quad(W - 290, 0, W, 0, W, 96, W - 150, 44);
+      b.fill(120, 92, 68);
+      b.quad(0, 0, 290, 0, 150, 42, 0, 92);
+      b.quad(W - 290, 0, W, 0, W, 96, W - 150, 44);
 
-      fill(87, 65, 47);
-      quad(0, 0, 220, 0, 105, 26, 0, 64);
-      quad(W - 220, 0, W, 0, W, 68, W - 105, 28);
+      b.fill(87, 65, 47);
+      b.quad(0, 0, 220, 0, 105, 26, 0, 64);
+      b.quad(W - 220, 0, W, 0, W, 68, W - 105, 28);
 
       // Deterministic pixel-art stalactites hanging from both cave shoulders.
       const stalactites = [
         [24, 68, 16, 46], [62, 54, 12, 34], [108, 38, 14, 38], [164, 26, 10, 24], [218, 14, 8, 18],
         [W - 36, 70, 16, 48], [W - 78, 52, 12, 36], [W - 126, 38, 14, 34], [W - 182, 24, 10, 22], [W - 232, 14, 8, 16]
       ];
-      stroke(26, 26, 26);
-      strokeWeight(1.5);
-      fill(120, 92, 68);
+      b.stroke(26, 26, 26, 255, 1.5);
+      b.fill(120, 92, 68);
       for (const [sx, sy, sw, sh] of stalactites) {
-        triangle(sx, 0, sx + sw, 0, sx + sw * 0.5, sy + sh * 0.45);
+        b.triangle(sx, 0, sx + sw, 0, sx + sw * 0.5, sy + sh * 0.45, true);
       }
-      noStroke();
+      b.noStroke();
     }
 
     /** Subtle horizontal sandstone strata + gravel in the SAND layer. */
-    _drawSandStrata() {
+    _drawSandStrata(b = this._p5Backend()) {
       const cell = this.cell;
       const startRow = this._surfaceRow() + 2;
-      noStroke();
+      b.noStroke();
       for (let y = startRow; y < this.rows; y++) {
         if ((y - startRow) % 2 === 0) {
-          fill(146, 92, 8, 65);
-          rect(0, y * cell, CONFIG.CANVAS_WIDTH, 2);
+          b.fill(146, 92, 8, 65);
+          b.fillRect(0, y * cell, CONFIG.CANVAS_WIDTH, 2);
         }
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
           if (!c || c.isObstacle) continue;
           const h = this._cellHash(x, y, 47);
           if (h > 0.90) {
-            fill(254, 240, 138);
-            rect(x * cell + ((h * 61) % (cell - 2)), y * cell + ((h * 23) % (cell - 2)), 2, 2);
+            b.fill(254, 240, 138);
+            b.fillRect(x * cell + ((h * 61) % (cell - 2)), y * cell + ((h * 23) % (cell - 2)), 2, 2);
           } else if (h < 0.08) {
-            fill(120, 63, 12);
-            rect(x * cell + ((h * 83) % (cell - 2)), y * cell + ((h * 13) % (cell - 2)), 2, 2);
+            b.fill(120, 63, 12);
+            b.fillRect(x * cell + ((h * 83) % (cell - 2)), y * cell + ((h * 13) % (cell - 2)), 2, 2);
           }
         }
       }
@@ -1661,6 +2021,7 @@
 
     /**
      * Renders the Ecological Scanner overlay (`[H]`):
+     *   - Cached offscreen in browser Canvas2D (invalidated only when grid/options change).
      *   - Separated physical domains in `'all'` mode (light/shade above ground,
      *     3-band nutrient availability in substrate & enriched/depleted water)
      *     so subterranean soil never gets muddied by shadow veils.
@@ -1673,109 +2034,214 @@
       const mode = options.mode === 'light' || options.mode === 'nutrients' ? options.mode : 'all';
       const minLight = Number.isFinite(options.minLight) ? options.minLight : 0.15;
       const showCanvasLegend = options.showCanvasLegend !== false;
+
+      const canCache =
+        typeof drawingContext !== 'undefined' &&
+        drawingContext &&
+        drawingContext.canvas &&
+        typeof drawingContext.drawImage === 'function' &&
+        typeof document !== 'undefined' &&
+        typeof document.createElement === 'function';
+
+      if (canCache) {
+        if (!this._heatmapCache) {
+          this._heatmapCache = document.createElement('canvas');
+          this._heatmapCache.width = CONFIG.CANVAS_WIDTH;
+          this._heatmapCache.height = CONFIG.CANVAS_HEIGHT;
+          this._heatmapCtx = this._heatmapCache.getContext ? this._heatmapCache.getContext('2d') : null;
+        }
+        const cache = this._heatmapCache;
+        const ctx = this._heatmapCtx;
+        if (ctx && typeof ctx.fillRect === 'function') {
+          const key = `${this._heatmapVersion}|${mode}|${minLight.toFixed(4)}|${showCanvasLegend ? 1 : 0}|${this.biomeId}`;
+          if (this._heatmapKey !== key) {
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, cache.width, cache.height);
+            this._renderHeatmap(this._makeBackend(ctx), mode, minLight, showCanvasLegend);
+            ctx.restore();
+            this._heatmapKey = key;
+          }
+          drawingContext.drawImage(cache, 0, 0);
+          return;
+        }
+      }
+
+      this._renderHeatmap(this._p5Backend(), mode, minLight, showCanvasLegend);
+    }
+
+    _renderHeatmap(b, mode, minLight, showCanvasLegend) {
       const showLight = mode === 'all' || mode === 'light';
       const showNutrients = mode === 'all' || mode === 'nutrients';
       const S = CONFIG.SUBSTRATES;
+      const WATER = S.WATER;
       const cellSize = this.cell;
       const surfRow = this._surfaceRow();
+      const cols = this.cols;
+      const rows = this.rows;
+      const cells = this.cells;
 
-      push();
-      this._drawScannerGrid(cellSize);
+      b.save();
+      this._drawScannerGrid(cellSize, b);
+      b.noStroke();
 
-      noStroke();
-      for (let y = 0; y < this.rows; y++) {
-        const rowBase = y * this.cols;
-        const py = y * cellSize;
-        for (let x = 0; x < this.cols; x++) {
-          const c = this.cells[rowBase + x];
-          if (!c) continue;
-          const px = x * cellSize;
-
-          if (c.isObstacle) {
-            if (mode === 'light') {
-              fill(15, 23, 42, 95);
-              rect(px, py, cellSize, cellSize);
-            }
-            continue;
-          }
-
-          if (showLight && (mode === 'light' || !c.isAnchorable)) {
-            this._drawLightCell(px, py, cellSize, c, minLight);
-          }
-
-          if (showNutrients) {
-            const isWater = c.substrateType === S.WATER;
-            const activeWater = isWater && (mode === 'nutrients' || c._fertilized || c.nutrients >= 0.55 || c.nutrients <= 0.12);
-            if (c.isAnchorable || activeWater) {
-              this._drawNutrientCell(px, py, cellSize, c);
-            }
+      // Merge horizontal runs with identical color+alpha per layer to cut rect calls ~10x.
+      if (mode === 'light') {
+        for (let y = 0; y < rows; y++) {
+          const rowBase = y * cols;
+          const py = y * cellSize;
+          let x = 0;
+          while (x < cols) {
+            const c = cells[rowBase + x];
+            if (!c || !c.isObstacle) { x++; continue; }
+            const x0 = x;
+            while (x + 1 < cols && cells[rowBase + x + 1]?.isObstacle) x++;
+            b.fill(15, 23, 42, 95);
+            b.fillRect(x0 * cellSize, py, (x - x0 + 1) * cellSize, cellSize);
+            x++;
           }
         }
       }
 
-      this._drawScannerVectors(surfRow, mode);
-      if (showCanvasLegend) this._drawHeatmapLegend(mode, minLight);
-      pop();
+      if (showLight) {
+        const lightStyle = (c) => {
+          if (!c || c.isObstacle || (mode !== 'light' && c.isAnchorable)) return 0;
+          if (c.light < minLight) return -1;
+          if (c.light < 0.80) {
+            const a = Math.min(105, Math.floor((0.80 - c.light) * 145));
+            return a > 4 ? a : 0;
+          }
+          return 0;
+        };
+        for (let y = 0; y < rows; y++) {
+          const rowBase = y * cols;
+          const py = y * cellSize;
+          let x = 0;
+          while (x < cols) {
+            const st = lightStyle(cells[rowBase + x]);
+            if (!st) { x++; continue; }
+            const x0 = x;
+            while (x + 1 < cols && lightStyle(cells[rowBase + x + 1]) === st) x++;
+            if (st === -1) {
+              b.fill(67, 56, 202, 130);
+              b.fillRect(x0 * cellSize, py, (x - x0 + 1) * cellSize, cellSize);
+              b.fill(165, 180, 252, 195);
+              const dotOff = Math.floor(cellSize * 0.4);
+              for (let dx = x0; dx <= x; dx++) {
+                b.fillRect(dx * cellSize + dotOff, py + dotOff, 2, 2);
+              }
+            } else {
+              b.fill(37, 99, 235, st);
+              b.fillRect(x0 * cellSize, py, (x - x0 + 1) * cellSize, cellSize);
+            }
+            x++;
+          }
+        }
+      }
+
+      if (showNutrients) {
+        const nutStyle = (c) => {
+          if (!c || c.isObstacle) return 0;
+          const isWater = c.substrateType === WATER;
+          const activeWater = isWater && (mode === 'nutrients' || c._fertilized || c.nutrients >= 0.55 || c.nutrients <= 0.12);
+          if (!c.isAnchorable && !activeWater) return 0;
+          const n = c.nutrients;
+          if (n < 0.28) return 1000 + Math.min(170, Math.floor(45 + ((0.28 - n) / 0.28) * 120));
+          if (n < 0.65) return 2000 + Math.min(82, Math.floor(24 + ((n - 0.28) / 0.37) * 54));
+          const a = Math.min(190, Math.floor(75 + ((n - 0.65) / 0.35) * 115));
+          return (n >= 0.84 ? 4000 : 3000) + a;
+        };
+        const dotSize = Math.max(2, cellSize - 6);
+        for (let y = 0; y < rows; y++) {
+          const rowBase = y * cols;
+          const py = y * cellSize;
+          let x = 0;
+          while (x < cols) {
+            const st = nutStyle(cells[rowBase + x]);
+            if (!st) { x++; continue; }
+            const x0 = x;
+            while (x + 1 < cols && nutStyle(cells[rowBase + x + 1]) === st) x++;
+            const bucket = Math.floor(st / 1000);
+            const alpha = st % 1000;
+            if (bucket === 1) b.fill(239, 68, 68, alpha);
+            else if (bucket === 2) b.fill(245, 158, 11, alpha);
+            else b.fill(16, 185, 129, alpha);
+            b.fillRect(x0 * cellSize, py, (x - x0 + 1) * cellSize, cellSize);
+            if (bucket === 4) {
+              b.fill(167, 243, 208, 205);
+              for (let dx = x0; dx <= x; dx++) {
+                b.fillRect(dx * cellSize + 3, py + 3, dotSize, dotSize);
+              }
+            }
+            x++;
+          }
+        }
+      }
+
+      this._drawScannerVectors(surfRow, mode, b);
+      if (showCanvasLegend) this._drawHeatmapLegend(mode, minLight, b);
+      b.restore();
     }
 
-    _drawScannerGrid(cellSize) {
+    _drawScannerGrid(cellSize, b = this._p5Backend()) {
       const step = cellSize * 2;
       const W = CONFIG.CANVAS_WIDTH;
       const H = CONFIG.CANVAS_HEIGHT;
-      stroke(15, 23, 42, 24);
-      strokeWeight(1);
-      for (let x = step; x < W; x += step) line(x, 0, x, H);
-      for (let y = step; y < H; y += step) line(0, y, W, y);
-      noStroke();
+      b.stroke(15, 23, 42, 24, 1);
+      b.beginLines();
+      for (let x = step; x < W; x += step) b.addLine(x, 0, x, H);
+      for (let y = step; y < H; y += step) b.addLine(0, y, W, y);
+      b.strokeLines();
+      b.noStroke();
     }
 
-    _drawLightCell(px, py, cellSize, c, minLight) {
+    _drawLightCell(px, py, cellSize, c, minLight, b = this._p5Backend()) {
       if (c.light < minLight) {
-        fill(67, 56, 202, 130);
-        rect(px, py, cellSize, cellSize);
-        fill(165, 180, 252, 195);
-        rect(px + Math.floor(cellSize * 0.4), py + Math.floor(cellSize * 0.4), 2, 2);
+        b.fill(67, 56, 202, 130);
+        b.fillRect(px, py, cellSize, cellSize);
+        b.fill(165, 180, 252, 195);
+        b.fillRect(px + Math.floor(cellSize * 0.4), py + Math.floor(cellSize * 0.4), 2, 2);
         return;
       }
       if (c.light < 0.80) {
         const alpha = Math.min(105, Math.floor((0.80 - c.light) * 145));
         if (alpha > 4) {
-          fill(37, 99, 235, alpha);
-          rect(px, py, cellSize, cellSize);
+          b.fill(37, 99, 235, alpha);
+          b.fillRect(px, py, cellSize, cellSize);
         }
       }
     }
 
-    _drawNutrientCell(px, py, cellSize, c) {
+    _drawNutrientCell(px, py, cellSize, c, b = this._p5Backend()) {
       const n = c.nutrients;
       if (n < 0.28) {
         const alpha = Math.min(170, Math.floor(45 + ((0.28 - n) / 0.28) * 120));
-        fill(239, 68, 68, alpha);
-        rect(px, py, cellSize, cellSize);
+        b.fill(239, 68, 68, alpha);
+        b.fillRect(px, py, cellSize, cellSize);
         return;
       }
       if (n < 0.65) {
         const alpha = Math.min(82, Math.floor(24 + ((n - 0.28) / 0.37) * 54));
-        fill(245, 158, 11, alpha);
-        rect(px, py, cellSize, cellSize);
+        b.fill(245, 158, 11, alpha);
+        b.fillRect(px, py, cellSize, cellSize);
         return;
       }
       const alpha = Math.min(190, Math.floor(75 + ((n - 0.65) / 0.35) * 115));
-      fill(16, 185, 129, alpha);
-      rect(px, py, cellSize, cellSize);
+      b.fill(16, 185, 129, alpha);
+      b.fillRect(px, py, cellSize, cellSize);
       if (n >= 0.84) {
-        fill(167, 243, 208, 205);
-        rect(px + 3, py + 3, Math.max(2, cellSize - 6), Math.max(2, cellSize - 6));
+        b.fill(167, 243, 208, 205);
+        b.fillRect(px + 3, py + 3, Math.max(2, cellSize - 6), Math.max(2, cellSize - 6));
       }
     }
 
-    _drawScannerVectors(surfRow, mode) {
+    _drawScannerVectors(surfRow, mode, b = this._p5Backend()) {
       const W = CONFIG.CANVAS_WIDTH;
       const surfaceY = surfRow * this.cell;
 
       if (mode !== 'nutrients') {
         for (let x = 120; x < W - 80; x += 180) {
-          this._drawVectorArrow(x, 58, this.lightDirX, this.lightDirY, 22, [250, 204, 21, 200], [26, 26, 26, 110]);
+          this._drawVectorArrow(x, 58, this.lightDirX, this.lightDirY, 22, [250, 204, 21, 200], [26, 26, 26, 110], b);
         }
       }
 
@@ -1790,7 +2256,7 @@
             this._drawVectorArrow(
               cx * this.cell + 5, cy * this.cell + 5,
               c.flowX, c.flowY, 14 + Math.min(16, mag * 16),
-              [224, 247, 255, 210], [14, 116, 144, 150]
+              [224, 247, 255, 210], [14, 116, 144, 150], b
             );
           }
         }
@@ -1802,13 +2268,13 @@
         const len = 14 + Math.min(16, mag * 16);
         for (let y = 135; y < surfaceY - 60; y += 110) {
           for (let x = 140; x < W - 80; x += 180) {
-            this._drawVectorArrow(x, y, this.windX, this.windY, len, [255, 255, 255, 195], [30, 41, 59, 120]);
+            this._drawVectorArrow(x, y, this.windX, this.windY, len, [255, 255, 255, 195], [30, 41, 59, 120], b);
           }
         }
       }
     }
 
-    _drawVectorArrow(x, y, vx, vy, len, colorRgb, outlineRgb) {
+    _drawVectorArrow(x, y, vx, vy, len, colorRgb, outlineRgb, b = this._p5Backend()) {
       const mag = Math.hypot(vx, vy);
       if (mag < 1e-4) return;
       const ux = vx / mag;
@@ -1820,59 +2286,54 @@
       const head = 5;
 
       if (outlineRgb) {
-        stroke(outlineRgb[0], outlineRgb[1], outlineRgb[2], outlineRgb[3] ?? 140);
-        strokeWeight(4);
-        line(x, y, x2, y2);
+        b.stroke(outlineRgb[0], outlineRgb[1], outlineRgb[2], outlineRgb[3] ?? 140, 4);
+        b.line(x, y, x2, y2);
       }
-      stroke(colorRgb[0], colorRgb[1], colorRgb[2], colorRgb[3] ?? 200);
-      strokeWeight(2);
-      line(x, y, x2, y2);
+      b.stroke(colorRgb[0], colorRgb[1], colorRgb[2], colorRgb[3] ?? 200, 2);
+      b.line(x, y, x2, y2);
 
-      noStroke();
-      fill(colorRgb[0], colorRgb[1], colorRgb[2], colorRgb[3] ?? 220);
-      triangle(
+      b.noStroke();
+      b.fill(colorRgb[0], colorRgb[1], colorRgb[2], colorRgb[3] ?? 220);
+      b.triangle(
         x2 + ux * 3, y2 + uy * 3,
         x2 - ux * head + px * 3.5, y2 - uy * head + py * 3.5,
         x2 - ux * head - px * 3.5, y2 - uy * head - py * 3.5
       );
     }
 
-    _drawHeatmapLegend(mode = 'all', minLight = 0.15) {
-      push();
+    _drawHeatmapLegend(mode = 'all', minLight = 0.15, b = this._p5Backend()) {
+      b.save();
       const lx = 12;
       const ly = 12;
       const w = 224;
       const h = mode === 'all' ? 92 : 58;
-      stroke(44, 24, 30);
-      strokeWeight(2);
-      fill(246, 227, 189, 240);
-      rect(lx, ly, w, h, 4);
-      noStroke();
+      b.stroke(44, 24, 30, 255, 2);
+      b.fill(246, 227, 189, 240);
+      b.strokeRect(lx, ly, w, h, 4);
+      b.noStroke();
 
-      fill(59, 36, 20);
-      textSize(11);
-      textAlign(LEFT, CENTER);
-      text('Escáner ecológico [H]', lx + 10, ly + 13);
+      b.fill(59, 36, 20);
+      b.text('Escáner ecológico [H]', lx + 10, ly + 13, 11);
 
       let rowY = ly + 31;
       if (mode !== 'nutrients') {
-        fill(67, 56, 202);
-        rect(lx + 10, rowY - 5, 12, 10);
-        fill(59, 36, 20);
-        text(`Sombra (< ${Math.round(minLight * 100)}% luz)`, lx + 28, rowY);
+        b.fill(67, 56, 202);
+        b.fillRect(lx + 10, rowY - 5, 12, 10);
+        b.fill(59, 36, 20);
+        b.text(`Sombra (< ${Math.round(minLight * 100)}% luz)`, lx + 28, rowY, 11);
         rowY += 18;
       }
       if (mode !== 'light') {
-        fill(239, 68, 68);
-        rect(lx + 10, rowY - 5, 12, 10);
-        fill(245, 158, 11);
-        rect(lx + 24, rowY - 5, 12, 10);
-        fill(16, 185, 129);
-        rect(lx + 38, rowY - 5, 12, 10);
-        fill(59, 36, 20);
-        text('Nutrientes: bajo / medio / fértil', lx + 56, rowY);
+        b.fill(239, 68, 68);
+        b.fillRect(lx + 10, rowY - 5, 12, 10);
+        b.fill(245, 158, 11);
+        b.fillRect(lx + 24, rowY - 5, 12, 10);
+        b.fill(16, 185, 129);
+        b.fillRect(lx + 38, rowY - 5, 12, 10);
+        b.fill(59, 36, 20);
+        b.text('Nutrientes: bajo / medio / fértil', lx + 56, rowY, 11);
       }
-      pop();
+      b.restore();
     }
 
     // --- Seeding helpers (vertical substrate auto-snap) ---

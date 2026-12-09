@@ -271,6 +271,7 @@
       this._lastFill = null;
       this._inSpan = [0, 0];
       this._outSpan = [0, 0];
+      this._plantMinY = CONFIG.CANVAS_HEIGHT;
     }
 
     /**
@@ -612,6 +613,8 @@
         g.noStroke();
       }
       for (const s of newSegments) {
+        const minSegY = Math.min(s.y1 ?? CONFIG.CANVAS_HEIGHT, s.y2 ?? CONFIG.CANVAS_HEIGHT) - 24;
+        if (minSegY < this._plantMinY) this._plantMinY = Math.max(0, Math.floor(minSegY));
         if (s.isRoot) {
           this._drawRoot(g, ctx, s, root);
           continue;
@@ -1135,6 +1138,7 @@
 
     /** Clears the entire cached plant buffer (called on scene reset). */
     clearLayer() {
+      this._plantMinY = CONFIG.CANVAS_HEIGHT;
       if (!this._ready) {
         this.ensureLayer();
         return;
@@ -1194,8 +1198,9 @@
       if (canBandSway) {
         const W = this.plantLayer.width || CONFIG.CANVAS_WIDTH;
         const H = this.plantLayer.height || CONFIG.CANVAS_HEIGHT;
-        const bandH = 12;
-        for (let y = 0; y < surfaceY; y += bandH) {
+        const bandH = 24;
+        const bandStartY = Math.max(0, Math.min(surfaceY, Math.floor(this._plantMinY / bandH) * bandH));
+        for (let y = bandStartY; y < surfaceY; y += bandH) {
           const bh = Math.min(bandH, surfaceY - y);
           const hf = (surfaceY - (y + bh * 0.5)) / Math.max(1, surfaceY);
           const wave = (0.35 + 0.65 * Math.sin(now * swaySpeed + y * 0.022)) * windUx * swayAmp * (hf * hf);
@@ -1265,6 +1270,17 @@
       const uWindY = windMag >= 0.01 ? (windY / windMag) : 0;
       const windTime = now * (2.0 + windMag * 2.0);
       const SS = global.SegmentStyle;
+      const cells = envGrid.cells || null;
+      const gCols = envGrid.cols || 0;
+      const gRows = envGrid.rows || 0;
+      const invCell = envGrid.cell ? (1 / envGrid.cell) : 0.1;
+      let lastFlowX = NaN;
+      let lastFlowY = NaN;
+      let lastUx = 0;
+      let lastUy = 0;
+      let lastTime = 0;
+      let lastAmp = 0;
+      let lastMagOk = false;
 
       let lastCol = initialCol;
       for (let pi = 0; pi < plants.length; pi++) {
@@ -1308,15 +1324,37 @@
 
           let ux = uWindX, uy = uWindY, time = windTime, amp = 1.4;
           if (coral) {
-            const cell = envGrid.getCellAt(segment.x2, segment.y2);
-            const vx = cell?.flowX || 0;
-            const vy = cell?.flowY || 0;
-            const mag = Math.hypot(vx, vy);
-            if (mag < 0.01) continue;
-            ux = vx / mag;
-            uy = vy / mag;
-            time = now * (2.1 + mag * 2.4);
-            amp = 1.0 + mag * 2.0;
+            let vx = 0, vy = 0;
+            if (cells) {
+              const cx = Math.floor(segment.x2 * invCell);
+              const cy = Math.floor(segment.y2 * invCell);
+              if (cx >= 0 && cx < gCols && cy >= 0 && cy < gRows) {
+                const cell = cells[cy * gCols + cx];
+                vx = cell.flowX || 0;
+                vy = cell.flowY || 0;
+              }
+            } else {
+              const cell = envGrid.getCellAt(segment.x2, segment.y2);
+              vx = cell?.flowX || 0;
+              vy = cell?.flowY || 0;
+            }
+            if (vx !== lastFlowX || vy !== lastFlowY) {
+              lastFlowX = vx;
+              lastFlowY = vy;
+              const mag = Math.hypot(vx, vy);
+              lastMagOk = mag >= 0.01;
+              if (lastMagOk) {
+                lastUx = vx / mag;
+                lastUy = vy / mag;
+                lastTime = now * (2.1 + mag * 2.4);
+                lastAmp = 1.0 + mag * 2.0;
+              }
+            }
+            if (!lastMagOk) continue;
+            ux = lastUx;
+            uy = lastUy;
+            time = lastTime;
+            amp = lastAmp;
           }
 
           const phase = time + segment.x2 * 0.031 + segment.y2 * 0.019 + segment.depth * 0.7;

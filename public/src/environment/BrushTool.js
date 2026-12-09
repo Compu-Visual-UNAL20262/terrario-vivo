@@ -408,14 +408,20 @@
       // Vector to display: average water current or global sun direction.
       let vx, vy, labelTxt;
       if (isReef) {
-        const S = CONFIG.SUBSTRATES;
-        // Average flow vector across all WATER cells.
-        let sx = 0, sy = 0, n = 0;
-        for (const c of this.envGrid.cells) {
-          if (c.substrateType === S.WATER) { sx += c.flowX; sy += c.flowY; n++; }
+        if (typeof this.envGrid.getAverageWaterFlow === 'function') {
+          const avg = this.envGrid.getAverageWaterFlow();
+          vx = avg.flowX;
+          vy = avg.flowY;
+        } else {
+          const S = CONFIG.SUBSTRATES;
+          // Average flow vector across all WATER cells.
+          let sx = 0, sy = 0, n = 0;
+          for (const c of this.envGrid.cells) {
+            if (c.substrateType === S.WATER) { sx += c.flowX; sy += c.flowY; n++; }
+          }
+          vx = n ? sx / n : 0.4;
+          vy = n ? sy / n : 0;
         }
-        vx = n ? sx / n : 0.4;
-        vy = n ? sy / n : 0;
         labelTxt = 'Corriente';
       } else {
         vx = this.envGrid.lightDirX;

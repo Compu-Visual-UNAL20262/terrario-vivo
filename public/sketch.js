@@ -20,6 +20,9 @@ let brushTool;
 let uiManager;
 
 let canvasEl = null; // actual <canvas> node used to filter pointer events
+let _realCanvasEl = null; // real canvas created in setup() so VM test mocks still call getBoundingClientRect
+let _cachedCanvasRect = null;
+let _canvasResizeObserver = null;
 // Visual sky band (logical px) drawn ABOVE the 1440x600 world so the stage
 // fills the screen proportion. The world is drawn with translate(0, skyExtra);
 // physics, scenes and pointer coordinates stay in world space.
@@ -55,6 +58,8 @@ function setup() {
   const cnv = createCanvas(CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
   cnv.parent('canvas-root');
   canvasEl = cnv.elt;
+  _realCanvasEl = canvasEl;
+  _cachedCanvasRect = null;
   _bindPointerTracking(canvasEl);
   _syncCanvasCssVars();
 
@@ -161,7 +166,9 @@ function draw() {
   if (faunaSystem) faunaSystem.update(dt, _faunaWorld());
 
   // Strict render order
-  background(230, 244, 252); // light sky backdrop matching theme (~#e6f4fc)
+  if (!envGrid || typeof envGrid.isTerrainCached !== 'function' || !envGrid.isTerrainCached()) {
+    background(230, 244, 252); // light sky backdrop matching theme (~#e6f4fc)
+  }
   push();
   translate(0, skyExtra); // world space starts below the visual sky band
   envGrid.drawTerrain();                       // 1. terrain (+ sky band at y < 0)
@@ -226,8 +233,13 @@ function _drawScannerCellReticle(px, py, cellSize) {
 }
 
 // --- Responsive layout hook (Farid): keep style.css in sync with CONFIG ---
+function _invalidateCanvasRect() {
+  _cachedCanvasRect = null;
+}
+
 /** Publishes the logical canvas size to CSS (`--canvas-max-w`, `--canvas-aspect`). */
 function _syncCanvasCssVars() {
+  _invalidateCanvasRect();
   const root = typeof document !== 'undefined' && document.documentElement;
   if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
   root.style.setProperty('--canvas-max-w', CONFIG.CANVAS_WIDTH + 'px');
@@ -319,6 +331,7 @@ function toggleTheater(force) {
       if (p && p.catch) p.catch(() => {});
     }
   } catch (_) { /* CSS-only fallback */ }
+  _invalidateCanvasRect();
   _syncTheaterUi();
   return theater.active;
 }
@@ -459,6 +472,7 @@ function _setPixelPanel(open) {
   pixelHud.panelOpen = Boolean(open);
   document.body.classList.toggle('pixel-panel-open', pixelHud.panelOpen);
   if (pixelHud.tab) pixelHud.tab.setAttribute('aria-expanded', String(pixelHud.panelOpen));
+  _invalidateCanvasRect();
 }
 
 function _syncPixelPlay() {
@@ -502,44 +516,23 @@ const PIXEL_SKY_REFRESH_MS = 1000;
 
 function _schedulePixelSky() {
   if (pixelHud.skyTimer) clearTimeout(pixelHud.skyTimer);
-  pixelHud.skyTimer = setTimeout(_samplePixelSky, 150); // wait for the next frames
+  // Sample asynchronously right after the current microtask/frame, without getImageData readbacks.
+  pixelHud.skyTimer = setTimeout(_samplePixelSky, 16);
   if (!pixelHud.skyInterval && typeof setInterval === 'function') {
     pixelHud.skyInterval = setInterval(_samplePixelSky, PIXEL_SKY_REFRESH_MS);
   }
 }
 
-/** Average opaque color of one canvas row between 35% and 65% of the width. */
-function _sampleCanvasRow(ctx, w, y) {
-  let r = 0, g = 0, b = 0, n = 0;
-  for (let x = Math.floor(w * 0.35); x < w * 0.65; x += Math.max(1, Math.floor(w / 30))) {
-    const d = ctx.getImageData(x, y, 1, 1).data;
-    if (d[3] < 250) continue; // not drawn yet / transparent
-    r += d[0]; g += d[1]; b += d[2]; n += 1;
-  }
-  return n ? `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})` : null;
-}
-
 function _samplePixelSky() {
   try {
     if (typeof document !== 'undefined' && document.hidden) return; // background tab
-    const ctx = canvasEl && canvasEl.getContext && canvasEl.getContext('2d');
-    if (!ctx) return;
-    const w = canvasEl.width;
-    const h = canvasEl.height;
-    const sky = _sampleCanvasRow(ctx, w, 1);
-    if (!sky) {
-      // Canvas not painted yet: try again shortly instead of painting black.
-      if (pixelHud.skyTimer) clearTimeout(pixelHud.skyTimer);
-      pixelHud.skyTimer = setTimeout(_samplePixelSky, 250);
-      return;
-    }
-    const style = document.body.style;
-    if (style.getPropertyValue('--pixel-sky') !== sky) style.setProperty('--pixel-sky', sky);
-    if (h > 4) {
-      const ground = _sampleCanvasRow(ctx, w, h - 2);
-      if (ground && style.getPropertyValue('--pixel-ground') !== ground) style.setProperty('--pixel-ground', ground);
-    }
-  } catch (_) { /* tainted or unavailable canvas: keep the default sky/ground */ }
+    if (!envGrid || typeof envGrid.getSkyAndGroundColors !== 'function') return;
+    const { sky, ground } = envGrid.getSkyAndGroundColors();
+    const style = document.body && document.body.style;
+    if (!style || typeof style.setProperty !== 'function') return;
+    if (sky && style.getPropertyValue('--pixel-sky') !== sky) style.setProperty('--pixel-sky', sky);
+    if (ground && style.getPropertyValue('--pixel-ground') !== ground) style.setProperty('--pixel-ground', ground);
+  } catch (_) { /* keep existing sky/ground CSS variables */ }
 }
 
 // --- Pixel HUD side panel (Farid) ---------------------------------------------
@@ -1033,7 +1026,16 @@ function _toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) {
   if (!el || typeof el.getBoundingClientRect !== 'function') return fallback;
   const src = _pointerSource(event);
   if (!src) return fallback;
-  const rect = el.getBoundingClientRect();
+  let rect;
+  if (_realCanvasEl && el === _realCanvasEl) {
+    rect = _cachedCanvasRect;
+    if (!rect) {
+      rect = el.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) _cachedCanvasRect = rect;
+    }
+  } else {
+    rect = el.getBoundingClientRect();
+  }
   if (!rect || !(rect.width > 0) || !(rect.height > 0)) return fallback;
   return {
     x: (src.clientX - rect.left) * (CONFIG.CANVAS_WIDTH / rect.width),
@@ -1061,6 +1063,16 @@ function _bindPointerTracking(el) {
     };
     window.addEventListener('pointermove', track, { passive: true });
     window.addEventListener('pointerdown', track, { passive: true });
+    window.addEventListener('resize', _invalidateCanvasRect, { passive: true });
+    window.addEventListener('scroll', _invalidateCanvasRect, { passive: true, capture: true });
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('fullscreenchange', _invalidateCanvasRect);
+  }
+  if (typeof ResizeObserver === 'function' && el && typeof el.nodeType === 'number') {
+    if (_canvasResizeObserver) _canvasResizeObserver.disconnect();
+    _canvasResizeObserver = new ResizeObserver(_invalidateCanvasRect);
+    _canvasResizeObserver.observe(el);
   }
   if (el && typeof el.addEventListener === 'function') {
     el.addEventListener('pointerleave', () => {

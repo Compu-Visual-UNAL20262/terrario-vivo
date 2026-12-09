@@ -155,7 +155,8 @@
     }
     return out;
   }
-  const HALO_OUTER = discOffsets(5);
+  const HALO_RADIUS = 5;
+  const HALO_OUTER = discOffsets(HALO_RADIUS);
   const HALO_INNER = discOffsets(3);
 
   class FaunaSystem {
@@ -167,6 +168,11 @@
       this._targetClock = 0;
       this._popClock = 0;
       this._world = null;
+      this._spriteCache = new Map();
+      this._haloCache = new Map();
+      this._palIds = new WeakMap();
+      this._nextPalId = 1;
+      this._offscreenCapable = null;
     }
 
     reset() {
@@ -559,54 +565,150 @@
     // -------------------------------------------------------------------------
     // Draw
     // -------------------------------------------------------------------------
+    _canOffscreen() {
+      if (this._offscreenCapable !== null) return this._offscreenCapable;
+      try {
+        if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+          this._offscreenCapable = false;
+          return false;
+        }
+        const c = document.createElement('canvas');
+        const g = c && typeof c.getContext === 'function' ? c.getContext('2d') : null;
+        this._offscreenCapable = Boolean(g && typeof g.fillRect === 'function' && typeof g.clearRect === 'function');
+      } catch (_) {
+        this._offscreenCapable = false;
+      }
+      return this._offscreenCapable;
+    }
+
+    _getHaloCanvas(glowRgb) {
+      const key = glowRgb.join(',');
+      let canvas = this._haloCache.get(key);
+      if (canvas) return canvas;
+      const side = (HALO_RADIUS * 2 + 1) * PX;
+      canvas = document.createElement('canvas');
+      canvas.width = side;
+      canvas.height = side;
+      const g = canvas.getContext('2d');
+      const [r, gr, bl] = glowRgb;
+      g.fillStyle = `rgba(${r}, ${gr}, ${bl}, 0.10)`;
+      for (const [ox, oy] of HALO_OUTER) {
+        g.fillRect((ox + HALO_RADIUS) * PX, (oy + HALO_RADIUS) * PX, PX, PX);
+      }
+      g.fillStyle = `rgba(${r}, ${gr}, ${bl}, 0.32)`;
+      for (const [ox, oy] of HALO_INNER) {
+        const px = (ox + HALO_RADIUS) * PX;
+        const py = (oy + HALO_RADIUS) * PX;
+        g.clearRect(px, py, PX, PX);
+        g.fillRect(px, py, PX, PX);
+      }
+      this._haloCache.set(key, canvas);
+      return canvas;
+    }
+
+    _getSpriteCanvas(c, rows, flip) {
+      let palId = this._palIds.get(c.pal);
+      if (!palId) {
+        palId = this._nextPalId++;
+        this._palIds.set(c.pal, palId);
+      }
+      const frame = c.frame || 0;
+      const key = `${c.id}|${frame}|${palId}|${flip ? 1 : 0}`;
+      let canvas = this._spriteCache.get(key);
+      if (canvas) return canvas;
+
+      const w = rows[0].length;
+      const h = rows.length;
+      canvas = document.createElement('canvas');
+      canvas.width = w * PX;
+      canvas.height = h * PX;
+      const g = canvas.getContext('2d');
+      let lastCol = null;
+      for (let ry = 0; ry < h; ry++) {
+        const row = rows[ry];
+        for (let rx = 0; rx < w; rx++) {
+          const ch = row[flip ? w - 1 - rx : rx];
+          if (ch === '.') continue;
+          const col = c.pal[ch];
+          if (!col) continue;
+          if (lastCol !== col) {
+            lastCol = col;
+            g.fillStyle = col;
+          }
+          g.fillRect(rx * PX, ry * PX, PX, PX);
+        }
+      }
+      this._spriteCache.set(key, canvas);
+      return canvas;
+    }
+
     draw() {
       if (!this.creatures.length) return;
       const ctx = (typeof drawingContext !== 'undefined' && drawingContext &&
         typeof drawingContext.fillRect === 'function') ? drawingContext : null;
+      const canBlit = Boolean(ctx && typeof ctx.drawImage === 'function' && this._canOffscreen());
 
       // Glow halos first, additive, so the sprites stay crisp on top.
       if (ctx) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
+        if (canBlit) ctx.imageSmoothingEnabled = false;
         for (const c of this.creatures) {
-          if (c.sp.behaviour === 'glow') this._drawHalo(ctx, c);
+          if (c.sp.behaviour === 'glow') this._drawHalo(ctx, c, canBlit);
         }
         ctx.restore();
       }
 
       if (!ctx) noStroke();
+      if (canBlit) {
+        ctx.save();
+        ctx.imageSmoothingEnabled = false;
+      }
       this._lastCol = null;
       for (const c of this.creatures) {
         if (c.sp.behaviour === 'glow') {
           const b = this._brightness(c);
           if (b <= 0.02) continue;
-          this._drawSprite(ctx, c, b);
+          this._drawSprite(ctx, c, b, canBlit);
         } else {
-          this._drawSprite(ctx, c, 1);
+          this._drawSprite(ctx, c, 1, canBlit);
         }
       }
-      if (ctx) ctx.globalAlpha = 1;
+      if (canBlit) ctx.restore();
+      else if (ctx) ctx.globalAlpha = 1;
     }
 
-    _drawHalo(ctx, c) {
+    _drawHalo(ctx, c, canBlit = false) {
       const b = this._brightness(c);
       if (b <= 0.05) return;
-      const [r, g, bl] = c.sp.glow;
       const cx = Math.round(c.x / PX);
       const cy = Math.round(c.y / PX) + 1;
+      if (canBlit) {
+        const haloCanvas = this._getHaloCanvas(c.sp.glow);
+        ctx.globalAlpha = b;
+        ctx.drawImage(haloCanvas, (cx - HALO_RADIUS) * PX, (cy - HALO_RADIUS) * PX);
+        return;
+      }
+      const [r, g, bl] = c.sp.glow;
       ctx.fillStyle = `rgba(${r}, ${g}, ${bl}, ${(0.10 * b).toFixed(3)})`;
       for (const [ox, oy] of HALO_OUTER) ctx.fillRect((cx + ox) * PX, (cy + oy) * PX, PX, PX);
       ctx.fillStyle = `rgba(${r}, ${g}, ${bl}, ${(0.22 * b).toFixed(3)})`;
       for (const [ox, oy] of HALO_INNER) ctx.fillRect((cx + ox) * PX, (cy + oy) * PX, PX, PX);
     }
 
-    _drawSprite(ctx, c, alpha) {
+    _drawSprite(ctx, c, alpha, canBlit = false) {
       const rows = c.sp.frames[c.frame] || c.sp.frames[0];
       const w = rows[0].length;
       const h = rows.length;
-      const flip = c.sp.faceVelocity && c.vx < 0;
+      const flip = Boolean(c.sp.faceVelocity && c.vx < 0);
       const ox = Math.round(c.x / PX) - (w >> 1);
       const oy = Math.round(c.y / PX) - (h >> 1);
+      if (canBlit) {
+        const sprite = this._getSpriteCanvas(c, rows, flip);
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(sprite, ox * PX, oy * PX);
+        return;
+      }
       if (ctx) ctx.globalAlpha = alpha;
       for (let ry = 0; ry < h; ry++) {
         const row = rows[ry];

@@ -45,6 +45,10 @@
       this._lastInspectorKey = '';
       this._lastProbeKey = '';
       this._lastGrammarKey = '';
+      this._lastPlayKey = null;
+      this._lastEnvSyncKey = '';
+      this._lastSpeciesSig = '';
+      this._probeSize = null;
       this._onKeyDown = (e) => this.handleKeyDown(e);
       // Live L-System grammar editor panel (Phase B4), decoupled module.
       this._grammarEditor = (typeof window !== 'undefined' && window.GrammarEditor)
@@ -554,26 +558,37 @@
       if (list.length && !list.some((sp) => sp.id === this.appState.activeSpeciesId)) {
         this.appState.activeSpeciesId = list[0].id;
       }
-      const fillSelect = (sel) => {
-        if (!sel) return;
-        sel.innerHTML = '';
-        list.forEach((sp) => {
-          const opt = document.createElement('option');
-          opt.value = sp.id;
-          opt.textContent = sp.label || sp.id;
-          sel.appendChild(opt);
-        });
-      };
-      fillSelect(this.refs.speciesSelect);
-      fillSelect(this.refs.grammarSpeciesSelect);
-      if (this.refs.biomeSelect) this.refs.biomeSelect.value = this.appState.activeBiomeId;
+      const sig = `${this.appState.activeBiomeId}|${Boolean(this.refs.speciesSelect)}|${Boolean(this.refs.grammarSpeciesSelect)}|` +
+        list.map((sp) => `${sp.id}:${sp.label || sp.id}`).join('|');
+      if (sig !== this._lastSpeciesSig) {
+        this._lastSpeciesSig = sig;
+        const fillSelect = (sel) => {
+          if (!sel) return;
+          sel.innerHTML = '';
+          list.forEach((sp) => {
+            const opt = document.createElement('option');
+            opt.value = sp.id;
+            opt.textContent = sp.label || sp.id;
+            sel.appendChild(opt);
+          });
+        };
+        fillSelect(this.refs.speciesSelect);
+        fillSelect(this.refs.grammarSpeciesSelect);
+      }
+      if (this.refs.biomeSelect && this.refs.biomeSelect.value !== this.appState.activeBiomeId) {
+        this.refs.biomeSelect.value = this.appState.activeBiomeId;
+      }
       this._syncSpeciesSelect();
     }
 
     _syncSpeciesSelect() {
       const id = this.appState.activeSpeciesId;
-      if (this.refs.speciesSelect && id) this.refs.speciesSelect.value = id;
-      if (this.refs.grammarSpeciesSelect && id) this.refs.grammarSpeciesSelect.value = id;
+      if (this.refs.speciesSelect && id && this.refs.speciesSelect.value !== id) {
+        this.refs.speciesSelect.value = id;
+      }
+      if (this.refs.grammarSpeciesSelect && id && this.refs.grammarSpeciesSelect.value !== id) {
+        this.refs.grammarSpeciesSelect.value = id;
+      }
     }
 
     // ================================================================
@@ -1008,13 +1023,13 @@
       const el = this._ensureScannerProbe();
       if (!el) return;
       if (!this.appState.showHeatmap || !isOnCanvas) {
-        el.style.display = 'none';
+        if (el.style.display !== 'none') el.style.display = 'none';
         this._lastScannerProbeKey = '';
         return;
       }
       const info = this._readCellSummary(mx, my);
       if (!info) {
-        el.style.display = 'none';
+        if (el.style.display !== 'none') el.style.display = 'none';
         this._lastScannerProbeKey = '';
         return;
       }
@@ -1022,7 +1037,8 @@
       const nutTag = info.nutrients < 28 ? 'bajo' : (info.nutrients < 65 ? 'medio' : 'fértil');
       const flowPct = info.flowMag >= 0.05 ? Math.round(info.flowMag * 100) : 0;
       const key = `${info.cx},${info.cy},${info.rawSub},${info.light},${info.nutrients},${flowPct},${info.shaded}`;
-      if (key !== this._lastScannerProbeKey) {
+      const contentChanged = key !== this._lastScannerProbeKey;
+      if (contentChanged) {
         this._lastScannerProbeKey = key;
         const lightLine = info.shaded
           ? `<div class="pxl-probe-row is-warn"><span>Luz</span><b>${info.light}% · sombra</b></div>`
@@ -1038,20 +1054,24 @@
           lightLine + nutLine + flowLine;
       }
 
-      el.style.display = 'block';
+      if (el.style.display !== 'block') el.style.display = 'block';
       if (screenPos && Number.isFinite(screenPos.clientX) && Number.isFinite(screenPos.clientY)) {
         const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1440;
         const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 900;
-        const w = el.offsetWidth || 184;
-        const h = el.offsetHeight || 76;
+        if (contentChanged || !this._probeSize) {
+          this._probeSize = { w: el.offsetWidth || 184, h: el.offsetHeight || 76 };
+        }
+        const { w, h } = this._probeSize;
         let left = screenPos.clientX + 18;
         let top = screenPos.clientY - h - 10;
         if (left + w + 8 > vw) left = screenPos.clientX - w - 16;
         if (top < 8) top = screenPos.clientY + 18;
         left = Math.max(8, Math.min(vw - w - 8, left));
         top = Math.max(8, Math.min(vh - h - 8, top));
-        el.style.left = `${Math.round(left)}px`;
-        el.style.top = `${Math.round(top)}px`;
+        const leftStr = `${Math.round(left)}px`;
+        const topStr = `${Math.round(top)}px`;
+        if (el.style.left !== leftStr) el.style.left = leftStr;
+        if (el.style.top !== topStr) el.style.top = topStr;
       }
     }
 
@@ -1177,6 +1197,10 @@
     _getEnvironmentalFlowVector() {
       const env = this.simEngine.envGrid;
       if (env?.biomeId === CONFIG.BIOMES.CORAL_REEF) {
+        if (typeof env.getAverageWaterFlow === 'function') {
+          const avg = env.getAverageWaterFlow();
+          return { x: avg.flowX, y: avg.flowY };
+        }
         const waterCell = env.cells?.find((cell) =>
           cell.substrateType === CONFIG.SUBSTRATES.WATER && !cell.isObstacle);
         return { x: waterCell?.flowX || 0, y: waterCell?.flowY || 0 };
@@ -1253,6 +1277,7 @@
     /** Refreshes climate buttons after a biome switch (IDs differ per biome). */
     _rebuildClimatePresets() {
       if (this.refs.climatePresetWrap) {
+        this._lastEnvSyncKey = '';
         this._buildClimateButtons(this.refs.climatePresetWrap);
         this._syncEnvironmentalControls();
       }
@@ -1592,19 +1617,31 @@
     }
 
     _syncEnvironmentalControls() {
+      const enabled = Boolean(this.appState.diurnalEnabled);
+      const speed = Number(this.appState.diurnalSpeed);
+      const hasSun = Boolean(this.refs.sunRange && this.simEngine.envGrid?.getLightAngleDeg);
+      const deg = hasSun ? this.simEngine.envGrid.getLightAngleDeg() : 0;
+      const degRounded = Math.round(deg);
+      const hasWind = Boolean(this.refs.windRange);
+      const windAngle = hasWind ? this._flowAngle(this._getEnvironmentalFlowVector()) : 0;
+      const activeClimate = this.appState.activeClimate || 'normal';
+      const hasClim = Boolean(this.refs.climateButtons);
+      const hasDiurnal = Boolean(this.refs.diurnalCheckbox);
+      const envKey = `${enabled ? 1 : 0}|${speed}|${hasSun ? degRounded : 'x'}|${hasWind ? windAngle : 'x'}|${activeClimate}|${hasClim ? 1 : 0}|${hasDiurnal ? 1 : 0}`;
+      if (envKey === this._lastEnvSyncKey) return;
+      this._lastEnvSyncKey = envKey;
+
       if (this.refs.diurnalCheckbox) this.refs.diurnalCheckbox.checked = this.appState.diurnalEnabled;
       if (this.refs.diurnalSpeedButtons) {
-        const speed = Number(this.appState.diurnalSpeed);
         Object.entries(this.refs.diurnalSpeedButtons).forEach(([value, chip]) => {
           const on = Number(value) === speed;
           chip.classList?.toggle?.('active', on);
           chip.setAttribute?.('aria-checked', String(on));
         });
       }
-      if (this.refs.sunRange && this.simEngine.envGrid?.getLightAngleDeg) {
-        const deg = this.simEngine.envGrid.getLightAngleDeg();
+      if (hasSun) {
         const range = this.refs.sunRange;
-        range.value = String(Math.round(deg));
+        range.value = String(degRounded);
         const min = Number(range.min);
         const max = Number(range.max);
         const value = Number(range.value);
@@ -1614,10 +1651,9 @@
         }
         if (this.refs.sunReadout) this.refs.sunReadout.textContent = this._angleLabel(deg);
       }
-      if (this.refs.windRange) {
+      if (hasWind) {
         const range = this.refs.windRange;
-        const angle = this._flowAngle(this._getEnvironmentalFlowVector());
-        range.value = String(angle);
+        range.value = String(windAngle);
         const min = Number(range.min);
         const max = Number(range.max);
         const value = Number(range.value);
@@ -1626,13 +1662,12 @@
           range.style.setProperty('--fill', `${Math.max(0, Math.min(100, fill))}%`);
         }
         if (this.refs.windReadout) {
-          this.refs.windReadout.textContent = this._flowAngleLabel(angle);
+          this.refs.windReadout.textContent = this._flowAngleLabel(windAngle);
         }
       }
       if (this.refs.climateButtons) {
-        const active = this.appState.activeClimate || 'normal';
         Object.entries(this.refs.climateButtons).forEach(([id, btn]) => {
-          const on = id === active;
+          const on = id === activeClimate;
           btn.classList?.toggle?.('active', on);
           btn.setAttribute?.('aria-pressed', String(on));
         });
@@ -1940,7 +1975,11 @@
     }
 
     _syncPlayButtons() {
-      const txt = this.appState.isPaused ? 'Play' : 'Pause';
+      const paused = Boolean(this.appState.isPaused);
+      const playKey = `${paused ? 1 : 0}|${Boolean(this.refs.playBtn)}|${Boolean(this.refs.quickPlayBtn)}`;
+      if (playKey === this._lastPlayKey) return;
+      this._lastPlayKey = playKey;
+      const txt = paused ? 'Play' : 'Pause';
       if (this.refs.playBtn) this.refs.playBtn.textContent = txt;
       if (this.refs.quickPlayBtn) this.refs.quickPlayBtn.textContent = txt;
     }
@@ -1953,7 +1992,9 @@
       }
       this._syncScannerLegend();
       if (!on && this.refs.scannerProbe) {
-        this.refs.scannerProbe.style.display = 'none';
+        if (this.refs.scannerProbe.style.display !== 'none') {
+          this.refs.scannerProbe.style.display = 'none';
+        }
         this._lastScannerProbeKey = '';
       }
     }

@@ -20,11 +20,19 @@
       /** @type {Array<object>} */
       this.particles = [];
       this.max = CONFIG.MAX_PARTICLES; // 300
+      this._lineBatchKeys = [];
+      this._lineBatchMap = new Map();
     }
 
     _push(p) {
       // Strict quota: when full, evict the oldest particle in FIFO order.
       if (this.particles.length >= this.max) this.particles.shift();
+      if (p.col && !p._rgb) {
+        p._rgb = `rgb(${p.col[0] | 0},${p.col[1] | 0},${p.col[2] | 0})`;
+      }
+      if (p.edge && !p._edgeRgb) {
+        p._edgeRgb = `rgb(${p.edge[0] | 0},${p.edge[1] | 0},${p.edge[2] | 0})`;
+      }
       this.particles.push(p);
     }
 
@@ -394,7 +402,137 @@
       this.particles.length = w;
     }
 
+    _rgbStr(p, isEdge = false) {
+      if (isEdge) {
+        if (!p._edgeRgb && p.edge) p._edgeRgb = `rgb(${p.edge[0] | 0},${p.edge[1] | 0},${p.edge[2] | 0})`;
+        return p._edgeRgb || 'rgb(255,255,255)';
+      }
+      if (!p._rgb && p.col) p._rgb = `rgb(${p.col[0] | 0},${p.col[1] | 0},${p.col[2] | 0})`;
+      return p._rgb || 'rgb(255,255,255)';
+    }
+
+    _drawCanvas2D(ctx) {
+      const twoPi = Math.PI * 2;
+      const lineKeys = this._lineBatchKeys;
+      const lineMap = this._lineBatchMap;
+      lineKeys.length = 0;
+
+      ctx.save();
+      let lastFill = '';
+      let lastStroke = '';
+      let lastAlpha = -1;
+      let lastLineW = -1;
+
+      for (let i = 0; i < this.particles.length; i++) {
+        const p = this.particles[i];
+        const life = p.life <= 0 ? 0 : (p.life >= 1 ? 1 : p.life);
+        if (life <= 0.01) continue;
+
+        if (p.shape === 'rain' || p.shape === 'gust') {
+          const cap = p.shape === 'rain' ? (220 / 255) : (180 / 255);
+          const a01 = Math.round(Math.min(cap, life) * 16) / 16;
+          if (a01 <= 0) continue;
+          const rgb = this._rgbStr(p, false);
+          const key = rgb + '|' + a01;
+          let bucket = lineMap.get(key);
+          if (!bucket) {
+            bucket = { rgb, alpha: a01, coords: [] };
+            lineMap.set(key, bucket);
+          }
+          if (bucket.coords.length === 0) lineKeys.push(key);
+          const x1 = Math.round(p.x);
+          const y1 = Math.round(p.y);
+          const scale = p.shape === 'rain' ? 0.045 : 0.14;
+          bucket.coords.push(x1, y1, Math.round(x1 + p.vx * scale), Math.round(y1 + p.vy * scale));
+        } else if (p.shape === 'bubble') {
+          const fillAlpha = Math.round(life * 0.65 * 20) / 20;
+          const rgb = this._rgbStr(p, false);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, Math.max(0.5, p.size * 0.5), 0, twoPi);
+          if (rgb !== lastFill) {
+            ctx.fillStyle = rgb;
+            lastFill = rgb;
+          }
+          if (fillAlpha !== lastAlpha) {
+            ctx.globalAlpha = fillAlpha;
+            lastAlpha = fillAlpha;
+          }
+          ctx.fill();
+          if (p.edge) {
+            const edgeRgb = this._rgbStr(p, true);
+            const edgeAlpha = Math.round(life * 20) / 20;
+            if (edgeRgb !== lastStroke) {
+              ctx.strokeStyle = edgeRgb;
+              lastStroke = edgeRgb;
+            }
+            if (lastLineW !== 1) {
+              ctx.lineWidth = 1;
+              lastLineW = 1;
+            }
+            if (edgeAlpha !== lastAlpha) {
+              ctx.globalAlpha = edgeAlpha;
+              lastAlpha = edgeAlpha;
+            }
+            ctx.stroke();
+          }
+        } else {
+          // Pixel-art: crisp little squares (pollen, dust, rock shards).
+          const a01 = Math.round(life * 20) / 20;
+          if (a01 <= 0) continue;
+          const rgb = this._rgbStr(p, false);
+          if (rgb !== lastFill) {
+            ctx.fillStyle = rgb;
+            lastFill = rgb;
+          }
+          if (a01 !== lastAlpha) {
+            ctx.globalAlpha = a01;
+            lastAlpha = a01;
+          }
+          const s = Math.max(2, Math.round(p.size));
+          ctx.fillRect(Math.round(p.x), Math.round(p.y), s, s);
+        }
+      }
+
+      if (lineKeys.length > 0) {
+        if (lastLineW !== 1.5) ctx.lineWidth = 1.5;
+        for (let k = 0; k < lineKeys.length; k++) {
+          const bucket = lineMap.get(lineKeys[k]);
+          const coords = bucket.coords;
+          if (bucket.rgb !== lastStroke) {
+            ctx.strokeStyle = bucket.rgb;
+            lastStroke = bucket.rgb;
+          }
+          if (bucket.alpha !== lastAlpha) {
+            ctx.globalAlpha = bucket.alpha;
+            lastAlpha = bucket.alpha;
+          }
+          ctx.beginPath();
+          for (let j = 0; j < coords.length; j += 4) {
+            ctx.moveTo(coords[j], coords[j + 1]);
+            ctx.lineTo(coords[j + 2], coords[j + 3]);
+          }
+          ctx.stroke();
+          coords.length = 0;
+        }
+      }
+      ctx.restore();
+    }
+
     draw() {
+      if (!this.particles.length) return;
+      const ctx = (typeof drawingContext !== 'undefined' &&
+        drawingContext &&
+        typeof drawingContext.fillRect === 'function' &&
+        typeof drawingContext.beginPath === 'function' &&
+        typeof drawingContext.save === 'function' &&
+        typeof drawingContext.restore === 'function')
+        ? drawingContext
+        : null;
+      if (ctx) {
+        this._drawCanvas2D(ctx);
+        return;
+      }
+
       for (const p of this.particles) {
         const a = Math.max(0, Math.min(1, p.life)) * 255;
         if (p.shape === 'bubble') {
