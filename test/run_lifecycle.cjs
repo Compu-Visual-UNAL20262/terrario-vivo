@@ -56,8 +56,9 @@ console.log('\n[L1] Root pumping & foliar regrowth after senescence');
   for (let i = 0; i < 96; i++) sim.stepOnce();
   const regrownCount = tree.segments.filter((s) => !s.isRoot && s.leafBearing && (s.leafCycles || 0) >= 1).length;
   const attachedAfter = tree.segments.filter((s) => !s.isRoot && s.leafBearing && !s.leafDetached).length;
-  assert(tree.alive && regrownCount > 0 && attachedAfter > 0,
-    `sunlit mature crown regrows fresh foliage (${regrownCount} regrown, ${attachedAfter} attached)`);
+  const midCrownAttached = tree.segments.filter((s) => !s.isRoot && (s.depth === 5 || s.depth === 6) && !s.leafDetached).length;
+  assert(tree.alive && regrownCount > 0 && attachedAfter > 0 && midCrownAttached > 10,
+    `sunlit mature crown regrows fresh foliage across canopy (${regrownCount} regrown, ${attachedAfter} attached, midCrown=${midCrownAttached})`);
   const topLight = envGrid.getCellAt(tree.x, 320)?.light ?? 1;
   assert(topLight <= 1, 'canopy opacity remains valid after regrowth');
 }
@@ -92,7 +93,11 @@ console.log('\n[L2] Natural decomposition of starved & chronically shaded plants
   const shadeSim = makeSim('FOREST');
   const under = shadeSim.sim.spawnPlant(480, 480, 'forest_pioneer');
   for (let i = 0; i < 40; i++) shadeSim.sim.stepOnce();
-  for (let cx = 42; cx <= 54; cx++) shadeSim.envGrid.paintObstacle(cx, 30, true);
+  // Two-row rock roof wider than the fern (413-538 px): no sunflecks or skylight at its edges.
+  for (let cx = 38; cx <= 58; cx++) {
+    shadeSim.envGrid.paintObstacle(cx, 29, true);
+    shadeSim.envGrid.paintObstacle(cx, 30, true);
+  }
   shadeSim.envGrid.recomputeLight();
   under.growing = false;
   under.apices = [];

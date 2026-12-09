@@ -871,7 +871,7 @@ input[type="range"] {
   top: 0;
   z-index: 5;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   background: var(--bg);
   padding-bottom: 2px;
@@ -1445,8 +1445,6 @@ body.pixel-hud {
   --pixel-card: #fffaf2;
   --pixel-wood: #5a3a1e;
   --pixel-font: "Silkscreen", "Press Start 2P", ui-monospace, monospace;
-  --slot-size: clamp(54px, calc((var(--stage-w) - 160px) / 5.6), 102px);
-  --slot-icon: calc(var(--slot-size) * 0.47);
   --ctl-icon: 32px;     /* 2x the 16px icon grid */
   overflow: hidden;
   background: var(--pixel-sky);
@@ -1615,7 +1613,7 @@ body.pixel-hud .qb-hotbar .tool-btn:active {
 body.pixel-hud .qb-hotbar .tool-btn::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: calc(var(--slot-size) * 0.13) 0 0 calc(var(--slot-size) * 0.1);
   margin: auto;
   width: var(--slot-icon);
   height: var(--slot-icon);
@@ -1786,10 +1784,17 @@ body.pixel-hud .pxl-panel-tab:hover {
   background: var(--accent);
 }
 
-/* Panel open: tab, controls and hotbar shift to the visible area; wide screens also shrink stage. */
-@media (min-width: 1200px) {
+/* Panel open: the panel OVERLAYS the terrarium; the stage keeps its full
+   size (--stage-w stays 100vw). Only the floating controls re-center in the
+   part of the screen that stays visible (--visible-w), and the hotbar slots
+   are sized to fit there. */
+body.pixel-hud {
+  --visible-w: var(--stage-w);
+}
+
+@media (min-width: 768px) {
   body.pixel-hud.pixel-panel-open {
-    --stage-w: calc(100vw - var(--pixel-panel-w));
+    --visible-w: calc(100vw - var(--pixel-panel-w));
   }
 }
 
@@ -1798,10 +1803,9 @@ body.pixel-hud.pixel-panel-open .pxl-panel-tab {
 }
 
 body.pixel-hud.pixel-panel-open .qb-playback,
-body.pixel-hud.pixel-panel-open .qb-hotbar,
 body.pixel-hud.pixel-panel-open .terrario-toast {
-  left: calc(var(--stage-w) / 2);
-  max-width: calc(var(--stage-w) - 32px);
+  left: calc(var(--visible-w) / 2);
+  max-width: calc(var(--visible-w) - 32px);
 }
 
 body.pixel-hud.pixel-panel-open .qb-heatmap {
@@ -1828,7 +1832,6 @@ body.pixel-hud.pixel-panel-open .qb-heatmap {
   /* With the panel open on a phone it covers almost everything: keep the
      controls centered instead of squeezing them into the last 40 px. */
   body.pixel-hud.pixel-panel-open .qb-playback,
-  body.pixel-hud.pixel-panel-open .qb-hotbar,
   body.pixel-hud.pixel-panel-open .terrario-toast {
     left: 50%;
     max-width: calc(100vw - 32px);
@@ -2490,4 +2493,1064 @@ body.pixel-hud #hud-root .climate-presets .hud-btn {
   border-width: 12px 10px;
   border-image-width: 12px 10px;
   font-size: 11px;
+}
+
+/* =========================================================================
+   Pixel HUD — seamless sky band
+   The 2.4:1 terrarium rarely matches the screen proportion, so the page
+   background above it is painted with the terrarium's own sky color
+   (sketch.js samples it every second). A short fade at the canvas top edge
+   hides the seam where sun rays and clouds end.
+   ========================================================================= */
+body.pixel-hud #canvas-root::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 7%;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--pixel-sky), transparent);
+  transition: background 0.6s ease;
+}
+
+/* Portrait / square screens center the terrarium: fade the bottom edge too. */
+@media (max-aspect-ratio: 1 / 1) {
+  body.pixel-hud #canvas-root::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 5%;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(0deg, var(--pixel-ground), transparent);
+  }
+}
+
+body.pixel-hud {
+  transition: background-color 0.6s ease;
+}
+
+/* =========================================================================
+   Pixel HUD — vertical inventory column on the left edge
+   The bottom hotbar covered the soil/water strip where seeds, fertilizer and
+   water are applied. Slots now stack on the left, sized from the viewport
+   HEIGHT (crisp 2x / 1.5x of the 34 px slot art) and unaffected by the
+   right-hand panel.
+   ========================================================================= */
+body.pixel-hud {
+  --slot-size: 68px;   /* 2x slot art */
+  --slot-icon: 32px;   /* 2x 16 px icon grid */
+  --hotbar-gap: 6px;
+}
+
+body.pixel-hud .qb-hotbar,
+body.pixel-hud.pixel-panel-open .qb-hotbar {
+  top: 50%;
+  bottom: auto;
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  max-width: none;
+  transform: translateY(-50%);
+  flex-direction: column;
+  gap: var(--hotbar-gap);
+  pointer-events: none;
+}
+
+body.pixel-hud .qb-hotbar .tool-btn {
+  pointer-events: auto;
+}
+
+@media (max-height: 620px) {
+  body.pixel-hud {
+    --slot-size: 51px;
+    --slot-icon: 24px;
+    --hotbar-gap: 4px;
+  }
+}
+
+@media (max-height: 440px) {
+  body.pixel-hud {
+    --slot-size: 40px;
+    --slot-icon: 20px;
+    --hotbar-gap: 3px;
+  }
+
+  body.pixel-hud .qb-hotbar .tool-btn kbd {
+    top: 8px;
+    left: 8px;
+    font-size: 8px;
+  }
+}
+
+/* Phones: the open panel covers almost the whole screen and its tab sits on
+   top of the column, so hide the column until the panel is closed. */
+@media (max-width: 767.98px) {
+  body.pixel-hud.pixel-panel-open .qb-hotbar {
+    visibility: hidden;
+  }
+}
+
+/* =========================================================================
+   Pixel HUD — typography (option G: Jersey titles + VT323 text)
+   Replaces Silkscreen (caps only, blurry off its 8 px grid at 9-15 px) and
+   Pixelify Sans ("C" reads as "O", "fi" reads as "A"), reported as hard to
+   read. Both new families are pixel fonts with Spanish glyphs (SIL OFL,
+   licenses in assets/fonts/OFL_jersey.txt and OFL_vt323.txt):
+     - Jersey 15 / Jersey 10: sign, titles, tabs, numbers, short labels.
+     - VT323: body text, labels, buttons, notes, toasts, modals.
+   Both ship a single weight, so synthetic bold is disabled (it smears the
+   pixels). Sizes below are tuned for these fonts (VT323 needs ~20 px).
+   ========================================================================= */
+@font-face {
+  font-family: "Jersey 10";
+  src: url("./assets/fonts/jersey-10-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Jersey 15";
+  src: url("./assets/fonts/jersey-15-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "VT323";
+  src: url("./assets/fonts/vt323-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+body.pixel-hud {
+  --pixel-font: "Jersey 10", ui-monospace, monospace;
+  --pixel-sign-font: "Jersey 15", "Jersey 10", ui-monospace, monospace;
+  --pixel-body: "VT323", ui-monospace, monospace;
+}
+
+/* Single-weight pixel fonts: never fake bold. */
+body.pixel-hud #hud-root,
+body.pixel-hud #hud-root *,
+body.pixel-hud .qb-playback,
+body.pixel-hud .qb-hotbar,
+body.pixel-hud .qb-heatmap,
+body.pixel-hud .pxl-panel-tab,
+body.pixel-hud .terrario-toast,
+body.pixel-hud .ai-modal,
+body.pixel-hud .ai-modal *,
+body.pixel-hud .gallery-modal,
+body.pixel-hud .gallery-modal *,
+.pxl-rotate,
+.pxl-rotate * {
+  font-synthesis: none;
+}
+
+/* ---------- Titles, tabs, sign (Jersey) ---------- */
+body.pixel-hud .pxl-sign span {
+  font: 400 30px/1 var(--pixel-sign-font);
+  letter-spacing: 0.04em;
+}
+
+body.pixel-hud .hud-section h3 {
+  font: 400 24px/1.05 var(--pixel-font);
+  letter-spacing: 0.03em;
+  text-transform: none;
+}
+
+body.pixel-hud #hud-root .hud-tab-btn {
+  font: 400 22px/1 var(--pixel-font);
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+body.pixel-hud .pxl-panel-tab {
+  font: 400 18px/1 var(--pixel-font);
+  letter-spacing: 0.06em;
+}
+
+/* ---------- Numbers (Jersey) ---------- */
+body.pixel-hud .slider-val {
+  font: 400 20px/1 var(--pixel-font);
+  padding: 1px 6px;
+}
+
+body.pixel-hud .hud-metrics b,
+body.pixel-hud .probe-row b {
+  font: 400 22px/1 var(--pixel-font);
+}
+
+body.pixel-hud .qb-hotbar .tool-btn kbd {
+  font-family: var(--pixel-font);
+  font-weight: 400;
+}
+
+/* ---------- Floating controls (Jersey) ---------- */
+body.pixel-hud .qb-playback .qb-btn::after {
+  font: 400 20px/1 var(--pixel-font);
+  letter-spacing: 0.03em;
+}
+
+body.pixel-hud .qb-heatmap::before,
+body.pixel-hud .qb-heatmap kbd {
+  font: 400 16px/1 var(--pixel-font);
+  letter-spacing: 0.02em;
+}
+
+/* ---------- Body text (VT323) ---------- */
+body.pixel-hud #hud-root,
+body.pixel-hud .ai-modal,
+body.pixel-hud .gallery-modal {
+  font-family: var(--pixel-body);
+  font-size: 21px;
+  line-height: 1.15;
+}
+
+body.pixel-hud .terrario-toast {
+  font: 400 20px/1.15 var(--pixel-body);
+}
+
+body.pixel-hud #hud-root .hud-btn,
+body.pixel-hud #hud-root .ai-species-btn {
+  font: 400 22px/1 var(--pixel-body);
+  letter-spacing: 0.02em;
+}
+
+body.pixel-hud #hud-root .hud-btn kbd {
+  font: 400 16px/1 var(--pixel-body);
+}
+
+body.pixel-hud #hud-root select,
+body.pixel-hud #hud-root .gallery-input,
+body.pixel-hud .hud-field label,
+body.pixel-hud .hud-note,
+body.pixel-hud .grammar-specs .g-row,
+body.pixel-hud .probe-body,
+body.pixel-hud .probe-title,
+body.pixel-hud .hud-check {
+  font-family: var(--pixel-body);
+  font-size: 21px;
+  font-weight: 400;
+  line-height: 1.15;
+}
+
+body.pixel-hud .pxl-species-name {
+  font: 400 18px/1.05 var(--pixel-body);
+  max-width: 84px;
+}
+
+body.pixel-hud .hud-metrics span,
+body.pixel-hud .g-badge,
+body.pixel-hud .grammar-legend,
+body.pixel-hud .grammar-subtitle {
+  font-family: var(--pixel-body);
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+body.pixel-hud #hud-root .climate-presets .hud-btn {
+  font-size: 18px;
+}
+
+body.pixel-hud .challenge-item {
+  font: 400 18px/1.2 var(--pixel-body);
+}
+
+body.pixel-hud .plant-inspector-card {
+  font: 400 19px/1.2 var(--pixel-body);
+}
+
+/* L-system rules are code: keep the monospace face, just larger. */
+body.pixel-hud .grammar-rules {
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+/* Tabs: a little smaller so "Gramática & Info" wraps less. */
+body.pixel-hud #hud-root .hud-tab-btn {
+  font-size: 20px;
+  padding: 0 2px;
+}
+
+/* Slot numbers: Jersey is narrow, so it needs a larger size than Silkscreen. */
+body.pixel-hud .qb-hotbar .tool-btn kbd {
+  font-size: clamp(12px, calc(var(--slot-size) * 0.22), 16px);
+  line-height: 1;
+}
+
+/* AI / gallery modals. */
+body.pixel-hud .ai-title,
+body.pixel-hud .gallery-title {
+  font: 400 26px/1 var(--pixel-font);
+  letter-spacing: 0.03em;
+}
+
+body.pixel-hud .ai-modal :is(button, input, textarea, select, label, p, span),
+body.pixel-hud .gallery-modal :is(button, input, textarea, select, label, p, span) {
+  font-family: var(--pixel-body);
+  font-weight: 400;
+}
+
+body.pixel-hud .ai-chip,
+body.pixel-hud .ai-textarea,
+body.pixel-hud .ai-label,
+body.pixel-hud .ai-subtitle,
+body.pixel-hud .ai-state,
+body.pixel-hud .gallery-tab,
+body.pixel-hud .gallery-filter,
+body.pixel-hud .gallery-card-title {
+  font-size: 19px;
+}
+
+body.pixel-hud .ai-biome-tag,
+body.pixel-hud .gallery-card-author,
+body.pixel-hud .gallery-card-biome,
+body.pixel-hud .gallery-state {
+  font-size: 17px;
+}
+
+body.pixel-hud .ai-generate,
+body.pixel-hud .gallery-modal .hud-btn,
+body.pixel-hud .gallery-input {
+  font-size: 21px;
+}
+
+/* "Gira tu celular" prompt. */
+.pxl-rotate h2 {
+  font: 400 30px/1.1 "Jersey 15", "Jersey 10", monospace;
+  letter-spacing: 0.05em;
+}
+
+.pxl-rotate p {
+  font: 400 21px/1.25 "VT323", monospace;
+}
+
+.pxl-rotate-btn {
+  font: 400 22px/1.1 "VT323", monospace;
+}
+
+/* =========================================================================
+   Pixel HUD — seed drawer (sketch.js `_setupSeedDrawer`)
+   A wooden drawer that slides out to the right of slot 1 with the species
+   of the active biome and a "+" slot (Crear especie con IA). Positioned by
+   JS (left/top = right-middle of slot 1); hovering a species lifts it with
+   a stepped pixel bob and shows its name.
+   ========================================================================= */
+.pxl-seed-drawer {
+  display: none;
+}
+
+body.pixel-hud .pxl-seed-drawer:not([hidden]) {
+  /* Same height as the hotbar slots; the wood frame scales with them. */
+  --drawer-border: clamp(6px, calc(var(--slot-size) * 0.18), 12px);
+  --drawer-icon: 32px;   /* 2x the 16 px icon grid */
+  position: fixed;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--slot-size);
+  transform: translateY(-50%);
+  max-width: calc(100vw - var(--slot-size) - 48px);
+  padding: 0 4px;
+  border: var(--drawer-border) solid transparent;
+  border-image: url("./assets/ui/wood_panel.png") 6 fill / var(--drawer-border) stretch;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 4px 0 rgba(44, 24, 30, 0.4));
+  transform-origin: left center;
+  animation: pxl-drawer-open 0.18s steps(4, end);
+}
+
+@media (max-height: 620px) {
+  body.pixel-hud .pxl-seed-drawer:not([hidden]) { --drawer-icon: 24px; }
+}
+
+@media (max-height: 440px) {
+  body.pixel-hud .pxl-seed-drawer:not([hidden]) { --drawer-icon: 20px; }
+}
+
+/* Little wooden hinge joining the drawer to slot 1. */
+body.pixel-hud .pxl-seed-drawer:not([hidden])::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--drawer-border) - 8px);
+  top: 50%;
+  width: 8px;
+  height: 40%;
+  transform: translateY(-50%);
+  background: var(--wood-dark, #693e28);
+  border: 2px solid var(--wood-ink, #2c181e);
+}
+
+@keyframes pxl-drawer-open {
+  from { transform: translateY(-50%) scaleX(0.2); opacity: 0.4; }
+  to { transform: translateY(-50%) scaleX(1); opacity: 1; }
+}
+
+/* One row of loose icons resting in the drawer. No overflow clipping, so the
+   hover bob and the name label can rise above the drawer. */
+body.pixel-hud .pxl-seed-drawer-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: calc(var(--drawer-icon) * 0.4);
+  padding: 0 calc(var(--drawer-icon) * 0.2);
+}
+
+/* Bare icon, no slot frame, resting slightly tilted like loose items.
+   The icon lives in ::before, which is the ONLY part that tilts and shakes;
+   the button itself never rotates, so the name label (::after) stays still.
+   The slide-in animates the button's `translate`, the shake the icon's
+   `rotate`, so neither overrides the other. */
+body.pixel-hud .pxl-drawer-slot {
+  --tilt: -6deg;
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--drawer-icon);
+  height: var(--drawer-icon);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  animation: pxl-drawer-slot-in 0.2s steps(3, end) both;
+  animation-delay: calc(var(--i, 0) * 40ms);
+}
+
+body.pixel-hud .pxl-drawer-slot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--icon) center / contain no-repeat;
+  image-rendering: pixelated;
+  rotate: var(--tilt);
+  filter: drop-shadow(0 2px 0 rgba(44, 24, 30, 0.45));
+}
+
+body.pixel-hud .pxl-drawer-slot:nth-child(4n + 2) { --tilt: 5deg; }
+body.pixel-hud .pxl-drawer-slot:nth-child(4n + 3) { --tilt: -3deg; }
+body.pixel-hud .pxl-drawer-slot:nth-child(4n + 4) { --tilt: 8deg; }
+body.pixel-hud .pxl-drawer-slot.pxl-drawer-add { --tilt: 4deg; }
+
+@keyframes pxl-drawer-slot-in {
+  from { opacity: 0; translate: -10px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+body.pixel-hud .pxl-drawer-slot:hover,
+body.pixel-hud .pxl-drawer-slot:focus-visible {
+  z-index: 1;
+  outline: none;
+}
+
+/* Hover: one short shake of the icon only, then it rests again. */
+body.pixel-hud .pxl-drawer-slot:hover::before,
+body.pixel-hud .pxl-drawer-slot:focus-visible::before {
+  animation: pxl-drawer-shake 0.32s steps(6, end) 1;
+}
+
+@keyframes pxl-drawer-shake {
+  0%, 100% { rotate: var(--tilt); }
+  20% { rotate: calc(var(--tilt) - 8deg); }
+  40% { rotate: calc(var(--tilt) + 6deg); }
+  60% { rotate: calc(var(--tilt) - 4deg); }
+  80% { rotate: calc(var(--tilt) + 2deg); }
+}
+
+/* Selected species: a yellow pixel outline that follows the icon's shape. */
+body.pixel-hud .pxl-drawer-slot.active::before {
+  filter:
+    drop-shadow(2px 0 0 #ffd166) drop-shadow(-2px 0 0 #ffd166)
+    drop-shadow(0 2px 0 #ffd166) drop-shadow(0 -2px 0 #ffd166)
+    drop-shadow(0 2px 0 rgba(44, 24, 30, 0.45));
+}
+
+body.pixel-hud .pxl-drawer-slot:active::before {
+  translate: 0 2px;
+}
+
+/* Name label above the hovered slot. */
+body.pixel-hud .pxl-drawer-slot::after {
+  content: attr(data-name);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + var(--drawer-border, 12px) + 10px);
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 220px;
+  padding: 3px 8px;
+  font: 400 19px/1.1 var(--pixel-body, monospace);
+  color: var(--paper-ink, #3b2414);
+  background: var(--paper-light, #f6e3bd);
+  border: 2px solid var(--wood-ink, #2c181e);
+  box-shadow: 2px 2px 0 var(--wood-ink, #2c181e);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+
+body.pixel-hud .pxl-drawer-slot:hover::after,
+body.pixel-hud .pxl-drawer-slot:focus-visible::after {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* "+" slot: dimmed when the AI is not configured (still clickable: explains why). */
+body.pixel-hud .pxl-drawer-add.is-disabled::before {
+  filter: grayscale(0.8) brightness(0.92) drop-shadow(0 2px 0 rgba(44, 24, 30, 0.45));
+}
+
+/* Slot 1 shows the active species as a corner badge. */
+body.pixel-hud .qb-hotbar .tool-btn[data-tool="SEED"]::after {
+  content: "";
+  position: absolute;
+  right: 6%;
+  bottom: 6%;
+  width: 40%;
+  height: 40%;
+  background: var(--species-icon, none) center / 70% 70% no-repeat, var(--paper-light, #f6e3bd);
+  border: 2px solid var(--wood-ink, #2c181e);
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+/* Phones: the open side panel hides the hotbar, hide the drawer too. */
+@media (max-width: 767.98px) {
+  body.pixel-hud.pixel-panel-open .pxl-seed-drawer {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.pixel-hud .pxl-seed-drawer:not([hidden]),
+  body.pixel-hud .pxl-drawer-slot,
+  body.pixel-hud .pxl-drawer-slot:hover::before,
+  body.pixel-hud .pxl-drawer-slot:focus-visible::before {
+    animation: none;
+  }
+}
+
+/* =========================================================================
+   Pixel HUD — side panel layout: 3 intent tabs (Ambiente / Observar / Jugar)
+   Matches the approved mockup: biome sign with arrows, icon tiles for
+   climate / scenes / challenges / sharing, day-night switch + speed chips,
+   3x2 metric tiles. Built by UIManager.js; skinned here.
+   ========================================================================= */
+
+/* Quick-bar groups now living in the panel's "Jugar" tab. */
+body.pixel-hud .qb-experiments,
+body.pixel-hud .qb-capture,
+body.pixel-hud .qb-view {
+  display: none;
+}
+
+/* ---------- Biome sign with arrows ---------- */
+body.pixel-hud .pxl-sign {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 4px;
+}
+
+body.pixel-hud .pxl-sign-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+body.pixel-hud .pxl-sign .pxl-sign-name {
+  font: 400 22px/1 var(--pixel-sign-font);
+  letter-spacing: 0.03em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+body.pixel-hud .pxl-sign-sub {
+  font: 400 17px/1 var(--pixel-body);
+  color: #fff3d6;
+  text-shadow: 1px 1px 0 var(--wood-ink);
+}
+
+body.pixel-hud .pxl-sign-arrow {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font: 400 18px/1 var(--pixel-font);
+  color: var(--paper-ink);
+  background: none;
+  border: 9px solid transparent;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 9px stretch;
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+
+body.pixel-hud .pxl-sign-arrow:hover {
+  border-image-source: url("./assets/ui/button_wide_hover.png");
+}
+
+body.pixel-hud .pxl-sign-arrow:active {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+  color: #fff3d6;
+}
+
+/* ---------- Tabs ---------- */
+body.pixel-hud .hud-tabs {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+body.pixel-hud #hud-root .hud-tab-btn {
+  font-size: 18px;
+  padding: 0;
+  border-width: 12px 8px;
+  border-image-width: 12px 8px;
+}
+
+/* ---------- Icon tiles (climate, scenes, challenges, sharing) ---------- */
+body.pixel-hud #hud-root .climate-presets,
+body.pixel-hud #hud-root .hud-experiments,
+body.pixel-hud #hud-root .challenge-strip,
+body.pixel-hud #hud-root .hud-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+body.pixel-hud #hud-root .climate-presets {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+body.pixel-hud #hud-root .hud-tile,
+body.pixel-hud #hud-root .climate-presets .hud-tile,
+body.pixel-hud #hud-root .challenge-item {
+  display: block;
+  min-width: 0;
+  border-width: 2px;
+  border-image-width: 0;
+  min-height: 62px;
+  margin: 0;
+  padding: 6px 3px;
+  white-space: pre-line;          /* "emoji\nlabel" -> icon on its own line */
+  text-align: center;
+  font: 400 17px/1.05 var(--pixel-body);
+  color: var(--paper-ink);
+  text-shadow: none;
+  text-decoration: none;
+  background: var(--paper-light);
+  border: 2px solid var(--wood-dark);
+  border-image: none;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  filter: none;
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root .hud-tile::first-line,
+body.pixel-hud #hud-root .challenge-item::first-line {
+  font-size: 24px;
+  line-height: 1.15;
+}
+
+body.pixel-hud #hud-root .hud-tile:hover,
+body.pixel-hud #hud-root .challenge-item:hover {
+  background: #fff3d6;
+  border-color: var(--wood-ink);
+}
+
+body.pixel-hud #hud-root .hud-tile.active,
+body.pixel-hud #hud-root .challenge-item.active {
+  background: #ffd166;
+  border-color: var(--wood-ink);
+  box-shadow: 2px 2px 0 var(--wood-ink);
+  color: var(--paper-ink);
+  text-shadow: none;
+}
+
+body.pixel-hud #hud-root .challenge-item.completed {
+  background: #c9f0c0;
+}
+
+body.pixel-hud #hud-root .hud-tile:active,
+body.pixel-hud #hud-root .challenge-item:active {
+  transform: translateY(1px);
+}
+
+body.pixel-hud #hud-root .hud-tile:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ---------- Day/night switch + speed chips ---------- */
+body.pixel-hud .diurnal-controls {
+  gap: 8px;
+  margin-top: 6px;
+}
+
+body.pixel-hud #hud-root .hud-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  color: var(--paper-muted);
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root .hud-switch input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 22px;
+  margin: 0;
+  background: var(--paper-light);
+  border: 2px solid var(--wood-ink);
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root .hud-switch input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  background: var(--wood-mid);
+  border: 2px solid var(--wood-ink);
+}
+
+body.pixel-hud #hud-root .hud-switch input[type="checkbox"]:checked {
+  background: var(--leaf);
+}
+
+body.pixel-hud #hud-root .hud-switch input[type="checkbox"]:checked::after {
+  left: auto;
+  right: 2px;
+  background: #fff3d6;
+}
+
+body.pixel-hud .hud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+body.pixel-hud .hud-row-label {
+  color: var(--paper-muted);
+  font: 400 19px/1.1 var(--pixel-body);
+}
+
+body.pixel-hud .hud-chips {
+  display: flex;
+  gap: 3px;
+}
+
+body.pixel-hud #hud-root .hud-chip {
+  min-width: 30px;
+  padding: 3px 5px;
+  font: 400 16px/1 var(--pixel-font);
+  color: var(--paper-ink);
+  background: var(--paper-light);
+  border: 2px solid var(--wood-dark);
+  cursor: pointer;
+}
+
+body.pixel-hud #hud-root .hud-chip.active {
+  background: #ffd166;
+  border-color: var(--wood-ink);
+}
+
+/* ---------- Metrics: 3x2 stat tiles ---------- */
+body.pixel-hud .hud-metrics {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+body.pixel-hud .hud-metrics div {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px;
+}
+
+body.pixel-hud .hud-metrics span {
+  font-size: 16px;
+}
+
+/* ---------- Inspector + cell probe ---------- */
+body.pixel-hud .hud-probe {
+  margin-top: 8px;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+body.pixel-hud .probe-title {
+  margin-bottom: 2px;
+  font: 400 17px/1 var(--pixel-body);
+  color: var(--paper-muted);
+}
+
+/* ---------- Sharing ---------- */
+body.pixel-hud .gallery-status {
+  margin-top: 6px;
+  font-size: 17px;
+}
+
+/* ---------- Fullscreen in the top controls ---------- */
+body.pixel-hud .qb-playback .qb-btn kbd {
+  display: none;
+}
+
+body.pixel-hud .pxl-fullscreen::before { background-image: url("./assets/icons/ctl_fullscreen.png"); }
+body.pixel-hud .pxl-fullscreen::after { content: "Completa"; }
+body.pixel-hud .pxl-fullscreen[data-state="on"]::after { content: "Salir"; }
+
+/* Climate row: 4 compact tiles. */
+body.pixel-hud #hud-root .climate-presets .hud-tile {
+  min-height: 58px;
+  padding: 5px 1px;
+  font-size: 16px;
+}
+
+/* Inspector readout in the paper style of the other notes. */
+body.pixel-hud #hud-root .plant-inspector-card {
+  margin-top: 6px;
+  padding: 5px 8px;
+  color: var(--paper-ink);
+  background: var(--paper-light);
+  border: 2px solid var(--wood-dark);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+body.pixel-hud #canvas-root canvas {
+  image-rendering: pixelated;
+}
+
+/* =========================================================================
+   Pixel HUD — panel v2: hanging sign + tabs, carved-wood sections
+   The biome sign and the 3 tabs hang from the top edge of the screen
+   (.pxl-hang, built in sketch.js) and the panel starts below them.
+   Sections are the same planks, recessed, with dark text everywhere
+   (>= 4.5:1 on the recess) and cream outlined titles.
+   ========================================================================= */
+body.pixel-hud {
+  --hang-top: 30px;                 /* gap between the screen top and the sign */
+  --recess: #c47e46;                /* carved section floor */
+  --raised: #e2a267;                /* tiles / chips / notes inside a section */
+  --raised-on: #f2c55c;             /* active tile / chip */
+  --carved-ink: #2c181e;            /* 5.1:1 on --recess, 7.6:1 on --raised */
+  --carved-muted: #3b2114;          /* 4.5:1 on --recess */
+}
+
+/* ---------- Hanging assembly ---------- */
+body.pixel-hud .pxl-hang {
+  position: fixed;
+  z-index: 46;
+  top: var(--hang-top);
+  right: 12px;
+  width: calc(var(--pixel-panel-w) - 24px);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(calc(100% + 24px));
+  visibility: hidden;
+  transition: transform 0.22s ease, visibility 0.22s;
+}
+
+body.pixel-hud.pixel-panel-open .pxl-hang {
+  transform: none;
+  visibility: visible;
+}
+
+body.pixel-hud #hud-root {
+  top: calc(var(--pxl-hang-bottom, 206px) + 14px);
+}
+
+body.pixel-hud .pxl-hang .pxl-sign {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+}
+
+/* Sign ropes reach the top edge of the screen. */
+body.pixel-hud .pxl-hang .pxl-sign::before,
+body.pixel-hud .pxl-hang .pxl-sign::after {
+  top: calc(-12px - var(--hang-top));
+  height: calc(var(--hang-top) + 2px);
+}
+
+/* Three short ropes tie each tab to the sign; both ends tuck behind the wood. */
+body.pixel-hud .pxl-hang-ropes {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  height: 36px;
+  margin: -10px 0 -12px;
+  pointer-events: none;
+}
+
+body.pixel-hud .pxl-hang-ropes span {
+  justify-self: center;
+  width: 6px;
+  height: 100%;
+  box-sizing: border-box;
+  background: var(--wood-dark);
+  border: 2px solid var(--wood-ink);
+}
+
+body.pixel-hud .pxl-hang .hud-tabs {
+  position: relative;
+  top: auto;
+  z-index: 2;
+  margin: 0;
+  padding: 0;
+  gap: 6px;
+  background: none;
+}
+
+/* Same look the tabs had inside #hud-root. */
+body.pixel-hud .pxl-hang .hud-tab-btn {
+  font: 400 18px/1 var(--pixel-font);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding: 0;
+  border-width: 12px 8px;
+  border-image-width: 12px 8px;
+  filter: drop-shadow(0 3px 0 rgba(44, 24, 30, 0.45));
+}
+
+/* ---------- Carved sections ---------- */
+body.pixel-hud #hud-root {
+  --paper: var(--recess);
+  --paper-light: var(--raised);
+  --paper-ink: var(--carved-ink);
+  --paper-muted: var(--carved-muted);
+}
+
+body.pixel-hud #hud-root .hud-section {
+  padding: 8px 10px 10px;
+  color: var(--carved-ink);
+  background:
+    repeating-linear-gradient(180deg,
+      rgba(255, 210, 150, 0.10) 0 2px,
+      transparent 2px 26px,
+      rgba(60, 30, 15, 0.13) 26px 30px),
+    var(--recess);
+  border: 2px solid #8a5230;
+  border-image: none;
+  filter: none;
+  box-shadow:
+    inset 4px 4px 0 rgba(44, 24, 30, 0.38),
+    inset -2px -2px 0 rgba(255, 214, 160, 0.35),
+    0 2px 0 rgba(255, 226, 180, 0.55);
+}
+
+/* Titles: cream with a full 1 px pixel outline, no dashed divider. */
+body.pixel-hud #hud-root .hud-section h3 {
+  color: #fff0cf;
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin-bottom: 8px;
+  text-shadow:
+    -1px 0 0 var(--wood-ink), 1px 0 0 var(--wood-ink),
+    0 -1px 0 var(--wood-ink), 0 1px 0 var(--wood-ink),
+    2px 2px 0 var(--wood-ink);
+}
+
+/* Every label / secondary text in dark ink (several were slate-blue or light brown). */
+body.pixel-hud #hud-root .hud-field label,
+body.pixel-hud #hud-root .hud-row-label,
+body.pixel-hud #hud-root .hud-tip-icon,
+body.pixel-hud #hud-root .hud-switch,
+body.pixel-hud #hud-root .probe-title,
+body.pixel-hud #hud-root .probe-empty,
+body.pixel-hud #hud-root .probe-body,
+body.pixel-hud #hud-root .grammar-specs .g-row span,
+body.pixel-hud #hud-root .grammar-subtitle,
+body.pixel-hud #hud-root .hud-note {
+  color: var(--carved-muted);
+}
+
+body.pixel-hud #hud-root .grammar-specs .g-row b,
+body.pixel-hud #hud-root .hud-metrics b {
+  color: var(--carved-ink);
+}
+
+/* Raised wood for everything that used to be cream paper. */
+body.pixel-hud #hud-root .hud-tile,
+body.pixel-hud #hud-root .challenge-item,
+body.pixel-hud #hud-root .hud-chip,
+body.pixel-hud #hud-root .hud-metrics div,
+body.pixel-hud #hud-root .plant-inspector-card,
+body.pixel-hud #hud-root .grammar-legend,
+body.pixel-hud #hud-root .hud-note,
+body.pixel-hud #hud-root .g-badge {
+  color: var(--carved-ink);
+  background: var(--raised);
+  border-color: #7a4527;
+}
+
+body.pixel-hud #hud-root .hud-tile.active,
+body.pixel-hud #hud-root .hud-chip.active,
+body.pixel-hud #hud-root .challenge-item.active,
+body.pixel-hud #hud-root .slider-val {
+  color: var(--carved-ink);
+  background: var(--raised-on);
+}
+
+/* Telemetry badges: one wood tone, meaning kept as a colored edge. */
+body.pixel-hud #hud-root .g-badge { border-left-width: 6px; }
+body.pixel-hud #hud-root .g-badge.g-grow { border-left-color: #3f8f3a; }
+body.pixel-hud #hud-root .g-badge.g-shade { border-left-color: #c99a1e; }
+body.pixel-hud #hud-root .g-badge.g-coral { border-left-color: #b4433f; }
+
+/* Production rules: dark carved slot instead of navy. */
+body.pixel-hud #hud-root .grammar-rules {
+  color: #fbe7c4;
+  background: #3a2218;
+}
+
+/* Short screens (phones in landscape): a compact hanging sign so the panel keeps room. */
+@media (max-height: 560px) {
+  body.pixel-hud { --hang-top: 8px; }
+  body.pixel-hud .pxl-hang .pxl-sign { padding: 0 6px; border-width: 8px; border-image-width: 8px; }
+  body.pixel-hud .pxl-hang .pxl-sign-sub { display: none; }
+  body.pixel-hud .pxl-hang .pxl-sign::before,
+  body.pixel-hud .pxl-hang .pxl-sign::after { top: calc(-8px - var(--hang-top)); }
+  body.pixel-hud .pxl-hang-ropes { height: 24px; margin: -8px 0 -10px; }
+  body.pixel-hud .pxl-hang .hud-tab-btn {
+    min-height: 34px;
+    font-size: 15px;
+    border-width: 8px 6px;
+    border-image-width: 8px 6px;
+  }
+  body.pixel-hud #hud-root { top: calc(var(--pxl-hang-bottom, 110px) + 8px); }
+}
+
+/* Plant inspection on: no hotbar slot looks selected (see _setupInspectorHotbar). */
+body.pixel-hud.pixel-inspecting .qb-hotbar .tool-btn.active {
+  background-image: url("./assets/ui/slot_normal.png");
+}
+
+body.pixel-hud.pixel-inspecting .qb-hotbar .tool-btn.active:hover {
+  background-image: url("./assets/ui/slot_hover.png");
+}
+
+body.pixel-hud.pixel-inspecting .qb-hotbar .tool-btn.active::before {
+  transform: none;
 }

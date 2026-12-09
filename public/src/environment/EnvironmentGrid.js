@@ -51,6 +51,10 @@
       this.windY = 0.0;
       // Active weather profile ('normal' | 'rain' | 'drought' | 'marine').
       this.weatherProfile = 'normal';
+      // Visual-only sky drawn ABOVE the 1440x600 world (logical px, see
+      // sketch.js `_applySkyExtension`). Physics never reads it: the world is
+      // drawn with translate(0, skyExtra), so this extra band lives at y < 0.
+      this.skyExtra = 0;
       // Biome substrate types for the upper / lower bands (set by reset()).
       this._substrateTop = CONFIG.SUBSTRATES.AIR;
       this._substrateBottom = CONFIG.SUBSTRATES.SOIL;
@@ -586,33 +590,62 @@
         colB[x] = clampCol(x0 + 1);
       }
 
+      // Direct ray light is kept in its own field so the understory skylight added
+      // below never feeds back into the ray propagated to the next row.
+      const n = cols * rows;
+      if (!this._direct || this._direct.length !== n) this._direct = new Float64Array(n);
+      if (!this._coverAbove || this._coverAbove.length !== cols) this._coverAbove = new Float64Array(cols);
+      const direct = this._direct;
+      const cover = this._coverAbove;
+      cover.fill(0);
+      const UL = CONFIG.UNDERSTORY_LIGHT || {};
+      const skyDiffuse = (UL.DIFFUSE || 0) * incident;
+      const skyK = UL.EXTINCTION ?? 0.12;
+      const rockCover = UL.ROCK_COVER ?? 10;
+      const surfRow = this._surfaceRow();
+      const bandTop = surfRow - (UL.BAND_CELLS ?? 14);
+
       for (let y = 0; y < rows; y++) {
         const rowBase = y * cols;
         const upBase = rowBase - cols;
+        const inBand = skyDiffuse > 0 && y >= bandTop && y <= surfRow; // incl. the surface row where seeds sit
         for (let x = 0; x < cols; x++) {
-          const c = cells[rowBase + x];
+          const i = rowBase + x;
+          const c = cells[i];
+          let d;
           if (y === 0) {
             // Top boundary: full incident light unless blocked by an obstacle.
-            c.light = c.isObstacle ? 0 : incident;
-            continue;
+            d = c.isObstacle ? 0 : incident;
+          } else {
+            const frac = fracs[x];
+            const a = upBase + colA[x];
+            const b = upBase + colB[x];
+            const incoming = direct[a] * (1 - frac) + direct[b] * frac;
+
+            // Attenuation from upstream cell opacity (shadow cast by branches/rocks above).
+            const cA = cells[a];
+            const cB = cells[b];
+            const oA = cA.isObstacle ? 1.0 : cA.opacity;
+            const oB = cB.isObstacle ? 1.0 : cB.opacity;
+            const occlusion = oA * (1 - frac) + oB * frac;
+
+            d = incoming * (1.0 - (occlusion < 1.0 ? occlusion : 1.0));
+            // Solid obstacle cells block all light.
+            if (c.isObstacle) d = 0;
+            // Anchorable substrate strongly attenuates residual light.
+            else if (c.isAnchorable) d *= 0.6;
           }
-          const frac = fracs[x];
-          const cA = cells[upBase + colA[x]];
-          const cB = cells[upBase + colB[x]];
-          const incoming = cA.light * (1 - frac) + cB.light * frac;
+          direct[i] = d;
 
-          // Attenuation from upstream cell opacity (shadow cast by branches/rocks above).
-          const oA = cA.isObstacle ? 1.0 : cA.opacity;
-          const oB = cB.isObstacle ? 1.0 : cB.opacity;
-          const occlusion = oA * (1 - frac) + oB * frac;
+          // Understory skylight: dimmed by everything stacked above in this column.
+          let L = d;
+          // Substrate only gets it on its exposed top row, where seeds sit.
+          if (inBand && !c.isObstacle && (!c.isAnchorable || y === surfRow)) {
+            L += skyDiffuse * Math.exp(-skyK * cover[x]);
+          }
+          cover[x] += c.isObstacle ? rockCover : c.opacity;
 
-          let transmitted = incoming * (1.0 - (occlusion < 1.0 ? occlusion : 1.0));
-          // Solid obstacle cells block all light.
-          if (c.isObstacle) transmitted = 0;
-          // Anchorable substrate strongly attenuates residual light.
-          else if (c.isAnchorable) transmitted *= 0.6;
-
-          c.light = transmitted < 0 ? 0 : (transmitted > 1 ? 1 : transmitted);
+          c.light = L < 0 ? 0 : (L > 1 ? 1 : L);
         }
       }
       this._dirtyLight = false;
@@ -768,6 +801,18 @@
     }
 
     // --- Terrain rendering (layered atmospheric cross-sections, cached offscreen) ---
+    /**
+     * Sets the height (logical px) of the visual sky band drawn above the
+     * world so the terrarium fills any screen proportion. Purely visual.
+     * @param {number} px
+     */
+    setSkyExtension(px) {
+      const v = Math.max(0, Math.round(Number(px) || 0));
+      if (v === this.skyExtra) return;
+      this.skyExtra = v;
+      this._dirtyTerrain = true;
+    }
+
     drawTerrain() {
       const B = CONFIG.BIOMES;
       const canCache =
@@ -794,7 +839,10 @@
             this._dirtyTerrain = false;
           }
         } else {
-          drawingContext.drawImage(cache, 0, 0, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
+          drawingContext.save();
+          drawingContext.setTransform(1, 0, 0, 1, 0, 0);
+          drawingContext.drawImage(cache, 0, 0);
+          drawingContext.restore();
         }
       } else {
         this._drawTerrainStatic();
@@ -821,11 +869,12 @@
       const W = CONFIG.CANVAS_WIDTH;
       const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
       const isReef = this.biomeId === CONFIG.BIOMES.CORAL_REEF;
+      const E = this.skyExtra || 0; // sky band above the world
 
       noStroke();
       if (weather === 'rain') {
         fill(71, 96, 132, isReef ? 28 : 48);
-        rect(0, 0, W, surfaceY);
+        rect(0, -E, W, surfaceY + E);
         if (isReef) {
           fill(165, 243, 252, 28);
           rect(0, 0, W, 18);
@@ -839,13 +888,13 @@
         for (let i = 0; i < 42; i++) {
           const h = this._cellHash(i, 7, 13);
           const rx = (((h * W + fc * (this.windX * 3.5 + 0.5)) % W) + W) % W;
-          const ry = (i * 53 + fc * 7.5) % Math.max(20, surfaceY - 10);
+          const ry = -E + (i * 53 + fc * 7.5) % Math.max(20, surfaceY + E - 10);
           line(rx, ry, rx + windDx, Math.min(surfaceY, ry + 11));
         }
         noStroke();
       } else if (weather === 'drought') {
         fill(245, 158, 11, isReef ? 18 : 30);
-        rect(0, 0, W, surfaceY);
+        rect(0, -E, W, surfaceY + E);
         if (!isReef) {
           fill(180, 83, 9, 34);
           rect(0, surfaceY, W, 12);
@@ -862,7 +911,7 @@
         }
       } else if (weather === 'marine') {
         fill(56, 189, 248, 22);
-        rect(0, 0, W, surfaceY);
+        rect(0, -E, W, surfaceY + E);
         if (isReef) {
           fill(165, 243, 252, 24);
           rect(0, 0, W, 22);
@@ -884,6 +933,7 @@
 
     _drawTerrainStatic() {
       const B = CONFIG.BIOMES;
+      this._drawSkyExtension();
       switch (this.biomeId) {
         case B.CORAL_REEF: this._drawReef(); break;
         case B.ARID_CAVE: this._drawArid(); break;
@@ -903,6 +953,51 @@
     }
 
     /**
+     * Visual sky band above the world (y in [-skyExtra, 0)), continuing each
+     * biome's backdrop upward: deeper blue sky (forest), brighter water near
+     * the surface (reef), open amber skylight framed by rock walls (cave).
+     */
+    _drawSkyExtension() {
+      const E = this.skyExtra || 0;
+      if (E <= 0) return;
+      const W = CONFIG.CANVAS_WIDTH;
+      const B = CONFIG.BIOMES;
+      const stepped = (zenith, top) => {
+        const bands = Math.max(6, Math.ceil(E / 26));
+        const stepH = Math.ceil(E / bands);
+        noStroke();
+        for (let i = 0; i < bands; i++) {
+          const u = bands > 1 ? i / (bands - 1) : 1;
+          fill(
+            Math.round(zenith[0] + (top[0] - zenith[0]) * u),
+            Math.round(zenith[1] + (top[1] - zenith[1]) * u),
+            Math.round(zenith[2] + (top[2] - zenith[2]) * u)
+          );
+          const yy = -E + i * stepH;
+          rect(0, yy, W, Math.min(stepH + 1, -yy));
+        }
+      };
+      if (this.biomeId === B.CORAL_REEF) {
+        stepped([224, 252, 255], [165, 243, 252]);
+        return;
+      }
+      if (this.biomeId === B.ARID_CAVE) {
+        stepped([255, 251, 235], [254, 243, 199]);
+        // Rock walls rising from the vault shoulders, funnelling the skylight.
+        const spread = E * 0.35;
+        noStroke();
+        fill(120, 92, 68);
+        quad(0, -E, 290 + spread, -E, 290, 0, 0, 0);
+        quad(W - 290 - spread, -E, W, -E, W, 0, W - 290, 0);
+        fill(87, 65, 47);
+        quad(0, -E, 220 + spread * 0.8, -E, 220, 0, 0, 0);
+        quad(W - 220 - spread * 0.8, -E, W, -E, W, 0, W - 220, 0);
+        return;
+      }
+      stepped([96, 165, 250], [147, 213, 253]);
+    }
+
+    /**
      * Twilight/night tint over the backdrop, proportional to `1 - incidentLight`
      * and capped at alpha 72 so terrain stays readable. No-op at full daylight.
      */
@@ -911,7 +1006,8 @@
       if (dim <= 0.01) return;
       noStroke();
       fill(30, 27, 75, Math.min(72, Math.floor(dim * 110)));
-      rect(0, 0, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
+      const E = this.skyExtra || 0;
+      rect(0, -E, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT + E);
     }
 
     /**
@@ -923,6 +1019,19 @@
       const cell = this.cell;
       const maxRow = Math.min(this.rows, this._surfaceRow() + 2);
       noStroke();
+      // Continue the open-sky shading (e.g. at night) up through row 0 and the
+      // visual sky band, using each column's top air cell, so no seam appears.
+      const E = this.skyExtra || 0;
+      if (E > 0 && this.rows > 1) {
+        for (let x = 0; x < this.cols; x++) {
+          const c = this.cells[this._idx(x, 1)];
+          if (!c || c.isObstacle) continue;
+          const shade = 0.74 - c.light;
+          if (shade <= 0.04) continue;
+          fill(15, 23, 42, Math.min(48, Math.floor(shade * 72)));
+          rect(x * cell, -E, cell, E + cell);
+        }
+      }
       for (let y = 1; y < maxRow; y++) {
         for (let x = 0; x < this.cols; x++) {
           const c = this.cells[this._idx(x, y)];
@@ -1000,6 +1109,7 @@
      */
     _drawSunBeams(surfaceY, alpha = 30) {
       const W = CONFIG.CANVAS_WIDTH;
+      const E = this.skyExtra || 0;
       const slope = this.lightDirX / (this.lightDirY || 1);
       const beamW = 52;
       const gap = W / 4;
@@ -1008,9 +1118,9 @@
       for (let i = 0; i < 4; i++) {
         const topX = gap * i + gap * 0.42 - slope * 90;
         const dxBottom = slope * surfaceY;
-        const bx = topX;
+        const bx = topX - slope * E; // same line, extended up into the sky band
         const bxB = topX + dxBottom;
-        quad(bx, 0, bx + beamW, 0, bxB + beamW * 1.25, surfaceY, bxB, surfaceY);
+        quad(bx, -E, bx + beamW, -E, bxB + beamW * 1.25, surfaceY, bxB, surfaceY);
       }
     }
 
@@ -1105,11 +1215,12 @@
 
       // Soft sun disc tracking `-lightDirX` near the upper sky.
       const sunX = CONFIG.CANVAS_WIDTH * 0.5 - this.lightDirX * 320;
+      const sunY = 68 - (this.skyExtra || 0) * 0.55; // rises into the sky band
       noStroke();
       fill(254, 249, 195, 130);
-      circle(sunX, 68, 92);
+      circle(sunX, sunY, 92);
       fill(253, 224, 71, 150);
-      circle(sunX, 68, 54);
+      circle(sunX, sunY, 54);
 
       this._drawForestHorizon(surfaceY);
       this._drawSunBeams(surfaceY, 28);
@@ -1244,9 +1355,10 @@
           ]);
       const k = this._decorScaleX();
       const span = CONFIG.CANVAS_WIDTH + 140;
+      const lift = (this.skyExtra || 0) * 0.45; // keep clouds in the upper sky
       for (const cl of clouds) {
         const cx = (((cl.x * k + t) % span) + span) % span - 70;
-        this._pixelCloud(cx, cl.y, cl.s, weather);
+        this._pixelCloud(cx, cl.y - lift, cl.s, weather);
       }
     }
 
@@ -1372,7 +1484,7 @@
       const skyX = CONFIG.CANVAS_WIDTH * 0.5 - this.lightDirX * 220;
       noStroke();
       fill(255, 251, 235, 160);
-      ellipse(skyX, 18, 340, 110);
+      ellipse(skyX, 18 - (this.skyExtra || 0) * 0.5, 340, 110);
       this._drawSunBeams(surfaceY, 36);
 
       // Distant canyon strata walls & rolling sand dunes on the floor horizon.

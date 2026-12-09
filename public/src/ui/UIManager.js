@@ -2,7 +2,16 @@
 // UIManager — builds and synchronizes the HUD sidebar inside #hud-root (without touching index.html).
 // Classic script: exposes `window.UIManager`.
 //
-// Builds the Neo-Brutalist sidebar HUD with:
+// Builds the sidebar HUD in three intent-based tabs:
+//   - 🌍 Ambiente  (tab id 'control'): Sol, Clima, Viento / corriente, Crecimiento
+//   - 🔬 Observar  (tab id 'grammar'): Métricas, Inspector (+ cell probe), Gramática
+//   - 🎯 Jugar     (tab id 'play')   : Retos, Escenas de ejemplo, Guardar y compartir
+// Tab ids 'control' / 'grammar' are kept for API/test compatibility.
+// Biome / species / AI controls are still built (refs) but not rendered as a
+// card: the Pixel HUD exposes them as the biome sign arrows, the seed drawer
+// and its "+" slot (sketch.js). Brush and playback cards likewise only keep
+// their refs (the quick bar is the visible control).
+// Components:
 //   - Biome selector (triggers simEngine.reset)
 //   - Species selector (2 native species per biome + custom AI species)
 //   - AI Species Lab button and modal (Option B)
@@ -28,7 +37,7 @@
       this.refs = {}; // DOM references updated during live sync
       this._built = false;
       this._activeHudTab = 'control';
-      this._tabSections = { control: [], grammar: [] };
+      this._tabSections = { control: [], grammar: [], play: [] };
       this._toastTimer = null;
       this._shareCache = { sig: null, url: null };
       this._onKeyDown = (e) => this.handleKeyDown(e);
@@ -53,58 +62,45 @@
         nutrientAvailability: 'Define la regeneración natural de nutrientes en suelo, arena y agua marina.'
       };
 
-      const secSpecies = this._section('🌱 Terrario Vivo', [
-        this._biomeSelector(),
-        this._speciesSelector(),
-        this._aiSpeciesButton()
-      ], 'control');
+      // Built for their refs only (no card): biome sign arrows, seed drawer and its
+      // "+" slot mirror these controls in the Pixel HUD (sketch.js).
+      this._biomeSelector();
+      this._speciesSelector();
+      this._aiSpeciesButton();
+      this._toolButtons();
+      this._simControls();
+      this._heatmapToggle();
 
-      const secParams = this._section('🎚️ Parámetros', [
+      // 🌍 Ambiente — what you change in the world.
+      const secSun = this._section('☀️ Sol', [
+        this._sunCompass(),
+        this._diurnalControls()
+      ], 'control');
+      const secClimate = this._section('🌦️ Clima', [this._climatePresets()], 'control');
+      const secWind = this._section('💨 Viento / corriente', [this._windControls()], 'control');
+      const secParams = this._section('🎚️ Crecimiento', [
         this._slider('growthSpeed', 'Velocidad', 0.25, 2.0, 0.05, SLIDER_TOOLTIPS.growthSpeed),
         this._slider('tropismStrength', 'Tropismo', 0.0, 1.0, 0.05, SLIDER_TOOLTIPS.tropismStrength),
         this._slider('nutrientAvailability', 'Nutrientes', 0.0, 1.0, 0.05, SLIDER_TOOLTIPS.nutrientAvailability)
       ], 'control');
 
-      const secLab = this._section('☀️ Laboratorio Ambiental', [
-        this._sunCompass(),
-        this._diurnalControls(),
-        this._windControls(),
-        this._climatePresets(),
-        this._plantInspector()
-      ], 'control');
-
-      const secChallenges = this._section('🎯 Retos ecológicos', [
-        this._challengeStrip()
-      ], 'control');
-
-      const secMetrics = this._section('📊 Métricas', [
-        this._metricsPanel(),
+      // 🔬 Observar — understand what is happening.
+      const secMetrics = this._section('📊 Métricas', [this._metricsPanel()], 'grammar');
+      const secInspector = this._section('🔍 Inspector', [
+        this._plantInspector(),
         this._cellProbe()
-      ], 'control');
-
-      const secGrammar = this._section('🧬 Gramática L-System Activa', [
-        this._grammarInspector()
       ], 'grammar');
+      const secGrammar = this._section('🧬 Gramática', [this._grammarInspector()], 'grammar');
 
-      const secExperiments = this._section('🧪 Experimentos', [
-        this._experimentButtons()
-      ], 'grammar');
+      // 🎯 Jugar — challenges, example scenes and sharing.
+      const secChallenges = this._section('🎯 Retos ecológicos', [this._challengeStrip()], 'play');
+      const secExperiments = this._section('🧪 Escenas de ejemplo', [this._experimentButtons()], 'play');
 
-      const secTools = this._section('🖌️ Pinceles', [
-        this._toolButtons()
-      ], 'grammar');
-
-      const secSim = this._section('⏯️ Simulación', [
-        this._simControls(),
-        this._heatmapToggle()
-      ], 'grammar');
-
-      [secSpecies, secParams, secLab, secChallenges, secMetrics, secGrammar, secExperiments, secTools, secSim].forEach((s) => {
-        this.root.appendChild(s);
-      });
+      [secSun, secClimate, secWind, secParams, secMetrics, secInspector, secGrammar, secChallenges, secExperiments]
+        .forEach((sec) => this.root.appendChild(sec));
 
       if (CONFIG.FEATURES.GALLERY_ENABLED) {
-        const secGallery = this._section('🖼️ Galería', [this._galleryPanel()], 'grammar');
+        const secGallery = this._section('💾 Guardar y compartir', [this._galleryPanel()], 'play');
         this.root.appendChild(secGallery);
       }
 
@@ -160,13 +156,14 @@
       return sec;
     }
 
-    /** Builds the compact 2-tab switcher (Control / Grammar & Info) at top of #hud-root. */
+    /** Builds the 3-tab switcher (Ambiente / Observar / Jugar) at top of #hud-root. */
     _buildHudTabs() {
       const bar = document.createElement('div');
       bar.className = 'hud-tabs';
       const tabs = [
-        ['control', '🎛️ Control'],
-        ['grammar', '🧬 Gramática & Info']
+        ['control', '🌍 Ambiente'],
+        ['grammar', '🔬 Observar'],
+        ['play', '🎯 Jugar']
       ];
       this.refs.hudTabs = {};
       tabs.forEach(([id, label]) => {
@@ -452,14 +449,23 @@
         sel.appendChild(opt);
       });
       sel.value = this.appState.activeBiomeId;
-      sel.addEventListener('change', () => {
-        this._clearChallengeObjective();
-        this.appState.activeBiomeId = sel.value;
-        this.simEngine.reset(sel.value);
-      });
+      sel.addEventListener('change', () => this.selectBiome(sel.value));
       this.refs.biomeSelect = sel;
       wrap.append(label, sel);
       return wrap;
+    }
+
+    /**
+     * Switches to another biome (resets the terrarium). Used by the biome
+     * <select> and by the Pixel HUD sign arrows.
+     * @param {string} biomeId
+     */
+    selectBiome(biomeId) {
+      if (!biomeId) return;
+      this._clearChallengeObjective();
+      this.appState.activeBiomeId = biomeId;
+      this.simEngine.reset(biomeId);
+      if (this.refs.biomeSelect) this.refs.biomeSelect.value = biomeId;
     }
 
     _speciesSelector() {
@@ -735,7 +741,7 @@
       wrap.className = 'hud-probe';
       const title = document.createElement('div');
       title.className = 'probe-title';
-      title.textContent = '🔎 Sonda de Celda';
+      title.textContent = 'Celda bajo el cursor';
       const body = document.createElement('div');
       body.className = 'probe-body';
       body.textContent = 'Mueve el cursor sobre el canvas';
@@ -820,32 +826,46 @@
 
     _diurnalControls() {
       const wrap = document.createElement('div');
-      wrap.className = 'hud-field';
+      wrap.className = 'hud-field diurnal-controls';
+
+      // Day/night cycle toggle (checkbox styled as a switch).
       const toggle = document.createElement('label');
-      toggle.className = 'hud-check';
+      toggle.className = 'hud-check hud-switch';
       toggle.title = 'Activa el ciclo solar completo';
+      const text = document.createElement('span');
+      text.textContent = 'Ciclo día / noche';
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = this.appState.diurnalEnabled;
       cb.addEventListener('change', () => { this.appState.diurnalEnabled = cb.checked; });
-      const text = document.createElement('span');
-      text.textContent = '☀️ Ciclo diurno';
-      toggle.append(cb, text);
+      toggle.append(text, cb);
 
-      const speed = document.createElement('select');
-      [['0.25', '¼×'], ['0.5', '½×'], ['1', '1×'], ['2', '2×'], ['4', '4×']]
-        .forEach(([value, label]) => {
-          const opt = document.createElement('option');
-          opt.value = value;
-          opt.textContent = label;
-          speed.appendChild(opt);
-        });
-      speed.value = String(this.appState.diurnalSpeed);
-      speed.setAttribute('aria-label', 'Velocidad del ciclo diurno');
-      speed.addEventListener('change', () => { this.appState.diurnalSpeed = parseFloat(speed.value); });
+      // Cycle speed as segmented chips.
+      const speedRow = document.createElement('div');
+      speedRow.className = 'hud-row';
+      const speedLabel = document.createElement('span');
+      speedLabel.className = 'hud-row-label';
+      speedLabel.textContent = 'Velocidad del día';
+      const chips = document.createElement('div');
+      chips.className = 'hud-chips';
+      chips.setAttribute('role', 'radiogroup');
+      chips.setAttribute('aria-label', 'Velocidad del ciclo diurno');
+      this.refs.diurnalSpeedButtons = {};
+      [['0.25', '¼'], ['0.5', '½'], ['1', '1×'], ['2', '2×'], ['4', '4×']].forEach(([value, label]) => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'hud-chip';
+        chip.textContent = label;
+        chip.title = `Ciclo a ${label}`;
+        chip.setAttribute('role', 'radio');
+        chip.addEventListener('click', () => { this.appState.diurnalSpeed = parseFloat(value); });
+        this.refs.diurnalSpeedButtons[value] = chip;
+        chips.appendChild(chip);
+      });
+      speedRow.append(speedLabel, chips);
+
       this.refs.diurnalCheckbox = cb;
-      this.refs.diurnalSpeed = speed;
-      wrap.append(toggle, speed);
+      wrap.append(toggle, speedRow);
       return wrap;
     }
 
@@ -853,7 +873,7 @@
       const wrap = document.createElement('div');
       wrap.className = 'hud-field';
       const label = document.createElement('label');
-      label.textContent = 'Dirección del viento / corriente';
+      label.textContent = 'Dirección';
       const readout = document.createElement('span');
       readout.className = 'slider-val';
       const range = document.createElement('input');
@@ -928,14 +948,15 @@
       wrap.className = 'hud-tools climate-presets';
       this.refs.climateButtons = {};
       const presets = [
-        ['rain', '🌧️ Lluvia fértil', 'Activa lluvia fértil con nubes cargadas y recarga de suelo (clic de nuevo para volver a normal)'],
-        ['drought', '🏜️ Sequía', 'Activa sequía cálida con evaporación y polvo seco (clic de nuevo para volver a normal)'],
-        ['marine', '🌊 Brisa marina', 'Activa brisa marina intensa y corrientes activas (clic de nuevo para volver a normal)']
+        ['normal', '☀️\nNormal', 'Vuelve al clima normal del bioma'],
+        ['rain', '🌧️\nLluvia fértil', 'Activa lluvia fértil con nubes cargadas y recarga de suelo (clic de nuevo para volver a normal)'],
+        ['drought', '🏜️\nSequía', 'Activa sequía cálida con evaporación y polvo seco (clic de nuevo para volver a normal)'],
+        ['marine', '🌊\nBrisa marina', 'Activa brisa marina intensa y corrientes activas (clic de nuevo para volver a normal)']
       ];
       presets.forEach(([id, text, tip]) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'hud-btn';
+        btn.className = 'hud-btn hud-tile';
         btn.textContent = text;
         btn.title = tip;
         btn.dataset.climate = id;
@@ -947,6 +968,12 @@
     }
 
     _applyClimatePreset(id) {
+      if (id === 'normal') {
+        // Re-applying the active preset toggles it back to normal.
+        const active = this.appState.activeClimate;
+        if (active && active !== 'normal') this._applyClimatePreset(active);
+        return;
+      }
       const env = this.simEngine.envGrid;
       const particles = this.simEngine.particleSystem;
       if (this.appState.activeClimate === id) {
@@ -1133,9 +1160,9 @@
       wrap.className = 'challenge-strip';
       this.refs.challengeStrip = wrap;
       wrap.innerHTML =
-        '<button type="button" class="challenge-item" data-challenge="fern">🌿 Helecho bajo Dosel</button>' +
-        '<button type="button" class="challenge-item" data-challenge="oasis">🌵 Oasis Subterráneo</button>' +
-        '<button type="button" class="challenge-item" data-challenge="reef">🪸 Arrecife en Equilibrio</button>';
+        '<button type="button" class="challenge-item" data-challenge="fern">🌿\nHelecho bajo dosel</button>' +
+        '<button type="button" class="challenge-item" data-challenge="oasis">🌵\nOasis subterráneo</button>' +
+        '<button type="button" class="challenge-item" data-challenge="reef">🪸\nArrecife en equilibrio</button>';
       this._challengeCompleted = {};
       this._activeChallenge = null;
       Array.from(wrap.children).forEach((btn) => {
@@ -1178,7 +1205,7 @@
           if (item.dataset.challenge === id) item.classList.remove('completed');
         });
         const prompts = {
-          fern: 'Objetivo: gira el sol con Vector [4] para despertar un helecho bajo el dosel.',
+          fern: 'Objetivo: siembra un helecho bajo la copa de un árbol y haz que crezca a su sombra (bosque de dos pisos).',
           oasis: 'Objetivo: siembra un cactus cerca de una bolsa fértil y ayúdalo a desarrollar raíces.',
           reef: 'Objetivo: siembra ambos tipos de coral, cambia la corriente con Vector [4] y hazlos crecer.'
         };
@@ -1200,14 +1227,17 @@
       const metrics = this.simEngine.getMetrics();
       let complete = false;
       if (active === 'fern') {
-        const currentAngle = this.simEngine.envGrid?.getLightAngleDeg?.() ?? 90;
-        const sunWasRotated = Math.abs(currentAngle - this._challengeBaseline.sunAngleDeg) >= 4;
-        const advanced = metrics.tickCount > this._challengeBaseline.tickCount;
-        const fernAwoke = plants.some((p) =>
-          p.speciesId === 'forest_pioneer' &&
-          (p.tickEvents || []).some((event) => event.type === 'awake')
-        );
-        complete = sunWasRotated && advanced && fernAwoke;
+        // Two-story forest: a fern the player sowed grows (>= 20 shoots) with a
+        // leafy canopy crown overhead (within 40 px sideways, >= 120 px above).
+        const shoots = (p) => (p.segments || []).filter((s) => !s.isRoot).length;
+        const underCrown = (f) => plants.some((t) =>
+          t.speciesId === 'forest_canopy' && t.alive !== false &&
+          (t.segments || []).some((s) =>
+            !s.isRoot && !s.leafDetached && Math.abs(s.x2 - f.x) <= 40 && s.y2 < f.y - 120));
+        complete = metrics.tickCount > this._challengeBaseline.tickCount && plants.some((p) =>
+          p.speciesId === 'forest_pioneer' && p.alive !== false &&
+          !this._challengeBaseline.plantIds.has(p.id) &&
+          shoots(p) >= 20 && underCrown(p));
       } else if (active === 'oasis') {
         complete = plants.some((p) =>
           p.speciesId === 'arid_cactus' &&
@@ -1248,7 +1278,14 @@
 
     _syncEnvironmentalControls() {
       if (this.refs.diurnalCheckbox) this.refs.diurnalCheckbox.checked = this.appState.diurnalEnabled;
-      if (this.refs.diurnalSpeed) this.refs.diurnalSpeed.value = String(this.appState.diurnalSpeed);
+      if (this.refs.diurnalSpeedButtons) {
+        const speed = Number(this.appState.diurnalSpeed);
+        Object.entries(this.refs.diurnalSpeedButtons).forEach(([value, chip]) => {
+          const on = Number(value) === speed;
+          chip.classList?.toggle?.('active', on);
+          chip.setAttribute?.('aria-checked', String(on));
+        });
+      }
       if (this.refs.sunRange && this.simEngine.envGrid?.getLightAngleDeg) {
         const deg = this.simEngine.envGrid.getLightAngleDeg();
         const range = this.refs.sunRange;
@@ -1299,7 +1336,12 @@
         out.width = CONFIG.CANVAS_WIDTH;
         out.height = CONFIG.CANVAS_HEIGHT;
         const ctx = out.getContext && out.getContext('2d');
-        if (ctx && ctx.drawImage) ctx.drawImage(src, 0, 0, out.width, out.height);
+        // Crop the world (bottom CANVAS_HEIGHT rows): skip the visual sky band.
+        const sy = Math.max(0, (src.height || 0) - CONFIG.CANVAS_HEIGHT);
+        if (ctx && ctx.drawImage) {
+          if (sy > 0) ctx.drawImage(src, 0, sy, src.width, src.height - sy, 0, 0, out.width, out.height);
+          else ctx.drawImage(src, 0, 0, out.width, out.height);
+        }
         const url = typeof out.toDataURL === 'function'
           ? out.toDataURL('image/png')
           : null;
@@ -1473,10 +1515,16 @@
       const wrap = document.createElement('div');
       wrap.className = 'hud-tools hud-experiments';
       const list = (global.SimulationEngine && global.SimulationEngine.EXPERIMENTS) || [];
+      const shortLabels = {
+        canopy_competition: '🌳\nDosel',
+        reef_current: '🪸\nCorriente',
+        arid_oasis: '🌵\nOasis'
+      };
       list.forEach((exp) => {
         const b = document.createElement('button');
-        b.className = 'hud-btn';
-        b.textContent = exp.label;
+        b.className = 'hud-btn hud-tile';
+        b.textContent = shortLabels[exp.id] || exp.label;
+        b.title = `Cargar escena: ${exp.label}`;
         b.addEventListener('click', () => this._activateExperiment(exp));
         wrap.appendChild(b);
       });
@@ -1625,21 +1673,22 @@
       wrap.className = 'hud-gallery';
       const status = document.createElement('p');
       status.className = 'hud-note';
-      status.textContent = this.apiClient?.isAvailable
-        ? 'Backend conectado.'
-        : 'Backend no disponible (modo local). La simulación funciona igual.';
+      status.className = 'hud-note gallery-status';
+      status.textContent = 'ⓘ Galería sin conexión: guarda en tu equipo o comparte el enlace.';
       this.refs.galleryStatus = status;
 
       const pngBtn = document.createElement('button');
-      pngBtn.className = 'hud-btn';
+      pngBtn.className = 'hud-btn hud-tile';
       pngBtn.type = 'button';
-      pngBtn.textContent = '📸 Guardar PNG';
+      pngBtn.textContent = '📸\nPNG';
+      pngBtn.title = 'Guardar una captura PNG de 1440×600';
       pngBtn.setAttribute('aria-label', 'Guardar captura PNG a 1440 por 600');
       pngBtn.addEventListener('click', () => this._exportPng());
 
       const btn = document.createElement('button');
-      btn.className = 'hud-btn';
-      btn.textContent = '💾 Exportar escena (JSON)';
+      btn.className = 'hud-btn hud-tile';
+      btn.textContent = '💾\nEscena';
+      btn.title = 'Descargar la escena (JSON) para abrirla después';
       btn.addEventListener('click', () => {
         const scene = this.simEngine.exportScene();
         console.log('[Escena v1]', scene);
@@ -1658,40 +1707,47 @@
 
       // URL sharing: prefers short backend link (?s=<id>) with offline binary fallback (#scene=...).
       const shareBtn = document.createElement('button');
-      shareBtn.className = 'hud-btn positive';
-      shareBtn.textContent = '🔗 Copiar enlace de escena';
+      shareBtn.className = 'hud-btn hud-tile';
+      shareBtn.textContent = '🔗\nEnlace';
+      shareBtn.title = 'Copiar un enlace para compartir esta escena';
       shareBtn.addEventListener('click', () => this._handleShareScene(shareBtn));
       this.refs.shareBtn = shareBtn;
 
       // --- Community Gallery (Option A) ---
       const exploreBtn = document.createElement('button');
-      exploreBtn.className = 'hud-btn';
-      exploreBtn.textContent = '🌍 Explorar Galería';
+      exploreBtn.className = 'hud-btn hud-tile';
+      exploreBtn.textContent = '🌍\nExplorar';
       exploreBtn.addEventListener('click', () => this._openGalleryModal('explore'));
       this.refs.exploreBtn = exploreBtn;
 
       const publishBtn = document.createElement('button');
-      publishBtn.className = 'hud-btn';
-      publishBtn.textContent = '☁️ Publicar en Galería';
+      publishBtn.className = 'hud-btn hud-tile';
+      publishBtn.textContent = '☁️\nPublicar';
       publishBtn.addEventListener('click', () => this._openGalleryModal('publish'));
       this.refs.publishBtn = publishBtn;
 
+      // Developer detail lives in the buttons' tooltips; kept for compatibility, hidden.
       const onlineNote = document.createElement('p');
       onlineNote.className = 'hud-note gallery-online-note';
       onlineNote.textContent = 'Conecta Neon PostgreSQL (.env.local o Vercel) para publicar en línea.';
+      onlineNote.style.display = 'none';
       this.refs.galleryOnlineNote = onlineNote;
 
       this.refs.savePngBtn = pngBtn;
 
       const svgBtn = document.createElement('button');
-      svgBtn.className = 'hud-btn';
+      svgBtn.className = 'hud-btn hud-tile';
       svgBtn.type = 'button';
-      svgBtn.textContent = '🎨 Exportar SVG (vectorial)';
+      svgBtn.textContent = '🎨\nSVG';
+      svgBtn.title = 'Exportar la escena como SVG vectorial por capas';
       svgBtn.setAttribute('aria-label', 'Exportar la escena como SVG vectorial por capas');
       svgBtn.addEventListener('click', () => this._exportSvg());
       this.refs.saveSvgBtn = svgBtn;
 
-      wrap.append(status, pngBtn, svgBtn, btn, shareBtn, exploreBtn, publishBtn, onlineNote);
+      const grid = document.createElement('div');
+      grid.className = 'hud-tiles';
+      grid.append(pngBtn, svgBtn, btn, shareBtn, exploreBtn, publishBtn);
+      wrap.append(grid, status, onlineNote);
       // Initial button state (re-evaluated after apiClient.checkHealth()).
       this.refreshGalleryAvailability();
       return wrap;
@@ -1704,22 +1760,24 @@
       if (exploreBtn) {
         exploreBtn.disabled = !online;
         exploreBtn.classList.toggle('active', online);
-        exploreBtn.title = online ? '' : 'Requiere backend + base de datos';
+        exploreBtn.title = online
+          ? 'Explorar terrarios publicados por la comunidad'
+          : 'Galería no disponible: requiere backend + base de datos (Neon PostgreSQL en .env.local o Vercel)';
       }
       if (publishBtn) {
         publishBtn.disabled = !online;
         publishBtn.classList.toggle('positive', online);
-        publishBtn.title = online ? '' : 'Requiere backend + base de datos';
+        publishBtn.title = online
+          ? 'Publicar esta escena en la galería'
+          : 'Galería no disponible: requiere backend + base de datos (Neon PostgreSQL en .env.local o Vercel)';
       }
       if (galleryOnlineNote) {
-        galleryOnlineNote.style.display = online ? 'none' : '';
+        galleryOnlineNote.style.display = 'none';
       }
       if (galleryStatus) {
         galleryStatus.textContent = online
-          ? 'Galería en línea conectada.'
-          : (this.apiClient && this.apiClient.isAvailable
-            ? 'Backend activo, base de datos no configurada.'
-            : 'Backend no disponible (modo local). La simulación funciona igual.');
+          ? 'ⓘ Galería en línea conectada.'
+          : 'ⓘ Galería sin conexión: guarda en tu equipo o comparte el enlace.';
       }
     }
 
@@ -2134,12 +2192,12 @@
       const m = this.simEngine.getMetrics();
       if (this.refs.metrics) {
         this.refs.metrics.innerHTML =
-          `<div><span>FPS</span><b>${m.fps.toFixed(0)}</b></div>` +
           `<div><span>Plantas</span><b>${m.plantCount}</b></div>` +
           `<div><span>Creciendo</span><b>${m.growingCount ?? 0}</b></div>` +
           `<div><span>Ápices</span><b>${m.activeApexCount}</b></div>` +
           `<div><span>Segmentos</span><b>${m.totalSegments}</b></div>` +
-          `<div><span>Ticks</span><b>${m.tickCount}</b></div>`;
+          `<div><span>Ticks</span><b>${m.tickCount}</b></div>` +
+          `<div><span>FPS</span><b>${m.fps.toFixed(0)}</b></div>`;
       }
       this._syncPlayButtons();
       this._syncEnvironmentalControls();

@@ -19,6 +19,10 @@ let brushTool;
 let uiManager;
 
 let canvasEl = null; // actual <canvas> node used to filter pointer events
+// Visual sky band (logical px) drawn ABOVE the 1440x600 world so the stage
+// fills the screen proportion. The world is drawn with translate(0, skyExtra);
+// physics, scenes and pointer coordinates stay in world space.
+let skyExtra = 0;
 let lastMs = 0;
 // Last pointer client position (window-level), used to map the hover cursor and
 // Cell Probe when the canvas is displayed at a CSS size other than 960x600.
@@ -155,7 +159,9 @@ function draw() {
 
   // Strict render order
   background(230, 244, 252); // light sky backdrop matching theme (~#e6f4fc)
-  envGrid.drawTerrain();                       // 1. terrain
+  push();
+  translate(0, skyExtra); // world space starts below the visual sky band
+  envGrid.drawTerrain();                       // 1. terrain (+ sky band at y < 0)
   if (appState.showHeatmap) envGrid.drawHeatmap(); // 2. optional heatmap
   simEngine.draw();                            // 3. plants (cached buffer)
   particleSystem.draw();                       // 4. particles
@@ -180,6 +186,7 @@ function draw() {
       brushTool.drawCursor(pt.x, pt.y, { erase: _shiftHeld() });
     }
   }
+  pop();
 
   // 6. sync HUD metrics + environmental cell probe under cursor
   uiManager.sync();
@@ -192,7 +199,7 @@ function _syncCanvasCssVars() {
   const root = typeof document !== 'undefined' && document.documentElement;
   if (!root || !root.style || typeof root.style.setProperty !== 'function') return;
   root.style.setProperty('--canvas-max-w', CONFIG.CANVAS_WIDTH + 'px');
-  root.style.setProperty('--canvas-aspect', String(CONFIG.CANVAS_WIDTH / CONFIG.CANVAS_HEIGHT));
+  root.style.setProperty('--canvas-aspect', String(CONFIG.CANVAS_WIDTH / (CONFIG.CANVAS_HEIGHT + skyExtra)));
 }
 
 // --- Theater / fullscreen mode (Farid) ---------------------------------------
@@ -341,7 +348,7 @@ function _modalOpen() {
 // classes, so every `uiManager.refs.*` reference keeps working. All styling
 // hangs off `body.pixel-hud`; if this setup ever fails, the page keeps the
 // base responsive layout and the theater mode as a fallback.
-const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null, signText: null, speciesWrap: null };
+const pixelHud = { enabled: false, panelOpen: false, tab: null, skyTimer: null, skyInterval: null, signText: null, speciesWrap: null };
 const PIXEL_PANEL_OPEN_MIN_WIDTH = 1200; // panel starts open on wide desktop screens >= 1200 px
 
 function _setupPixelHud() {
@@ -367,29 +374,21 @@ function _setupPixelHud() {
     }
     if (refs.quickHeatmapBtn) refs.quickHeatmapBtn.classList.add('qb-heatmap');
 
-    // 2. Experiments + capture + fullscreen move into a card at the end of the side panel.
-    const hud = document.getElementById('hud-root');
-    const extras = [
-      document.querySelector('.qb-experiments'),
-      document.querySelector('.qb-capture'),
-      document.querySelector('.qb-view')
-    ].filter(Boolean);
-    if (hud && extras.length) {
-      const sec = document.createElement('div');
-      sec.className = 'hud-section pxl-extras';
-      const h = document.createElement('h3');
-      h.textContent = '🧪 Experimentos y vista';
-      sec.appendChild(h);
-      extras.forEach((el) => sec.appendChild(el));
-      hud.appendChild(sec);
+    // 2. Fullscreen joins Pausar / Paso / Resetear at the top. The quick-bar
+    //    experiments and PNG groups stay hidden in pixel mode (CSS): they live in
+    //    the panel's "Jugar" tab (Escenas de ejemplo, Guardar y compartir).
+    const fsBtn = theater.els && theater.els.enterBtn;
+    if (playGrp && fsBtn) {
+      fsBtn.classList.add('pxl-fullscreen');
+      playGrp.appendChild(fsBtn);
     }
 
     // 3. Vertical side tab that opens/closes the panel (overlays the terrarium).
     const tab = document.createElement('button');
     tab.type = 'button';
     tab.className = 'pxl-panel-tab';
-    tab.innerHTML = '<span>Control &amp; Gramática</span>';
-    tab.title = 'Mostrar u ocultar el panel de control';
+    tab.innerHTML = '<span>Panel</span>';
+    tab.title = 'Mostrar u ocultar el panel (Ambiente, Observar, Jugar)';
     tab.setAttribute('aria-controls', 'hud-root');
     tab.addEventListener('click', () => _setPixelPanel(!pixelHud.panelOpen));
     document.body.appendChild(tab);
@@ -410,6 +409,15 @@ function _setupPixelHud() {
 
     // 6. Portrait phones: ask to rotate to landscape.
     _setupRotatePrompt();
+
+    // 7. Grow the canvas with a visual sky band so it fills the screen.
+    _applySkyExtension();
+
+    // 8. Species drawer that slides out of slot 1 (Semilla).
+    _setupSeedDrawer();
+
+    // 9. Plant inspection and hotbar tools exclude each other.
+    _setupInspectorHotbar();
   } catch (e) {
     console.warn('[sketch] HUD pixel no disponible:', e);
   }
@@ -446,38 +454,58 @@ function _syncPixelFullscreenBtn() {
   if (!pixelHud.enabled || !btn) return;
   const on = Boolean(document.fullscreenElement);
   btn.innerHTML = on ? '✕ Salir de pantalla completa <kbd>F</kbd>' : '⛶ Pantalla completa <kbd>F</kbd>';
+  btn.title = on ? 'Salir de pantalla completa [F]' : 'Pantalla completa [F]';
+  btn.dataset.state = on ? 'on' : 'off';
   btn.classList.toggle('active', on);
 }
 
-/** Paints the page background with the terrarium's top-edge sky color. */
+/**
+ * Paints the page background (the band above/below the 2.4:1 terrarium) with
+ * the terrarium's own top-edge sky and bottom-edge ground colors.
+ * Sampled on biome change and then once per second, so it follows the
+ * day/night cycle and climate presets. Transparent pixels (canvas not drawn
+ * yet) are ignored, so the band never turns black.
+ */
+const PIXEL_SKY_REFRESH_MS = 1000;
+
 function _schedulePixelSky() {
   if (pixelHud.skyTimer) clearTimeout(pixelHud.skyTimer);
   pixelHud.skyTimer = setTimeout(_samplePixelSky, 150); // wait for the next frames
+  if (!pixelHud.skyInterval && typeof setInterval === 'function') {
+    pixelHud.skyInterval = setInterval(_samplePixelSky, PIXEL_SKY_REFRESH_MS);
+  }
+}
+
+/** Average opaque color of one canvas row between 35% and 65% of the width. */
+function _sampleCanvasRow(ctx, w, y) {
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let x = Math.floor(w * 0.35); x < w * 0.65; x += Math.max(1, Math.floor(w / 30))) {
+    const d = ctx.getImageData(x, y, 1, 1).data;
+    if (d[3] < 250) continue; // not drawn yet / transparent
+    r += d[0]; g += d[1]; b += d[2]; n += 1;
+  }
+  return n ? `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})` : null;
 }
 
 function _samplePixelSky() {
   try {
+    if (typeof document !== 'undefined' && document.hidden) return; // background tab
     const ctx = canvasEl && canvasEl.getContext && canvasEl.getContext('2d');
     if (!ctx) return;
     const w = canvasEl.width;
     const h = canvasEl.height;
-    let r = 0, g = 0, b = 0, n = 0;
-    let gr = 0, gg = 0, gb = 0;
-    for (let x = Math.floor(w * 0.35); x < w * 0.65; x += Math.max(1, Math.floor(w / 30))) {
-      const top = ctx.getImageData(x, 1, 1, 1).data;
-      r += top[0]; g += top[1]; b += top[2];
-      if (h > 4) {
-        const bot = ctx.getImageData(x, h - 2, 1, 1).data;
-        gr += bot[0]; gg += bot[1]; gb += bot[2];
-      }
-      n += 1;
+    const sky = _sampleCanvasRow(ctx, w, 1);
+    if (!sky) {
+      // Canvas not painted yet: try again shortly instead of painting black.
+      if (pixelHud.skyTimer) clearTimeout(pixelHud.skyTimer);
+      pixelHud.skyTimer = setTimeout(_samplePixelSky, 250);
+      return;
     }
-    if (!n) return;
-    const skyStr = `rgb(${Math.round(r / n)}, ${Math.round(g / n)}, ${Math.round(b / n)})`;
-    document.body.style.setProperty('--pixel-sky', skyStr);
+    const style = document.body.style;
+    if (style.getPropertyValue('--pixel-sky') !== sky) style.setProperty('--pixel-sky', sky);
     if (h > 4) {
-      const groundStr = `rgb(${Math.round(gr / n)}, ${Math.round(gg / n)}, ${Math.round(gb / n)})`;
-      document.body.style.setProperty('--pixel-ground', groundStr);
+      const ground = _sampleCanvasRow(ctx, w, h - 2);
+      if (ground && style.getPropertyValue('--pixel-ground') !== ground) style.setProperty('--pixel-ground', ground);
     }
   } catch (_) { /* tainted or unavailable canvas: keep the default sky/ground */ }
 }
@@ -495,21 +523,58 @@ function _setupPixelPanel() {
   const refs = (uiManager && uiManager.refs) || {};
   if (!hud) return;
 
-  // Hanging sign above the tabs.
+  // Hanging sign above the tabs, doubling as the biome selector (◀ name ▶).
   const sign = document.createElement('div');
   sign.className = 'pxl-sign';
-  sign.setAttribute('aria-hidden', 'true');
+  const mkArrow = (dir, label) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pxl-sign-arrow';
+    b.textContent = dir < 0 ? '◀' : '▶';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => _cycleBiome(dir));
+    return b;
+  };
+  const signBody = document.createElement('div');
+  signBody.className = 'pxl-sign-body';
   const signText = document.createElement('span');
-  sign.appendChild(signText);
-  hud.insertBefore(sign, hud.firstChild);
+  signText.className = 'pxl-sign-name';
+  signText.setAttribute('aria-live', 'polite');
+  const signSub = document.createElement('small');
+  signSub.className = 'pxl-sign-sub';
+  signBody.append(signText, signSub);
+  sign.append(mkArrow(-1, 'Bioma anterior'), signBody, mkArrow(1, 'Bioma siguiente'));
+  // Sign + tab bar hang together outside the panel (fixed, top-right), tied
+  // with short ropes; the panel starts below them (--pxl-hang-bottom).
+  const hang = document.createElement('div');
+  hang.className = 'pxl-hang';
+  const tabsBar = hud.querySelector('.hud-tabs');
+  const ropes = document.createElement('div');
+  ropes.className = 'pxl-hang-ropes';
+  ropes.setAttribute('aria-hidden', 'true');
+  const ropeCount = tabsBar ? tabsBar.children.length : 0;
+  for (let i = 0; i < ropeCount; i++) ropes.appendChild(document.createElement('span'));
+  hang.append(sign);
+  if (tabsBar) hang.append(ropes, tabsBar);
+  hud.parentNode.insertBefore(hang, hud);
+  pixelHud.hang = hang;
+  const syncHang = () => {
+    const r = hang.getBoundingClientRect();
+    document.body.style.setProperty('--pxl-hang-bottom', `${Math.round(r.bottom)}px`);
+  };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(syncHang).observe(hang);
+  window.addEventListener('resize', syncHang);
+  syncHang();
   pixelHud.signText = signText;
+  pixelHud.signSub = signSub;
   _syncPixelSign();
 
-  // Sections duplicated by the top controls / hotbar / experiments card.
+  // Sections duplicated by the top controls / hotbar (only present if an older
+  // UIManager still renders the brush / playback cards).
   const dupAnchors = [
     refs.playBtn,
-    Object.values(refs.toolButtons || {})[0],
-    hud.querySelector('.hud-experiments')
+    Object.values(refs.toolButtons || {})[0]
   ];
   dupAnchors.forEach((el) => {
     const sec = el && el.closest ? el.closest('.hud-section') : null;
@@ -546,8 +611,24 @@ function _setupPixelPanel() {
 
 function _syncPixelSign() {
   const sel = uiManager && uiManager.refs && uiManager.refs.biomeSelect;
+  if (sel && appState.activeBiomeId) sel.value = appState.activeBiomeId; // select may be off-DOM
   const opt = sel && sel.options ? sel.options[sel.selectedIndex] : null;
   if (pixelHud.signText) pixelHud.signText.textContent = opt ? opt.textContent : 'Terrario Vivo';
+  if (pixelHud.signSub && sel && sel.options) {
+    pixelHud.signSub.textContent = `Bioma ${sel.selectedIndex + 1} de ${sel.options.length}`;
+  }
+}
+
+/** Switches to the previous (-1) or next (+1) biome from the sign arrows. */
+function _cycleBiome(dir) {
+  const sel = uiManager && uiManager.refs && uiManager.refs.biomeSelect;
+  if (!sel || !sel.options || !sel.options.length) return;
+  const n = sel.options.length;
+  const cur = Math.max(0, [...sel.options].findIndex((o) => o.value === appState.activeBiomeId));
+  const next = sel.options[(cur + dir + n) % n].value;
+  if (typeof uiManager.selectBiome === 'function') uiManager.selectBiome(next);
+  else { sel.value = next; sel.dispatchEvent(new Event('change')); }
+  _syncPixelSign();
 }
 
 function _buildSpeciesSlots() {
@@ -670,6 +751,238 @@ async function _rotateToLandscape() {
   }
 }
 
+// --- Visual sky band (Farid) -------------------------------------------------
+// The world is 1440x600 (2.4:1) but screens are rarely that wide. Instead of
+// leaving an empty band, the canvas grows upward by `skyExtra` logical px so
+// its proportion matches the viewport; EnvironmentGrid paints that band as
+// real sky (gradient, sun, clouds, beams, night, weather). Recomputed on
+// resize / fullscreen. Capped so portrait screens do not explode the canvas.
+const SKY_EXTRA_MAX = 600;
+
+function _computeSkyExtra() {
+  if (!pixelHud.enabled || typeof window === 'undefined') return 0;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  if (!(vw > 0 && vh > 0)) return 0;
+  const neededH = CONFIG.CANVAS_WIDTH * (vh / vw); // logical height at full width
+  return Math.max(0, Math.min(SKY_EXTRA_MAX, Math.round(neededH - CONFIG.CANVAS_HEIGHT)));
+}
+
+function _applySkyExtension() {
+  const next = _computeSkyExtra();
+  if (next === skyExtra && canvasEl && canvasEl.height === CONFIG.CANVAS_HEIGHT + next) return;
+  skyExtra = next;
+  if (typeof resizeCanvas === 'function') resizeCanvas(CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT + skyExtra);
+  if (envGrid && typeof envGrid.setSkyExtension === 'function') envGrid.setSkyExtension(skyExtra);
+  _syncCanvasCssVars();
+  if (pixelHud.enabled) _schedulePixelSky();
+}
+
+let _skyResizeTimer = null;
+/** p5 hook: window resized (also fired by entering/leaving fullscreen). */
+function windowResized() {
+  if (_skyResizeTimer) clearTimeout(_skyResizeTimer);
+  _skyResizeTimer = setTimeout(_applySkyExtension, 120);
+}
+
+// --- Seed drawer (Farid) --------------------------------------------------------
+// Selecting slot 1 (Semilla) slides a wooden drawer out to the right of the slot
+// with every species of the active biome (mirrors the species <select>, so AI
+// species appear too) plus a "+" slot that opens "Crear especie con IA".
+// Behaviour agreed with the team:
+//   - opens when the seed tool becomes active, or when slot 1 is clicked again;
+//   - picking a species keeps it open;
+//   - closes when the user clicks anywhere outside it (which includes planting
+//     on the terrarium), switches tool or presses Esc.
+// Slot 1 also shows a small badge with the active species icon.
+const seedDrawer = { el: null, row: null, open: false, justOpened: false };
+
+function _speciesIconUrl(id) {
+  const file = PIXEL_SPECIES_ICONS.includes(id) ? `sp_${id}.png` : 'sp_custom.png';
+  return `url("./assets/icons/${file}")`;
+}
+
+function _seedSlot() {
+  const refs = (uiManager && uiManager.refs) || {};
+  return (refs.quickToolButtons || {})[CONFIG.TOOLS.SEED] || null;
+}
+
+/**
+ * Plant inspection and the hotbar tools are mutually exclusive. While the
+ * inspector is on, no hotbar slot looks selected (body.pixel-inspecting) and
+ * the seed drawer closes; picking any slot (click, Enter, or keys 1-5 / P)
+ * turns the inspector off so that tool works right away, even when it is the
+ * tool that was already active (that case fires no activeTool change).
+ */
+function _setupInspectorHotbar() {
+  const exitInspector = () => {
+    if (appState.inspectorEnabled) appState.inspectorEnabled = false;
+  };
+  const syncInspecting = () => {
+    const on = Boolean(appState.inspectorEnabled);
+    document.body.classList.toggle('pixel-inspecting', on);
+    if (on && seedDrawer.open) _setSeedDrawer(false);
+  };
+
+  // Capture phase: runs before the slot's own click handler sets the tool.
+  const hotbar = document.querySelector('.qb-hotbar');
+  if (hotbar) {
+    hotbar.addEventListener('click', (e) => {
+      if (e.target && e.target.closest && e.target.closest('.tool-btn')) exitInspector();
+    }, true);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    const t = e.target;
+    const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/^[1-5]$/.test(e.key) || e.key === 'p' || e.key === 'P') exitInspector();
+  });
+
+  appState.subscribe((_s, key) => {
+    if (key === 'inspectorEnabled') syncInspecting();
+    if (key === 'activeTool') exitInspector();
+  });
+  syncInspecting();
+}
+
+function _setupSeedDrawer() {
+  const sel = uiManager && uiManager.refs && uiManager.refs.speciesSelect;
+  const slot = _seedSlot();
+  if (!sel || !slot) return;
+
+  const el = document.createElement('div');
+  el.className = 'pxl-seed-drawer';
+  el.setAttribute('role', 'listbox');
+  el.setAttribute('aria-label', 'Especies del bioma');
+  el.hidden = true;
+  const row = document.createElement('div');
+  row.className = 'pxl-seed-drawer-row';
+  el.appendChild(row);
+  document.body.appendChild(el);
+  seedDrawer.el = el;
+  seedDrawer.row = row;
+
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(_buildSeedDrawer).observe(sel, { childList: true });
+    const aiBtn = uiManager.refs.aiSpeciesBtn;
+    if (aiBtn) new MutationObserver(_syncSeedDrawerAi).observe(aiBtn, { attributes: true, attributeFilter: ['disabled'] });
+  }
+  _buildSeedDrawer();
+
+  // Re-click on slot 1 while the seed tool is already active toggles the drawer.
+  slot.addEventListener('click', () => {
+    if (seedDrawer.justOpened) return; // this same click just activated the tool
+    _setSeedDrawer(!seedDrawer.open);
+  });
+
+  // Click outside (including planting on the canvas) closes it.
+  document.addEventListener('pointerdown', (e) => {
+    if (!seedDrawer.open) return;
+    const t = e.target;
+    if (seedDrawer.el.contains(t) || slot.contains(t)) return;
+    _setSeedDrawer(false);
+  }, true);
+
+  window.addEventListener('keydown', (e) => {
+    if (seedDrawer.open && (e.key === 'Escape' || e.code === 'Escape')) _setSeedDrawer(false);
+  });
+  window.addEventListener('resize', () => { if (seedDrawer.open) _placeSeedDrawer(); });
+
+  appState.subscribe((_s, key) => {
+    if (key === 'activeTool') _setSeedDrawer(appState.activeTool === CONFIG.TOOLS.SEED);
+    if (key === 'activeSpeciesId') _syncSeedDrawer();
+  });
+  _syncSeedDrawer();
+}
+
+function _buildSeedDrawer() {
+  const sel = uiManager && uiManager.refs && uiManager.refs.speciesSelect;
+  const row = seedDrawer.row;
+  if (!sel || !row) return;
+  row.innerHTML = '';
+  [...sel.options].forEach((opt, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pxl-drawer-slot';
+    b.dataset.species = opt.value;
+    b.dataset.name = opt.textContent;
+    b.title = opt.textContent;
+    b.setAttribute('role', 'option');
+    b.style.setProperty('--icon', _speciesIconUrl(opt.value));
+    b.style.setProperty('--i', String(i)); // staggered slide-in
+    b.addEventListener('click', () => { appState.activeSpeciesId = opt.value; });
+    row.appendChild(b);
+  });
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'pxl-drawer-slot pxl-drawer-add';
+  add.dataset.name = 'Crear especie con IA';
+  add.style.setProperty('--icon', 'url("./assets/icons/sp_add.png")');
+  add.style.setProperty('--i', String(sel.options.length));
+  add.addEventListener('click', () => {
+    const aiBtn = uiManager.refs.aiSpeciesBtn;
+    if (aiBtn && !aiBtn.disabled) {
+      _setSeedDrawer(false);
+      aiBtn.click();
+    } else if (uiManager.showToast) {
+      uiManager.showToast('🤖 La IA no está disponible: configura GEMINI_API_KEY u OPENAI_API_KEY', 'info');
+    }
+  });
+  row.appendChild(add);
+  _syncSeedDrawerAi();
+  _syncSeedDrawer();
+  if (seedDrawer.open) _placeSeedDrawer();
+}
+
+function _syncSeedDrawerAi() {
+  const add = seedDrawer.row && seedDrawer.row.querySelector('.pxl-drawer-add');
+  const aiBtn = uiManager && uiManager.refs && uiManager.refs.aiSpeciesBtn;
+  if (!add) return;
+  const off = !aiBtn || aiBtn.disabled;
+  add.classList.toggle('is-disabled', off);
+  add.title = off ? 'Crear especie con IA (requiere configurar la IA)' : 'Crear especie con IA';
+}
+
+function _syncSeedDrawer() {
+  const id = appState.activeSpeciesId;
+  if (seedDrawer.row) {
+    [...seedDrawer.row.querySelectorAll('[data-species]')].forEach((b) => {
+      const on = b.dataset.species === id;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', String(on));
+    });
+  }
+  const slot = _seedSlot();
+  if (slot && id) slot.style.setProperty('--species-icon', _speciesIconUrl(id));
+}
+
+function _setSeedDrawer(open) {
+  const want = Boolean(open) && appState.activeTool === CONFIG.TOOLS.SEED;
+  if (!seedDrawer.el) return;
+  if (want && !seedDrawer.open) {
+    seedDrawer.justOpened = true;
+    setTimeout(() => { seedDrawer.justOpened = false; }, 0);
+  }
+  seedDrawer.open = want;
+  seedDrawer.el.hidden = !want;
+  document.body.classList.toggle('seed-drawer-open', want);
+  const slot = _seedSlot();
+  if (slot) slot.setAttribute('aria-expanded', String(want));
+  if (want) _placeSeedDrawer();
+}
+
+/** Anchors the drawer to the right edge of slot 1, vertically centred on it. */
+function _placeSeedDrawer() {
+  const slot = _seedSlot();
+  if (!slot || !seedDrawer.el) return;
+  const r = slot.getBoundingClientRect();
+  const el = seedDrawer.el;
+  el.style.left = `${Math.round(r.right + 6)}px`;
+  el.style.top = `${Math.round(r.top + r.height / 2)}px`;
+}
+
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
 
 /**
@@ -684,7 +997,7 @@ async function _rotateToLandscape() {
  * @returns {{x: number, y: number}}
  */
 function _toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) {
-  const fallback = { x: fallbackX, y: fallbackY };
+  const fallback = { x: fallbackX, y: fallbackY - skyExtra }; // p5 mouse is in canvas pixels
   if (!el || typeof el.getBoundingClientRect !== 'function') return fallback;
   const src = _pointerSource(event);
   if (!src) return fallback;
@@ -692,7 +1005,7 @@ function _toLogicalCoords(event, fallbackX, fallbackY, el = canvasEl) {
   if (!rect || !(rect.width > 0) || !(rect.height > 0)) return fallback;
   return {
     x: (src.clientX - rect.left) * (CONFIG.CANVAS_WIDTH / rect.width),
-    y: (src.clientY - rect.top) * (CONFIG.CANVAS_HEIGHT / rect.height)
+    y: (src.clientY - rect.top) * ((CONFIG.CANVAS_HEIGHT + skyExtra) / rect.height) - skyExtra
   };
 }
 
