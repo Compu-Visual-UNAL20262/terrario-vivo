@@ -4321,6 +4321,32 @@ body.pixel-hud #hud-root .grammar-rules {
   background: #3a2218;
 }
 
+.grammar-species-field {
+  margin-bottom: 4px;
+}
+
+.grammar-tele-scope {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+body.pixel-hud #hud-root .grammar-tele-scope {
+  font-family: var(--pixel-body);
+  font-size: 17px;
+  font-weight: 400;
+  color: var(--carved-muted);
+}
+
+.probe-row.is-warn b {
+  color: #4338ca;
+}
+
+body.pixel-hud #hud-root .probe-row.is-warn b {
+  color: #4338ca;
+}
+
 /* Short screens (phones in landscape): a compact hanging sign so the panel keeps room. */
 @media (max-height: 560px) {
   body.pixel-hud { --hang-top: 8px; }

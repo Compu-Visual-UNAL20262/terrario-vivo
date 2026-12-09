@@ -112,6 +112,8 @@ console.log('\n[GE3] GrammarEditor: popup modal, live validation + inline SVG pr
 console.log('\n[GE4] apply as custom species + plant it');
 {
   const { ui, sim, appState } = makeUi('FOREST');
+  appState.activeTool = 'SEED';
+  appState.inspectorEnabled = true;
   const ed = ui._grammarEditor;
   ed.open();
   ed.refs.label.value = 'Editor Fern';
@@ -123,12 +125,21 @@ console.log('\n[GE4] apply as custom species + plant it');
   const preset = ed.applyAsSpecies();
   check(Boolean(preset) && preset.id && preset.biomeId === 'FOREST', 'applyAsSpecies returns a registered preset');
   check(appState.activeSpeciesId === preset.id, 'the new species becomes the active selection');
+  check(appState.inspectorEnabled === false && appState.activeTool === 'SEED',
+    'applyAsSpecies disables Inspector even when SEED was already the active tool');
   check(Boolean(sim.lsystemEngine && ui.appState), 'sim wiring intact');
   // It is registered and plantable.
   const plant = sim.spawnPlant(480, 560, preset.id);
   check(Boolean(plant), 'the custom species can be planted');
   for (let i = 0; i < 25; i++) sim.stepOnce();
   check(sim.metrics.totalSegments > 10, `the edited grammar grows in simulation (${sim.metrics.totalSegments} segs)`);
+
+  // Preserves flowAlignment & anchorSubstrates from base species (e.g. coral_branch oblique).
+  const reef = makeUi('CORAL_REEF');
+  reef.appState.activeSpeciesId = 'coral_branch';
+  reef.ui._grammarEditor.open();
+  const reefPreset = reef.ui._grammarEditor.buildPreset('custom_oblique_test');
+  check(reefPreset.flowAlignment === 'oblique', `preserves coral_branch flowAlignment=oblique (got ${reefPreset.flowAlignment})`);
 }
 
 console.log('\n[GE5] preview is deterministic');

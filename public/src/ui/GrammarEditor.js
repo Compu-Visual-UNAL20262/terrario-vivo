@@ -64,6 +64,7 @@
       this._previewPlant = null;
       this._previewBox = null;
       this._lastGrammarInput = null;
+      this._baseExtras = null;
     }
 
     /** Default editable grammar seeded from the active species (or a safe base). */
@@ -80,8 +81,15 @@
         energyCost: 0.02, rootCost: 0.02, terminal: 'leaf',
         colorStem: '#6b4226', colorLeaf: '#22c55e', colorRoot: '#92400e', colorTerminal: '#86efac'
       };
-      // Clone through sanitize so the starting point is always valid/bounded.
-      return V ? V.sanitize(base, biomeId) : base;
+      // Clone through sanitize so the starting point is always valid/bounded,
+      // preserving non-form ecological traits (flowAlignment, costs, anchors).
+      const clean = V ? V.sanitize(base, biomeId) : { ...base };
+      if (Array.isArray(base.anchorSubstrates) && base.anchorSubstrates.length) {
+        clean.anchorSubstrates = base.anchorSubstrates.slice();
+      }
+      if (base.isAnchorable) clean.isAnchorable = true;
+      clean._sourceBiomeId = base.biomeId || biomeId;
+      return clean;
     }
 
     /** The button that opens the editor (placed by UIManager). */
@@ -427,6 +435,14 @@
 
     /** Populates the form fields from a (sanitized) preset. */
     _loadInto(preset) {
+      this._baseExtras = {
+        biomeId: preset._sourceBiomeId || preset.biomeId || this.appState.activeBiomeId,
+        flowAlignment: preset.flowAlignment,
+        energyCost: preset.energyCost,
+        rootCost: preset.rootCost,
+        anchorSubstrates: Array.isArray(preset.anchorSubstrates) ? preset.anchorSubstrates.slice() : null,
+        isAnchorable: Boolean(preset.isAnchorable)
+      };
       this.refs.label.value = preset.label || '';
       this.refs.axiom.value = preset.axiom || '';
       this.refs.ruleX.value = (preset.rules && preset.rules.X) || '';
@@ -463,6 +479,15 @@
       }
       for (const key of ['colorStem', 'colorLeaf', 'colorRoot', 'colorTerminal']) {
         if (this.refs.colors[key]) input[key] = this.refs.colors[key].value;
+      }
+      if (this._baseExtras && this._baseExtras.biomeId === this.appState.activeBiomeId) {
+        if (this._baseExtras.flowAlignment) input.flowAlignment = this._baseExtras.flowAlignment;
+        if (Number.isFinite(this._baseExtras.energyCost)) input.energyCost = this._baseExtras.energyCost;
+        if (Number.isFinite(this._baseExtras.rootCost)) input.rootCost = this._baseExtras.rootCost;
+        if (Array.isArray(this._baseExtras.anchorSubstrates)) {
+          input.anchorSubstrates = this._baseExtras.anchorSubstrates.slice();
+        }
+        if (this._baseExtras.isAnchorable) input.isAnchorable = true;
       }
       return input;
     }
@@ -632,7 +657,12 @@
     buildPreset(idHint) {
       const V = global.GrammarValidator;
       const biomeId = this.appState.activeBiomeId;
-      const preset = V.sanitize(this.readInput(), biomeId);
+      const raw = this.readInput();
+      const preset = V.sanitize(raw, biomeId);
+      if (Array.isArray(raw.anchorSubstrates) && raw.anchorSubstrates.length) {
+        preset.anchorSubstrates = raw.anchorSubstrates.slice();
+      }
+      if (raw.isAnchorable) preset.isAnchorable = true;
       preset.id = idHint || ('custom_edit_' + Date.now().toString(36));
       preset.biomeId = biomeId;
       return preset;
@@ -650,6 +680,7 @@
       if (this.ui._refreshSpeciesOptions) this.ui._refreshSpeciesOptions();
       this.appState.activeSpeciesId = preset.id;
       if (this.ui._syncSpeciesSelect) this.ui._syncSpeciesSelect();
+      if ('inspectorEnabled' in this.appState) this.appState.inspectorEnabled = false;
       if (global.CONFIG && global.CONFIG.TOOLS) this.appState.activeTool = global.CONFIG.TOOLS.SEED;
       if (this.ui._refreshGrammar) this.ui._refreshGrammar();
       this.ui.showToast('Especie lista: haz clic en el terrario para plantarla', 'positive');

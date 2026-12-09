@@ -50,7 +50,8 @@
         activeApexCount: 0,
         totalSegments: 0,
         tickCount: 0,
-        lastTickStats: { proposed: 0, accepted: 0, rejected: 0 }
+        lastTickStats: { proposed: 0, accepted: 0, rejected: 0 },
+        lastTickStatsBySpecies: {}
       };
 
       // Timeline & deterministic replay state (for faithful scene links).
@@ -136,14 +137,27 @@
       let senescenceCanopyChanged = false;
       let decomposedAny = false;
       const fallenLeaves = [];
-      // Granular per-tick event counters (consumed by the Grammar Inspector).
-      const ev = { grown: 0, branched: 0, dormantShade: 0, dormantNutrients: 0, blocked: 0, matured: 0, awake: 0 };
+      // Granular per-tick event counters (global + per-species for the Grammar Inspector).
+      const emptyEvents = () => ({
+        grown: 0, branched: 0, dormantShade: 0, dormantNutrients: 0,
+        blocked: 0, matured: 0, awake: 0
+      });
+      const ev = emptyEvents();
+      const evBySpecies = {};
+      const speciesCounter = (spId) => {
+        const key = spId || 'unknown';
+        if (!evBySpecies[key]) evBySpecies[key] = emptyEvents();
+        return evBySpecies[key];
+      };
 
       // Roots keep feeding living plants even after maturity so crowns can
       // sustain and regrow foliage; prolonged bare exhaustion decomposes cleanly.
       const maturePumpTick = (this.metrics.tickCount & 7) === 0;
       for (const plant of this.plants) {
-        if (!plant.alive) continue;
+        if (!plant.alive) {
+          plant.tickEvents = [];
+          continue;
+        }
 
         // Continuous root nutrient pumping from consolidated root network.
         if (plant.growing || (maturePumpTick && plant.energy < 0.95)) {
@@ -169,6 +183,7 @@
               plant.segments = [];
               plant.apices = [];
               plant.rootNodes = [];
+              plant.tickEvents = [];
               decomposedAny = true;
               senescenceCanopyChanged = true;
               senescenceRenderChanged = true;
@@ -176,7 +191,10 @@
             }
           }
         }
-        if (!plant.growing) continue;
+        if (!plant.growing) {
+          plant.tickEvents = [];
+          continue;
+        }
 
         // (3) Gather segment proposals (WITHOUT passing the live grid).
         const proposals = plant.step(snapshot, appParams) || [];
@@ -206,9 +224,13 @@
         acceptedTotal += accepted.length;
         rejectedTotal += rejected.length;
 
-        // Aggregate tick events emitted by this plant (grouped by event type).
+        // Aggregate tick events emitted by this plant (global + per-species).
+        const spEv = speciesCounter(plant.speciesId);
         for (const e of plant.tickEvents || []) {
-          if (e.type && ev[e.type] !== undefined) ev[e.type] += 1;
+          if (e.type && ev[e.type] !== undefined) {
+            ev[e.type] += 1;
+            spEv[e.type] += 1;
+          }
         }
       }
 
@@ -270,6 +292,11 @@
       // (6) Update simulation metrics.
       this.metrics.tickCount += 1;
       this._recomputeAggregateMetrics();
+      for (const key in evBySpecies) {
+        const sEv = evBySpecies[key];
+        sEv.dormant = sEv.dormantShade + sEv.dormantNutrients;
+      }
+      this.metrics.lastTickStatsBySpecies = evBySpecies;
       this.metrics.lastTickStats = {
         proposed: proposedTotal,
         accepted: acceptedTotal,
@@ -1143,17 +1170,24 @@
       this._accumulator = 0;
       this.metrics.tickCount = 0;
       this.metrics.lastTickStats = { proposed: 0, accepted: 0, rejected: 0 };
+      this.metrics.lastTickStatsBySpecies = {};
       this.lsystemEngine.resetSequence?.();
       this._timeline = [];
       this._initialEnv = null;
-      if (this.appState && 'activeClimate' in this.appState) {
-        this.appState.activeClimate = 'normal';
+      if (this.appState) {
+        if ('selectedPlantId' in this.appState) this.appState.selectedPlantId = null;
+        if ('activeClimate' in this.appState) this.appState.activeClimate = 'normal';
       }
       this._initialParams = this._captureAppParams();
       this.envGrid.reset(biomeId);
       this.turtleRenderer.clearLayer();
       if (this.particleSystem) this.particleSystem.reset();
       global.Ecosystems?.clearCustomSpecies?.();
+      if (this.appState && this.appState.activeSpeciesId &&
+          !global.Ecosystems?.getSpecies?.(this.appState.activeSpeciesId)) {
+        const list = global.Ecosystems?.getSpeciesByBiome?.(this.appState.activeBiomeId) || [];
+        this.appState.activeSpeciesId = list.length ? list[0].id : null;
+      }
       this._recomputeAggregateMetrics();
     }
 
@@ -1164,6 +1198,78 @@
 
     getMetrics() {
       return { ...this.metrics };
+    }
+
+    /**
+     * Returns per-tick event telemetry and live specimen/apex counts scoped to
+     * either a selected living plant (when matching `speciesId`) or a species.
+     * @param {{ speciesId?: string|null, plantId?: string|null }} [query]
+     */
+    getTelemetryFor({ speciesId = null, plantId = null } = {}) {
+      const zeroStats = () => ({
+        grown: 0, branched: 0, dormantShade: 0, dormantNutrients: 0,
+        blocked: 0, matured: 0, awake: 0, dormant: 0
+      });
+
+      const selectedPlant = plantId != null
+        ? (this.plants || []).find((p) => p.alive && p.id != null && String(p.id) === String(plantId))
+        : null;
+      const targetSpecies = (selectedPlant && (!speciesId || selectedPlant.speciesId === speciesId))
+        ? selectedPlant.speciesId
+        : speciesId;
+
+      let plantCount = 0;
+      let growingCount = 0;
+      let activeApices = 0;
+      let dormantApices = 0;
+      let inhibitedApices = 0;
+      for (const p of this.plants || []) {
+        if (!p.alive || (targetSpecies && p.speciesId !== targetSpecies)) continue;
+        plantCount += 1;
+        if (p.growing) growingCount += 1;
+        for (const a of p.apices || []) {
+          if (a.state === 'ACTIVE') activeApices += 1;
+          else if (a.state === 'DORMANT') dormantApices += 1;
+          else if (a.state === 'INHIBITED' || a.auxinSuppressed) inhibitedApices += 1;
+        }
+      }
+
+      if (selectedPlant && selectedPlant.speciesId === targetSpecies) {
+        const stats = zeroStats();
+        for (const e of selectedPlant.tickEvents || []) {
+          if (e.type && stats[e.type] !== undefined) stats[e.type] += 1;
+        }
+        stats.dormant = stats.dormantShade + stats.dormantNutrients;
+        return {
+          scope: 'plant',
+          speciesId: targetSpecies,
+          plantId: selectedPlant.id,
+          growing: Boolean(selectedPlant.growing),
+          plantCount,
+          growingCount,
+          activeApices,
+          dormantApices,
+          inhibitedApices,
+          stats
+        };
+      }
+
+      const spStats = targetSpecies && this.metrics.lastTickStatsBySpecies
+        ? this.metrics.lastTickStatsBySpecies[targetSpecies]
+        : null;
+      const stats = spStats ? { ...zeroStats(), ...spStats } : zeroStats();
+      return {
+        scope: 'species',
+        speciesId: targetSpecies,
+        plantId: null,
+        growing: growingCount > 0,
+        plantCount,
+        growingCount,
+        activeApices,
+        dormantApices,
+        inhibitedApices,
+        stats
+      };
     }
 
     /**

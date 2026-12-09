@@ -201,7 +201,7 @@ function draw() {
 
   // 6. sync HUD metrics + environmental cell probe under cursor
   uiManager.sync();
-  uiManager.updateProbe(pt.x, pt.y);
+  uiManager.updateProbe(pt.x, pt.y, scannerOnCanvas);
   if (uiManager.updateScannerProbe) {
     uiManager.updateScannerProbe(pt.x, pt.y, lastPointer, scannerOnCanvas);
   }
@@ -609,9 +609,9 @@ function _setupPixelPanel() {
     if (sec && !sec.classList.contains('pxl-extras')) sec.classList.add('pxl-dup');
   });
 
-  // Species inventory row right after the species <select>.
+  // Species inventory row right after the species <select> when mounted in DOM.
   const sel = refs.speciesSelect;
-  if (sel && sel.parentNode) {
+  if (sel && sel.parentNode && sel.isConnected) {
     const wrap = document.createElement('div');
     wrap.className = 'pxl-species';
     wrap.setAttribute('role', 'radiogroup');

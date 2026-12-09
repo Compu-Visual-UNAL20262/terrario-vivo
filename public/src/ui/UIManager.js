@@ -40,6 +40,11 @@
       this._tabSections = { control: [], grammar: [], play: [] };
       this._toastTimer = null;
       this._shareCache = { sig: null, url: null };
+      this._lastMetricsKey = '';
+      this._lastTelemetryKey = '';
+      this._lastInspectorKey = '';
+      this._lastProbeKey = '';
+      this._lastGrammarKey = '';
       this._onKeyDown = (e) => this.handleKeyDown(e);
       // Live L-System grammar editor panel (Phase B4), decoupled module.
       this._grammarEditor = (typeof window !== 'undefined' && window.GrammarEditor)
@@ -113,6 +118,9 @@
       this.appState.subscribe((_s, key) => {
         if (key === 'activeBiomeId') {
           this._clearChallengeObjective();
+          this._lastGrammarKey = '';
+          this._lastTelemetryKey = '';
+          this._lastInspectorKey = '';
           this._refreshSpeciesOptions();
           this._refreshGrammar();
           this._refreshAiModalBiome();
@@ -120,12 +128,19 @@
           this._syncScannerLegend();
         }
         if (key === 'activeSpeciesId') {
+          this._lastGrammarKey = '';
+          this._lastTelemetryKey = '';
           this._syncSpeciesSelect();
           this._refreshGrammar();
           this._syncScannerLegend();
         }
         if (key === 'activeTool') this._syncToolButtons();
-        if (key === 'selectedPlantId' || key === 'inspectorEnabled') this._refreshPlantInspector();
+        if (key === 'selectedPlantId' || key === 'inspectorEnabled') {
+          this._lastInspectorKey = '';
+          this._lastTelemetryKey = '';
+          this._refreshPlantInspector();
+          if (key === 'selectedPlantId') this._refreshGrammar();
+        }
         if (key === 'diurnalEnabled' || key === 'solarTime' || key === 'diurnalSpeed' || key === 'activeClimate') {
           this._syncEnvironmentalControls();
           this._syncScannerLegend();
@@ -220,6 +235,11 @@
           sec.style.display = hide ? 'none' : '';
         });
       });
+      if (tabId === 'grammar' && this._built) {
+        this._refreshGrammar();
+        this._refreshPlantInspector();
+        this.sync();
+      }
     }
 
     /** Builds the horizontal quick-action toolbar mounted right below #canvas-root. */
@@ -255,11 +275,7 @@
       qReset.className = 'hud-btn qb-btn danger';
       qReset.textContent = 'Reset';
       qReset.title = 'Reiniciar el bioma actual [R]';
-      qReset.addEventListener('click', () => {
-        this._clearChallengeObjective();
-        this.simEngine.reset(this.appState.activeBiomeId);
-        this.showToast('Bioma reiniciado', 'info');
-      });
+      qReset.addEventListener('click', () => this.resetBiome());
       simGrp.append(qPlay, qStep, qReset);
 
       // 2. Brush selector group (keys 1-5)
@@ -447,10 +463,42 @@
           'info'
         );
       } else if (key === 'r' || key === 'R') {
-        this._clearChallengeObjective();
-        this.simEngine.reset(this.appState.activeBiomeId);
-        this.showToast('Bioma reiniciado', 'info');
+        this.resetBiome();
       }
+    }
+
+    /** Escapes untrusted text before inserting into HTML fragments. */
+    _escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    /** Synchronizes species, inspector, and grammar panels after a reset/load. */
+    _syncAfterBiomeReset() {
+      const list = global.Ecosystems?.getSpeciesByBiome?.(this.appState.activeBiomeId) || [];
+      if (list.length && !list.some((sp) => sp.id === this.appState.activeSpeciesId)) {
+        this.appState.activeSpeciesId = list[0].id;
+      }
+      this._lastGrammarKey = '';
+      this._lastTelemetryKey = '';
+      this._lastInspectorKey = '';
+      this._lastMetricsKey = '';
+      this._refreshSpeciesOptions();
+      this._refreshGrammar();
+      this._refreshPlantInspector();
+      this._syncScannerLegend();
+      this._syncEnvironmentalControls();
+    }
+
+    /** Resets the active biome cleanly and clears stale inspector/species state. */
+    resetBiome() {
+      this._clearChallengeObjective();
+      this.simEngine.reset(this.appState.activeBiomeId);
+      this._syncAfterBiomeReset();
+      this.showToast('Bioma reiniciado', 'info');
     }
 
     _biomeSelector() {
@@ -484,6 +532,7 @@
       this.appState.activeBiomeId = biomeId;
       this.simEngine.reset(biomeId);
       if (this.refs.biomeSelect) this.refs.biomeSelect.value = biomeId;
+      this._syncAfterBiomeReset();
     }
 
     _speciesSelector() {
@@ -501,23 +550,30 @@
     }
 
     _refreshSpeciesOptions() {
-      const sel = this.refs.speciesSelect;
-      if (!sel) return;
-      sel.innerHTML = '';
       const list = global.Ecosystems?.getSpeciesByBiome?.(this.appState.activeBiomeId) || [];
-      list.forEach((sp) => {
-        const opt = document.createElement('option');
-        opt.value = sp.id;
-        opt.textContent = sp.label || sp.id;
-        sel.appendChild(opt);
-      });
+      if (list.length && !list.some((sp) => sp.id === this.appState.activeSpeciesId)) {
+        this.appState.activeSpeciesId = list[0].id;
+      }
+      const fillSelect = (sel) => {
+        if (!sel) return;
+        sel.innerHTML = '';
+        list.forEach((sp) => {
+          const opt = document.createElement('option');
+          opt.value = sp.id;
+          opt.textContent = sp.label || sp.id;
+          sel.appendChild(opt);
+        });
+      };
+      fillSelect(this.refs.speciesSelect);
+      fillSelect(this.refs.grammarSpeciesSelect);
       if (this.refs.biomeSelect) this.refs.biomeSelect.value = this.appState.activeBiomeId;
       this._syncSpeciesSelect();
     }
 
     _syncSpeciesSelect() {
-      const sel = this.refs.speciesSelect;
-      if (sel && this.appState.activeSpeciesId) sel.value = this.appState.activeSpeciesId;
+      const id = this.appState.activeSpeciesId;
+      if (this.refs.speciesSelect && id) this.refs.speciesSelect.value = id;
+      if (this.refs.grammarSpeciesSelect && id) this.refs.grammarSpeciesSelect.value = id;
     }
 
     // ================================================================
@@ -746,6 +802,7 @@
         this._refreshSpeciesOptions();
         this.appState.activeSpeciesId = species.id;
         this._syncSpeciesSelect();
+        if ('inspectorEnabled' in this.appState) this.appState.inspectorEnabled = false;
         this.appState.activeTool = CONFIG.TOOLS.SEED;
         this._refreshGrammar();
         this._closeAiModal();
@@ -805,25 +862,34 @@
 
     /**
      * Updates the Cell Probe readout for the grid cell beneath the pointer.
-     * Called every frame from sketch.js with p5 mouse coordinates.
-     * @param {number} mx @param {number} my
+     * Called every frame from sketch.js with logical coordinates.
+     * @param {number} mx @param {number} my @param {boolean} [isOnCanvas=true]
      */
-    updateProbe(mx, my) {
+    updateProbe(mx, my, isOnCanvas = true) {
       const host = this.refs.probeBody;
       if (!host) return;
-      const inside = mx >= 0 && mx < CONFIG.CANVAS_WIDTH && my >= 0 && my < CONFIG.CANVAS_HEIGHT;
+      const inside = Boolean(isOnCanvas) &&
+        mx >= 0 && mx < CONFIG.CANVAS_WIDTH && my >= 0 && my < CONFIG.CANVAS_HEIGHT;
       if (!inside) {
+        if (this._lastProbeKey === '__outside__') return;
+        this._lastProbeKey = '__outside__';
         host.innerHTML = '<span class="probe-empty">Mueve el cursor sobre el canvas</span>';
         return;
       }
       const info = this._readCellSummary(mx, my);
       if (!info) {
+        if (this._lastProbeKey === '__empty__') return;
+        this._lastProbeKey = '__empty__';
         host.innerHTML = '<span class="probe-empty">—</span>';
         return;
       }
+      const key = `${info.cx},${info.cy},${info.rawSub},${info.light},${info.nutrients},${info.shaded},${info.minLightPct}`;
+      if (key === this._lastProbeKey) return;
+      this._lastProbeKey = key;
+      const lightVal = info.shaded ? `${info.light}% (sombra &lt; ${info.minLightPct}%)` : `${info.light}%`;
       host.innerHTML =
-        `<div class="probe-row"><span>Sustrato</span><b>${info.substrateLabel}</b></div>` +
-        `<div class="probe-row"><span>Luz</span><b>${info.light}%</b></div>` +
+        `<div class="probe-row"><span>Sustrato</span><b>${this._escapeHtml(info.substrateLabel)}</b></div>` +
+        `<div class="probe-row${info.shaded ? ' is-warn' : ''}"><span>Luz</span><b>${lightVal}</b></div>` +
         `<div class="probe-row"><span>Nutrientes</span><b>${info.nutrients}%</b></div>`;
     }
 
@@ -1310,6 +1376,7 @@
       let nearest = null;
       let nearestDistSq = Infinity;
       plants.forEach((plant) => {
+        if (!plant || !plant.alive) return;
         const bx = (plant.x || 0) - x;
         const by = (plant.y || 0) - y;
         let d2 = bx * bx + by * by;
@@ -1324,11 +1391,17 @@
       if (!nearest || nearestDistSq > maxHitDistSq) {
         this.appState.selectedPlantId = null;
         this._refreshPlantInspector();
+        this._refreshTelemetry();
         this.showToast('No se encontró una planta cerca', 'warning');
         return null;
       }
       this.appState.selectedPlantId = nearest.id != null ? String(nearest.id) : null;
+      const sp = nearest.speciesId ? global.Ecosystems?.getSpecies?.(nearest.speciesId) : null;
+      if (sp && (!sp.biomeId || sp.biomeId === this.appState.activeBiomeId)) {
+        this.appState.activeSpeciesId = sp.id;
+      }
       this._refreshPlantInspector();
+      this._refreshGrammar();
       return nearest;
     }
 
@@ -1345,13 +1418,17 @@
         this.refs.inspectorUprootBtn.style.display = plant ? '' : 'none';
       }
       if (!plant) {
+        if (this._lastInspectorKey === '__empty__') return;
+        this._lastInspectorKey = '__empty__';
         card.textContent = 'Selecciona una planta con el modo de inspección.';
         return;
       }
       const segs = plant.segments || [];
       const shootSegments = segs.filter((s) => !s.isRoot).length;
       const rootSegments = segs.filter((s) => s.isRoot).length;
-      const ratio = rootSegments ? (shootSegments / rootSegments).toFixed(2) : '—';
+      const ratio = shootSegments
+        ? (plant.maxRootDepth > 0 ? (rootSegments / shootSegments).toFixed(2) : '0.00 (sin raíz)')
+        : '—';
       const apices = plant.apices || [];
       const active = apices.filter((a) => a.state === 'ACTIVE').length;
       const dormant = apices.filter((a) => a.state === 'DORMANT').length;
@@ -1371,17 +1448,23 @@
       const phase = plant.growing
         ? (active > 0 ? 'Creciendo' : 'Latente')
         : (leafTotal > 0 && leafAttached === 0 ? 'Sin hojas (reposo / riesgo)' : 'Madura');
+      const age = Math.max(0, this.simEngine.metrics.tickCount - (plant.bornTick || 0));
+      const energy = (plant.energy || 0).toFixed(2);
+      const trace = segs.slice(-6).map((s) =>
+        s.isRoot ? 'R' : 'F').join(' ');
+      const label = plant.preset?.label || plant.speciesId || 'Planta';
+      const key = `${plant.id}|${label}|${phase}|${age}|${ratio}|${energy}|${leafAttached}/${leafTotal}/${plant._totalLeafCycles || 0}|${active}/${dormant}/${inhibited}|${trace}`;
+      if (key === this._lastInspectorKey) return;
+      this._lastInspectorKey = key;
       const foliageLine = leafTotal > 0
         ? `<div>Follaje: ${leafAttached} / ${leafTotal} hojas (ciclos: ${plant._totalLeafCycles || 0})</div>`
         : '';
-      const trace = segs.slice(-6).map((s) =>
-        s.isRoot ? 'R' : 'F').join(' ');
       card.innerHTML =
-        `<b>${plant.preset?.label || plant.speciesId || 'Planta'}</b>` +
+        `<b>${this._escapeHtml(label)}</b>` +
         `<div>Estado: ${phase}</div>` +
-        `<div>Edad: ${Math.max(0, this.simEngine.metrics.tickCount - (plant.bornTick || 0))} ticks</div>` +
+        `<div>Edad: ${age} ticks</div>` +
         `<div>Raíz / tallo: ${ratio}</div>` +
-        `<div>Energía: ${(plant.energy || 0).toFixed(2)} / 1.60</div>` +
+        `<div>Energía: ${energy} / 1.60</div>` +
         foliageLine +
         `<div>Brotes (activos / dormantes / auxina): ${active} / ${dormant} / ${inhibited}</div>` +
         `<div>Traza: ${trace || '—'}</div>`;
@@ -1430,7 +1513,7 @@
           flowX: waterCell?.flowX || 0,
           flowY: waterCell?.flowY || 0
         };
-        this._refreshSpeciesOptions();
+        this._syncAfterBiomeReset();
         const items = this.refs.challengeStrip?.querySelectorAll?.('.challenge-item') || [];
         Array.from(items).forEach((item) => {
           item.classList.toggle('active', item.dataset.challenge === id);
@@ -1636,6 +1719,20 @@
       const wrap = document.createElement('div');
       wrap.className = 'hud-grammar';
 
+      const speciesField = document.createElement('div');
+      speciesField.className = 'hud-field grammar-species-field';
+      const speciesLabel = document.createElement('label');
+      speciesLabel.textContent = 'Especie inspeccionada';
+      speciesLabel.setAttribute('for', 'hud-grammar-species');
+      const speciesSelect = document.createElement('select');
+      speciesSelect.id = 'hud-grammar-species';
+      speciesSelect.setAttribute('aria-label', 'Especie inspeccionada');
+      speciesSelect.addEventListener('change', () => {
+        this.appState.activeSpeciesId = speciesSelect.value;
+      });
+      this.refs.grammarSpeciesSelect = speciesSelect;
+      speciesField.append(speciesLabel, speciesSelect);
+
       const specs = document.createElement('div');
       specs.className = 'grammar-specs';
       this.refs.grammarSpecs = specs;
@@ -1656,11 +1753,15 @@
       teleTitle.className = 'grammar-subtitle';
       teleTitle.textContent = 'Telemetría del último tick';
 
+      const teleScope = document.createElement('div');
+      teleScope.className = 'grammar-tele-scope';
+      this.refs.grammarTeleScope = teleScope;
+
       const badges = document.createElement('div');
       badges.className = 'grammar-badges';
       this.refs.grammarBadges = badges;
 
-      wrap.append(specs, rulesTitle, rules, legend, teleTitle, badges);
+      wrap.append(speciesField, specs, rulesTitle, rules, legend, teleTitle, teleScope, badges);
       // Live grammar editor launcher (decoupled GrammarEditor module).
       if (this._grammarEditor) {
         wrap.append(this._grammarEditor.buildButton());
@@ -1673,44 +1774,85 @@
       if (!sp) return '—';
       if (sp.flowAlignment === 'perpendicular') return 'Corriente perpendicular';
       if (sp.flowAlignment === 'oblique') return 'Corriente oblicua';
-      if ((sp.rootDepth || 0) >= 3) return 'Quimiotropismo (raíz)';
+      if ((sp.rootDepth || 0) >= 3) return 'Fototropismo + quimiotropismo (raíz)';
       return 'Fototropismo';
     }
 
-    /** Re-renders the Grammar Inspector panel when the active species changes. */
+    /** Re-renders the Grammar Inspector panel when the active species or selected plant changes. */
     _refreshGrammar() {
       const sp = global.Ecosystems?.getSpecies?.(this.appState.activeSpeciesId);
       const specs = this.refs.grammarSpecs;
       const rules = this.refs.grammarRules;
+      this._syncSpeciesSelect();
       if (!specs || !rules) return;
 
       if (!sp) {
+        this._lastGrammarKey = '';
         specs.innerHTML = '';
         rules.textContent = '—';
+        this._refreshTelemetry();
         return;
       }
       const row = (k, v) =>
         `<div class="g-row"><span>${k}</span><b>${v}</b></div>`;
       const maxDepth = sp.maxDepth ?? sp.branchDepth ?? '—';
-      specs.innerHTML =
-        row('Especie', sp.label || sp.id) +
-        row('Axioma', `<code>${sp.axiom}</code>`) +
-        row('Ángulo θ', `${sp.angle}°`) +
-        row('Prof. máx. (Tallo / Raíz)', `${maxDepth} / ${sp.rootDepth ?? 0}`) +
-        row('Tropismo dominante', this._dominantTropism(sp));
-
-      // Format production rules as monospace code lines: X → F[+X][-X]FX
-      const lines = Object.entries(sp.rules || {}).map(([k, v]) => `${k} → ${v}`);
-      rules.textContent = lines.length ? lines.join('\n') : '(sin reglas)';
-      // Refresh telemetry badges even before new ticks arrive.
+      const label = sp.label || sp.id;
+      const rulesLines = Object.entries(sp.rules || {}).map(([k, v]) => `${k} → ${v}`);
+      const rulesText = rulesLines.length ? rulesLines.join('\n') : '(sin reglas)';
+      const key = `${sp.id}|${label}|${sp.axiom}|${sp.angle}|${maxDepth}|${sp.rootDepth ?? 0}|${this._dominantTropism(sp)}|${rulesText}`;
+      if (key !== this._lastGrammarKey) {
+        this._lastGrammarKey = key;
+        specs.innerHTML =
+          row('Especie', this._escapeHtml(label)) +
+          row('Axioma', `<code>${this._escapeHtml(sp.axiom)}</code>`) +
+          row('Ángulo θ', `${sp.angle}°`) +
+          row('Prof. máx. (Tallo / Raíz)', `${maxDepth} / ${sp.rootDepth ?? 0}`) +
+          row('Tropismo dominante', this._dominantTropism(sp));
+        rules.textContent = rulesText;
+      }
+      // Refresh telemetry badges scoped to this species / selected plant.
       this._refreshTelemetry();
     }
 
-    /** Updates per-tick event telemetry badges with explanatory ecological tooltips. */
+    /** Updates per-tick event telemetry badges scoped to the inspected species or selected plant. */
     _refreshTelemetry() {
       const host = this.refs.grammarBadges;
       if (!host) return;
-      const stats = (this.simEngine.getMetrics().lastTickStats) || {};
+      const speciesId = this.appState.activeSpeciesId;
+      const selectedId = this.appState.selectedPlantId;
+      const tele = typeof this.simEngine.getTelemetryFor === 'function'
+        ? this.simEngine.getTelemetryFor({ speciesId, plantId: selectedId })
+        : {
+          scope: 'species',
+          speciesId,
+          plantCount: 0,
+          growingCount: 0,
+          activeApices: 0,
+          dormantApices: 0,
+          inhibitedApices: 0,
+          stats: (this.simEngine.getMetrics().lastTickStats) || {}
+        };
+      const stats = tele.stats || {};
+
+      let scopeText = '';
+      if (tele.scope === 'plant') {
+        scopeText = `Planta inspeccionada (${tele.growing ? 'creciendo' : 'madura'}) · brotes ${tele.activeApices} act / ${tele.dormantApices} dorm / ${tele.inhibitedApices} aux`;
+      } else if (tele.plantCount === 0) {
+        scopeText = 'Sin ejemplares de esta especie en el terrario';
+      } else if (tele.growingCount === 0) {
+        scopeText = `${tele.plantCount} ${tele.plantCount === 1 ? 'ejemplar maduro' : 'ejemplares maduros'} (sin crecimiento activo)`;
+      } else {
+        scopeText = `${tele.growingCount}/${tele.plantCount} creciendo · brotes ${tele.activeApices} act / ${tele.dormantApices} dorm / ${tele.inhibitedApices} aux`;
+      }
+
+      const key = `${tele.scope}|${tele.speciesId || ''}|${tele.plantId || ''}|${scopeText}|` +
+        `${stats.grown || 0},${stats.branched || 0},${stats.dormantShade || 0},${stats.dormantNutrients || 0},${stats.blocked || 0}`;
+      if (key === this._lastTelemetryKey) return;
+      this._lastTelemetryKey = key;
+
+      if (this.refs.grammarTeleScope) {
+        this.refs.grammarTeleScope.textContent = scopeText;
+      }
       const badge = (cls, label, val, tip) =>
         `<span class="g-badge ${cls}" title="${tip}">${label}: <b>${val || 0}</b></span>`;
       host.innerHTML =
@@ -1732,8 +1874,7 @@
       this._clearChallengeObjective();
       this.simEngine.loadExperiment(exp.id);
       this.appState.activeBiomeId = exp.biomeId;
-      this._refreshSpeciesOptions();
-      this._refreshGrammar();
+      this._syncAfterBiomeReset();
       const hints = {
         canopy_competition: 'Experimento cargado: gira el sol con Vector [4] para despertar los helechos',
         reef_current: 'Experimento cargado: arrastra Vector [4] en el agua para orientar los corales',
@@ -1841,11 +1982,7 @@
       resetBtn.className = 'hud-btn danger';
       resetBtn.textContent = 'Reset';
       resetBtn.title = 'Reiniciar el bioma actual [R]';
-      resetBtn.addEventListener('click', () => {
-        this._clearChallengeObjective();
-        this.simEngine.reset(this.appState.activeBiomeId);
-        this.showToast('Bioma reiniciado', 'info');
-      });
+      resetBtn.addEventListener('click', () => this.resetBiome());
 
       wrap.append(playBtn, stepBtn, resetBtn);
       return wrap;
@@ -2021,6 +2158,10 @@
       if (list.length && !list.some((sp) => sp.id === this.appState.activeSpeciesId)) {
         this.appState.activeSpeciesId = list[0].id;
       }
+      this._lastGrammarKey = '';
+      this._lastTelemetryKey = '';
+      this._lastInspectorKey = '';
+      this._lastMetricsKey = '';
       this._refreshSpeciesOptions();
       this._refreshGrammar();
       this._refreshAiModalBiome();
@@ -2576,17 +2717,22 @@
       if (!this._built) return;
       const m = this.simEngine.getMetrics();
       if (this.refs.metrics) {
-        this.refs.metrics.innerHTML =
-          `<div><span>Plantas</span><b>${m.plantCount}</b></div>` +
-          `<div><span>Creciendo</span><b>${m.growingCount ?? 0}</b></div>` +
-          `<div><span>Ápices</span><b>${m.activeApexCount}</b></div>` +
-          `<div><span>Segmentos</span><b>${m.totalSegments}</b></div>` +
-          `<div><span>Ticks</span><b>${m.tickCount}</b></div>` +
-          `<div><span>FPS</span><b>${m.fps.toFixed(0)}</b></div>`;
+        const fpsStr = m.fps.toFixed(0);
+        const key = `${m.plantCount},${m.growingCount ?? 0},${m.activeApexCount},${m.totalSegments},${m.tickCount},${fpsStr}`;
+        if (key !== this._lastMetricsKey) {
+          this._lastMetricsKey = key;
+          this.refs.metrics.innerHTML =
+            `<div><span>Plantas</span><b>${m.plantCount}</b></div>` +
+            `<div><span>Creciendo</span><b>${m.growingCount ?? 0}</b></div>` +
+            `<div><span>Ápices</span><b>${m.activeApexCount}</b></div>` +
+            `<div><span>Segmentos</span><b>${m.totalSegments}</b></div>` +
+            `<div><span>Ticks</span><b>${m.tickCount}</b></div>` +
+            `<div><span>FPS</span><b>${fpsStr}</b></div>`;
+        }
       }
       this._syncPlayButtons();
       this._syncEnvironmentalControls();
-      // Update Grammar Inspector telemetry badges for the latest tick.
+      // Update Grammar Inspector telemetry badges and Plant Inspector (memoized by key).
       this._refreshTelemetry();
       this._refreshPlantInspector();
       this._refreshChallenges();

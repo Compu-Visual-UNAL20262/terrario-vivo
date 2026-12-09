@@ -404,14 +404,18 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(Math.abs(rw.windX - (-0.5)) < 0.01 && labReplay.appState.nutrientAvailability === 0.25,
     `replay reproduce ajustes de viento y preset climático (${rw.windX.toFixed(2)}, nutr=${labReplay.appState.nutrientAvailability})`));
 
-  // Switching species updates displayed production rules.
+  // Switching species updates displayed production rules & scopes telemetry to the species.
   appState.activeSpeciesId = 'forest_pioneer';
   uiManager._refreshGrammar();
   const r2 = uiManager.refs.grammarRules.textContent;
   mark('R3', assert(r2.includes(w.Ecosystems.getSpecies('forest_pioneer').rules.F), 'al cambiar de especie se actualizan las reglas'));
+  mark('R3', assert(Boolean(uiManager.refs.grammarSpeciesSelect) &&
+    uiManager.refs.grammarSpeciesSelect.children.length >= 2 &&
+    uiManager.refs.grammarSpeciesSelect.value === 'forest_pioneer',
+    'Observar → Gramática expone selector de especie sincronizado'));
 
-  // Live telemetry: after seeding and stepping, event badges and stats populate.
-  sim.spawnPlant(480, 300, 'forest_canopy');
+  // Live telemetry: after seeding and stepping, telemetry separates species dynamics.
+  const canTree = sim.spawnPlant(480, 300, 'forest_canopy');
   runTicks(sim, 8);
   uiManager._refreshTelemetry();
   const badges = uiManager.refs.grammarBadges.innerHTML;
@@ -420,6 +424,70 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(/Crecidos/.test(badges) && /Dormantes/.test(badges) && /Bloqueados/.test(badges), 'renderiza badges de telemetría'));
   mark('R3', assert('grown' in stats && 'branched' in stats && 'dormantShade' in stats && 'dormantNutrients' in stats && 'blocked' in stats,
     'lastTickStats expone grown/branched/dormantShade/dormantNutrients/blocked'));
+
+  const fernTele = sim.getTelemetryFor({ speciesId: 'forest_pioneer' });
+  const canopyTele = sim.getTelemetryFor({ speciesId: 'forest_canopy' });
+  mark('R3', assert(
+    fernTele.plantCount === 0 &&
+    (fernTele.stats.grown || 0) === 0 &&
+    canopyTele.plantCount >= 1 &&
+    (canopyTele.stats.grown + canopyTele.stats.branched) > 0,
+    'la telemetría separa dinámicas por especie sin mezclar especies distintas'
+  ));
+
+  // Selecting a plant in Inspector syncs Gramática & GrammarEditor to that plant's species.
+  appState.activeSpeciesId = 'forest_pioneer';
+  const picked = uiManager._selectPlantAt(canTree.x, canTree.y - 10);
+  mark('R3', assert(
+    picked && picked.id === canTree.id &&
+    appState.activeSpeciesId === 'forest_canopy' &&
+    uiManager.refs.grammarSpeciesSelect.value === 'forest_canopy' &&
+    uiManager.refs.grammarRules.textContent.includes(w.Ecosystems.getSpecies('forest_canopy').rules.X),
+    'seleccionar planta en Inspector sincroniza Gramática a la especie de la planta'
+  ));
+
+  // Raíz / tallo displays rootSegments / shootSegments (not shoot / root).
+  const rootSegs = canTree.segments.filter((s) => s.isRoot).length;
+  const shootSegs = canTree.segments.filter((s) => !s.isRoot).length;
+  const expectedRatio = (rootSegs / shootSegs).toFixed(2);
+  mark('R3', assert(
+    rootSegs > 0 && shootSegs > 0 &&
+    uiManager.refs.plantInspector.innerHTML.includes(`Raíz / tallo: ${expectedRatio}`),
+    `Inspector calcula Raíz / tallo correctamente (${expectedRatio})`
+  ));
+
+  // Reset clears selectedPlantId (preventing plant_1 collision) and restores valid activeSpeciesId.
+  w.Ecosystems.registerCustomSpecies('FOREST', {
+    id: 'custom_temp_reset', label: 'Temp', biomeId: 'FOREST', axiom: 'X', rules: { X: 'FX', F: 'FF' }
+  });
+  appState.activeSpeciesId = 'custom_temp_reset';
+  uiManager.resetBiome();
+  mark('R3', assert(
+    appState.selectedPlantId === null &&
+    appState.activeSpeciesId === 'forest_pioneer' &&
+    uiManager.refs.grammarRules.textContent.includes(w.Ecosystems.getSpecies('forest_pioneer').rules.F),
+    'resetBiome() limpia selectedPlantId y recupera especie válida tras borrar custom'
+  ));
+
+  // updateProbe respects isOnCanvas flag (no phantom reads on panel overlay or initial (0,0)).
+  uiManager.updateProbe(100, 500, false);
+  mark('R3', assert(
+    /Mueve el cursor sobre el canvas/.test(uiManager.refs.probeBody.innerHTML),
+    'updateProbe(x, y, false) muestra aviso cuando el puntero no está sobre el canvas'
+  ));
+  uiManager.updateProbe(100, 500, true);
+  mark('R3', assert(
+    /Sustrato/.test(uiManager.refs.probeBody.innerHTML),
+    'updateProbe(x, y, true) muestra lecturas cuando el puntero está sobre el canvas'
+  ));
+
+  // DOM memoization avoids rewriting Observar badges when nothing changed.
+  const teleNoteBefore = uiManager.refs.grammarBadges.innerHTML;
+  uiManager.sync();
+  mark('R3', assert(
+    uiManager.refs.grammarBadges.innerHTML === teleNoteBefore,
+    'sync() memoriza telemetría sin recrear DOM cuando no hay cambios'
+  ));
 }
 
 // ---------------------------------------------------------------------------
