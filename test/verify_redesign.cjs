@@ -602,7 +602,7 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
 }
 
 // ---------------------------------------------------------------------------
-// R6 — Architectural Integrity (@owner headers + index.html 13-script order)
+// R6 — Architectural Integrity (@owner headers + index.html script order)
 // ---------------------------------------------------------------------------
 console.log('\n[R6] Architectural Integrity');
 {
@@ -620,6 +620,7 @@ console.log('\n[R6] Architectural Integrity');
     './src/lsystem/GrammarValidator.js',
     './src/lsystem/TurtleRenderer.js',
     './src/ui/ParticleSystem.js',
+    './src/ui/FaunaSystem.js',
     './src/core/ApiClient.js',
     './src/core/SimulationEngine.js',
     './src/environment/BrushTool.js',
@@ -628,8 +629,8 @@ console.log('\n[R6] Architectural Integrity');
     './sketch.js'
   ];
   assert(
-    scripts.length === 17 && scripts.every((s, i) => s === expectedOrder[i]),
-    `public/index.html preserves exact 17 <script defer> order (got ${scripts.length})`,
+    scripts.length === 18 && scripts.every((s, i) => s === expectedOrder[i]),
+    `public/index.html preserves exact 18 <script defer> order (got ${scripts.length})`,
     'R6'
   );
 
@@ -650,6 +651,7 @@ console.log('\n[R6] Architectural Integrity');
     ['public/src/lsystem/TurtleRenderer.js', 'Nicolas'],
     ['public/src/ui/AppState.js', 'Ariadna'],
     ['public/src/ui/ParticleSystem.js', 'Ariadna'],
+    ['public/src/ui/FaunaSystem.js', 'Farid'],
     ['public/src/ui/GrammarEditor.js', 'Ariadna'],
     ['public/src/ui/UIManager.js', 'Ariadna']
   ];
