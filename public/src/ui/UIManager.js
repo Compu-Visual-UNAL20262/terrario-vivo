@@ -3621,7 +3621,7 @@
       row.className = 'gallery-published-row';
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
-      copyBtn.className = 'hud-btn';
+      copyBtn.className = 'hud-btn gallery-share-link-btn';
       copyBtn.textContent = 'Copiar enlace';
       copyBtn.title = link;
       copyBtn.addEventListener('click', () => this._copyToClipboard(link, copyBtn, 'Copiar enlace'));
@@ -3671,7 +3671,7 @@
           'Enlace compartible',
           'Genera una URL corta (o enlace compacto sin conexión) con tu ecosistema completo.',
           'Copiar enlace',
-          'positive',
+          'positive gallery-share-link-btn',
           (btn) => this._handleShareScene(btn, 'Copiar enlace')
         ),
         mkCard(
