@@ -2017,27 +2017,35 @@
       const k = this._decorScaleX();
       const span = CONFIG.CANVAS_WIDTH + 140;
       const lift = (this.skyExtra || 0) * 0.45; // keep clouds in the upper sky
+      const night = this._skyBodies().stars.alpha; // 0 by day -> 1 at full night
       for (const cl of clouds) {
         const cx = (((cl.x * k + t) % span) + span) % span - 70;
-        this._pixelCloud(cx, cl.y - lift, cl.s, weather, b);
+        this._pixelCloud(cx, cl.y - lift, cl.s, weather, b, night);
       }
     }
 
-    /** Stepped pixel-art cloud: shifts between crisp white, rain slate, and drought wisp. */
-    _pixelCloud(x, y, s, weather = 'normal', b = this._p5Backend()) {
+    /**
+     * Stepped pixel-art cloud: shifts between crisp white, rain slate, and drought
+     * wisp; at night (`night` 0..1) it turns to a dim moonlit blue-grey.
+     */
+    _pixelCloud(x, y, s, weather = 'normal', b = this._p5Backend(), night = 0) {
+      // Underside -> deep night blue, top -> moonlit grey, proportional to night.
+      const moonlit = (rgb, target) => rgb.map((v, i) => Math.round(v + (target[i] - v) * night * 0.75));
+      const under = (rgb, a) => { const c = moonlit(rgb, [38, 50, 92]); b.fill(c[0], c[1], c[2], a); };
+      const top = (rgb, a) => { const c = moonlit(rgb, [128, 142, 182]); b.fill(c[0], c[1], c[2], a); };
       b.noStroke();
       if (weather === 'rain') {
-        b.fill(100, 116, 139, 210);
+        under([100, 116, 139], 210);
         b.fillRect(x, y + s * 0.6, s * 3.2, s * 0.85);
-        b.fill(148, 163, 184, 235);
+        top([148, 163, 184], 235);
       } else if (weather === 'drought') {
-        b.fill(254, 240, 138, 95);
+        under([254, 240, 138], 95);
         b.fillRect(x, y + s * 0.6, s * 3, s * 0.7);
-        b.fill(255, 251, 235, 115);
+        top([255, 251, 235], 115);
       } else {
-        b.fill(147, 197, 253, 180);
+        under([147, 197, 253], 180);
         b.fillRect(x, y + s * 0.6, s * 3, s * 0.8);
-        b.fill(255, 255, 255, 235);
+        top([255, 255, 255], 235);
       }
       b.fillRect(x, y + s * 0.4, s * 3, s * 0.8);
       b.fillRect(x + s * 0.6, y, s * 1.8, s * 0.8);

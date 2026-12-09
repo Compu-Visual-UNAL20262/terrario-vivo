@@ -109,6 +109,21 @@ console.log('\n[S4] Drawing');
   delete w.frameCount;
 }
 
+console.log('\n[S5] Clouds at night');
+{
+  const fills = [];
+  const ctx = { set fillStyle(v) { fills.push(v); }, get fillStyle() { return ''; }, fillRect() {}, save() {}, restore() {} };
+  const b = env._makeBackend(ctx);
+  at(90, 1);
+  env._drawClouds(b);
+  const day = fills.splice(0);
+  at(60, w.CONFIG.DIURNAL.NIGHT_LIGHT_FLOOR);
+  env._drawClouds(env._makeBackend(ctx));
+  const night = fills.splice(0);
+  check(day.some((f) => /255,\s*255,\s*255/.test(f)), 'clouds are white by day');
+  check(night.length > 0 && !night.some((f) => /255,\s*255,\s*255/.test(f)), 'clouds turn moonlit grey-blue at night');
+}
+
 console.log('\n============================');
 console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
 process.exit(failed ? 1 : 0);
