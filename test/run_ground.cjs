@@ -32,11 +32,12 @@ function fakeCtx() {
   };
 }
 const realCreate = w.document.createElement;
-w.document.createElement = (tag) => {
+const fakeCreate = (tag) => {
   if (tag !== 'canvas') return realCreate(tag);
   const ctx = fakeCtx();
   return { width: 0, height: 0, _ctx: ctx, getContext: () => ctx };
 };
+w.document.createElement = fakeCreate;
 
 function makeEnv(biome) {
   const env = new w.EnvironmentGrid();
@@ -267,6 +268,167 @@ console.log('\n[G8] Cave scenery and life');
   w.Math.random = origRandom;
   delete w.frameCount;
   check(randomCalls === 0, 'zero Math.random() calls');
+}
+
+console.log('\n[G9] Reef scenery and seabed details');
+{
+  const env = makeEnv('CORAL_REEF');
+  const surfaceY = env._surfaceRow() * env.cell;
+  const W = CONFIG.CANVAS_WIDTH;
+  const far = env._reefBackdropTexture();
+  check(Boolean(far) && far.width === W && far.height === surfaceY && onGrid(far._ctx.rects),
+    `reef backdrop painted on the PX = 2 grid (${far && far._ctx.rects.length} runs)`);
+  check(env._reefBackdropTexture() === far, 'the reef backdrop texture is cached');
+  const fills = [...far._ctx.fills];
+  check(fills.includes('rgb(72, 180, 208)') && fills.includes('rgb(52, 154, 184)'),
+    'far ridge crest and mid-ground shelf ledges are painted');
+  check(fills.includes('rgb(118, 116, 148)') && fills.includes('rgb(62, 148, 148)'),
+    'distant coral silhouettes are painted in muted underwater tones');
+  const reaches = (x, y) => far._ctx.rects.some(([rx, ry, wd]) => ry === y && rx <= x && rx + wd > x);
+  check(!reaches(W / 2, 120), 'the upper-middle water column stays open for fish and corals');
+  check(reaches(24, surfaceY - 2) && reaches(W - 24, surfaceY - 2), 'side reef shelves reach down to the seabed');
+
+  // Seabed micro-details: shells, coral rubble and starfish on open sand.
+  const ground = env._groundTexture();
+  const gFills = [...ground._ctx.fills];
+  check(gFills.includes('rgb(255, 248, 232)') && gFills.includes('rgb(235, 114, 88)'),
+    'reef seabed includes shells and starfish');
+  check(gFills.some((f) => f === 'rgb(228, 138, 156)' || f === 'rgb(226, 166, 96)'),
+    'reef seabed includes coral rubble flecks');
+
+  // Fallback path (no 2D canvas): _drawReefHorizon draws plain mounts without errors.
+  w.document.createElement = realCreate;
+  let ok = true;
+  try { env._drawTerrainStatic(env._p5Backend()); } catch (e) { ok = false; console.error(e); }
+  w.document.createElement = fakeCreate;
+  check(ok, 'reef headless fallback draws without errors');
+}
+
+console.log('\n[G10] Reef animated life');
+{
+  const env = makeEnv('CORAL_REEF');
+  const surfaceY = env._surfaceRow() * env.cell;
+  const rocks = env._reefRockLayout();
+  const kelp = env._reefKelpLayout();
+  check(kelp.length >= 5 && !kelp.some((k) => rocks.some((r) => k.x >= r.x - 4 && k.x <= r.x + r.w + 4)),
+    `tall kelp placed clear of boulders (${kelp.length} stems)`);
+  const anemones = env._reefAnemoneLayout();
+  check(anemones.length >= 4 && anemones.every((a) => rocks.some((r) => a.x >= r.x && a.x <= r.x + r.w) && a.y < surfaceY),
+    `animated anemones sit on top of boulders (${anemones.length})`);
+  const vents = env._reefBubbleVents();
+  check(vents.length >= 3, `bubble vents laid out (${vents.length})`);
+
+  const origRandom = w.Math.random;
+  let randomCalls = 0;
+  w.Math.random = () => { randomCalls += 1; return origRandom(); };
+  const frame = (f, flowX = 0.4, incident = 1, sky = 120) => {
+    w.frameCount = f;
+    env._avgFlowX = flowX;
+    env._flowCacheDirty = false;
+    env.setIncidentLight(incident);
+    env.setSkyExtension(sky);
+    const ctx = fakeCtx();
+    const lum = [];
+    const b = env._makeBackend(ctx);
+    const origFill = b.fill.bind(b);
+    b.fill = (r, g, bl, a) => { lum.push(r + g + bl); origFill(r, g, bl, a); };
+    env._drawReefLife(surfaceY, b);
+    return { rects: ctx.rects, lum: lum.reduce((s, v) => s + v, 0) / Math.max(1, lum.length) };
+  };
+
+  const f0 = frame(0);
+  const f1 = frame(75);
+  check(f0.rects.length > 100 && onGrid(f0.rects), `reef life drawn on PX = 2 grid (${f0.rects.length} rects)`);
+  check(f0.rects.some(([, y]) => y === -120 || y === -118), 'water surface ripple renders at top of skyExtra');
+  check(f0.rects.some(([, y]) => y === surfaceY), 'animated caustics shimmer along the seabed');
+  const kelpTipX = (rects, k) => {
+    const y = surfaceY - Math.max(4, Math.round(k.len / 2)) * 2;
+    const hit = rects.find(([x, ry]) => ry === y && Math.abs(x - k.x) < 30);
+    return hit ? hit[0] : null;
+  };
+  check(kelp.some((k) => kelpTipX(f0.rects, k) !== kelpTipX(f1.rects, k)), 'tall kelp sways over time');
+  const calm = frame(0, 0);
+  const strong = frame(0, 1.0);
+  check(kelp.some((k) => kelpTipX(strong.rects, k) > kelpTipX(calm.rects, k)), 'marine current leans the kelp');
+  const night = frame(0, 0.4, CONFIG.DIURNAL.NIGHT_LIGHT_FLOOR);
+  check(night.lum < f0.lum * 0.85, `reef flora and vents dim at night (${night.lum.toFixed(0)} vs ${f0.lum.toFixed(0)})`);
+  const nightFills = new Set();
+  const nCtx = fakeCtx();
+  const nb = env._makeBackend(nCtx);
+  const origN = nb.fill.bind(nb);
+  nb.fill = (r, g, bl, a) => { nightFills.add(`${r},${g},${bl}`); origN(r, g, bl, a); };
+  w.frameCount = 20;
+  env.setIncidentLight(CONFIG.DIURNAL.NIGHT_LIGHT_FLOOR);
+  env._drawReefLife(surfaceY, nb);
+  check(nightFills.has('34,211,238') || nightFills.has('167,139,250'), 'bioluminescent plankton specks glow in the reef at night');
+  w.Math.random = origRandom;
+  delete w.frameCount;
+  check(randomCalls === 0, 'zero Math.random() calls');
+}
+
+console.log('\n[G11] Forest scenery, mushrooms and animated life');
+{
+  const env = makeEnv('FOREST');
+  const surfaceY = env._surfaceRow() * env.cell;
+  const W = CONFIG.CANVAS_WIDTH;
+  const far = env._forestBackdropTexture();
+  check(Boolean(far) && far.width === W && far.height === surfaceY && onGrid(far._ctx.rects),
+    `forest backdrop painted on the PX = 2 grid (${far && far._ctx.rects.length} runs)`);
+  check(env._forestBackdropTexture() === far, 'the forest backdrop texture is cached');
+  env.weatherProfile = 'drought';
+  const dryFar = env._forestBackdropTexture();
+  check(dryFar !== far && [...dryFar._ctx.fills].includes('rgb(196, 204, 174)'),
+    'drought shifts the forest horizon palette warmer');
+  env.weatherProfile = 'normal';
+
+  // Forest floor mushrooms present in normal/rain, omitted in drought.
+  const ground = env._groundTexture();
+  const gFills = [...ground._ctx.fills];
+  check(gFills.some((f) => f === 'rgb(220, 68, 68)' || f === 'rgb(234, 148, 38)'),
+    'forest ground includes tiny pixel-art mushrooms');
+  env.weatherProfile = 'drought';
+  const dryGround = env._groundTexture();
+  check(![...dryGround._ctx.fills].some((f) => f === 'rgb(220, 68, 68)'),
+    'drought omits forest mushrooms');
+  env.weatherProfile = 'normal';
+
+  // Animated forest life: mist wisps, daytime gliding birds, and taller swaying ferns (skipping obstacles).
+  const surfRow = env._surfaceRow();
+  const ferns = env._forestFernLayout();
+  check(ferns.length >= 5, `forest understory ferns laid out (${ferns.length})`);
+  const blockX = ferns[0].x;
+  env.paintObstacle(Math.floor(blockX / env.cell), surfRow - 1, true);
+  const origRandom = w.Math.random;
+  let randomCalls = 0;
+  w.Math.random = () => { randomCalls += 1; return origRandom(); };
+  const frame = (f, wind = 0, incident = 1, weather = 'normal') => {
+    w.frameCount = f;
+    env.setWindVector(wind, 0);
+    env.setIncidentLight(incident);
+    env.setWeatherProfile(weather);
+    const ctx = fakeCtx();
+    env._drawForestLife(surfaceY, env._makeBackend(ctx));
+    return ctx.rects;
+  };
+  const day = frame(0);
+  const later = frame(80);
+  check(day.length > 40 && onGrid(day), `forest life drawn on PX = 2 grid (${day.length} rects)`);
+  check(day.some(([, y]) => y < 180), 'gliding birds appear in the daytime sky');
+  check(!frame(0, 0, CONFIG.DIURNAL.NIGHT_LIGHT_FLOOR).some(([, y]) => y < 180), 'birds do not fly at night');
+  check(!frame(0, 0, 1, 'rain').some(([, y]) => y < 180), 'birds shelter during rain');
+  const rootY = surfaceY - 4;
+  check(!day.some(([x, y]) => y === rootY && x === blockX), 'understory ferns never grow out of a rock');
+  check(day.some(([x, y], i) => later[i] && (x !== later[i][0] || y !== later[i][1])), 'mist, birds and ferns animate over time');
+  w.Math.random = origRandom;
+  delete w.frameCount;
+  check(randomCalls === 0, 'zero Math.random() calls');
+
+  // Headless fallback: _drawForestHorizon draws plain hills without errors.
+  w.document.createElement = realCreate;
+  let ok = true;
+  try { env._drawTerrainStatic(env._p5Backend()); } catch (e) { ok = false; console.error(e); }
+  w.document.createElement = fakeCreate;
+  check(ok, 'forest headless fallback draws without errors');
 }
 
 console.log('\n[G5] Fallback & invalidation');

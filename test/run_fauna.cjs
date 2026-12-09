@@ -355,6 +355,83 @@ console.log('\n[F11] Arid cave bats');
   check(count(g, 'bat', true) === 0, 'and they are gone after flying out the top');
 }
 
+console.log('\n[F12] Coral reef seahorses (day) & bioluminescent jellyfish (night)');
+{
+  const reef = (isNight, plants = []) => world({ biomeId: CONFIG.BIOMES.CORAL_REEF, plants, isNight, groundAt, flowX: 0.3, flowY: 0 });
+  const corals = [{ alive: true, preset: { terminal: 'polyp' },
+    segments: [{ x2: 450, y2: 390, isTerminal: true, isRoot: false }, { x2: 880, y2: 380, isTerminal: true, isRoot: false }] }];
+
+  const day = new FaunaSystem();
+  run(day, reef(false, corals), 8);
+  const horses = day.creatures.filter((c) => c.id === 'seahorse' && !c.leaving);
+  check(horses.length === SPECIES_OF('seahorse').count, `seahorses appear by day (${horses.length})`);
+  check(count(day, 'jellyfish', true) === 0, 'no jellyfish by day');
+  check(horses.every((c) => c.y >= SURFACE_Y - 150 && c.y <= SURFACE_Y - 18), 'seahorses hover in the lower reef band');
+  horses[0].x = 500; horses[0].y = 400; horses[0].hover = 2;
+  day.scareAt(520, 405);
+  check(horses[0].hover === 0 && horses[0].dart > 0, 'a click next to a seahorse makes it dart away');
+
+  // Switch to night: seahorses leave, bioluminescent jellyfish appear and pulse.
+  run(day, reef(true, corals), 10);
+  const jellies = day.creatures.filter((c) => c.id === 'jellyfish' && !c.leaving);
+  check(jellies.length > 0 && jellies.length <= SPECIES_OF('jellyfish').count, `jellyfish appear at night (${jellies.length})`);
+  check(count(day, 'seahorse', true) === 0, 'seahorses leave at night');
+
+  // Entering the reef already at night spawns the jellyfish directly inside.
+  const nightEntry = new FaunaSystem();
+  nightEntry.update(0.05, reef(true));
+  const nj = nightEntry.creatures.filter((c) => c.id === 'jellyfish');
+  check(nj.length === SPECIES_OF('jellyfish').count, `entering reef at night spawns all jellyfish (${nj.length})`);
+  let contracted = false;
+  let relaxed = false;
+  for (let i = 0; i < 100; i++) {
+    nightEntry.update(0.05, reef(true));
+    if (nj.some((c) => c.frame === 1)) contracted = true;
+    if (nj.some((c) => c.frame === 0)) relaxed = true;
+  }
+  check(contracted && relaxed, 'jellyfish pulse between contracted and relaxed frames');
+
+  // Jellyfish draw with halo on PX = 2 grid and restore canvas state.
+  const rects = [];
+  const ctx = {
+    globalAlpha: 1, globalCompositeOperation: 'source-over', fillStyle: '',
+    _saved: [],
+    save() { this._saved.push([this.globalAlpha, this.globalCompositeOperation]); },
+    restore() { [this.globalAlpha, this.globalCompositeOperation] = this._saved.pop(); },
+    fillRect(x, y, wd, h) { rects.push([x, y, wd, h]); }
+  };
+  w.drawingContext = ctx;
+  nightEntry.draw();
+  check(rects.length > 0 && rects.every(([x, y, wd, h]) => x % 2 === 0 && y % 2 === 0 && wd === 2 && h === 2),
+    'jellyfish & halos render on the PX = 2 grid');
+  check(ctx.globalAlpha === 1 && ctx.globalCompositeOperation === 'source-over',
+    'canvas state restored after drawing jellyfish');
+  delete w.drawingContext;
+}
+
+console.log('\n[F13] Forest ladybugs (day) & night moths');
+{
+  const f = new FaunaSystem();
+  const forest = (isNight, over = {}) => world(Object.assign({ isNight, groundAt }, over));
+  run(f, forest(false), 10);
+  const bugs = f.creatures.filter((c) => c.id === 'ladybug' && !c.leaving);
+  check(bugs.length === SPECIES_OF('ladybug').count, `ladybugs crawl the forest by day (${bugs.length})`);
+  check(count(f, 'moth', true) === 0, 'no night moths by day');
+  bugs[0].x = 640; bugs[0].tx = 640; bugs[0].pause = 2;
+  run(f, forest(false), 1);
+  check(restOk(bugs[0]), `a ladybug on a rock rests on its top (y=${bugs[0].y.toFixed(1)})`);
+
+  // Night: moths arrive and flutter to tree tips, ladybugs start leaving.
+  run(f, forest(true), 12);
+  const moths = f.creatures.filter((c) => c.id === 'moth' && !c.leaving);
+  check(moths.length >= 2 && moths.length <= 3, `night moths flutter in the forest at night (${moths.length})`);
+  check(f.creatures.filter((c) => c.id === 'ladybug').every((c) => c.leaving || !c), 'ladybugs retreat at night');
+
+  // Rough weather sends moths away too.
+  run(f, forest(true, { climate: 'rain' }), 12);
+  check(count(f, 'moth', true) === 0, 'moths leave during rain');
+}
+
 console.log('\n============================');
 console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
 process.exit(failed ? 1 : 0);
