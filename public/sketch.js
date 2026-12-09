@@ -70,6 +70,7 @@ function setup() {
   uiManager.build();
   _setupTheaterMode();
   _setupPixelHud();
+  _setupCustomSelects();
 
   // --- Automatic scene load from URL hash (#scene=...) or query (?s= / ?id=) ---
   let loadedFromHash = false;
@@ -367,10 +368,12 @@ function _syncTheaterUi() {
 
 /** [F] toggles theater mode; [Esc] leaves it (unless a modal is open). */
 function _onTheaterKey(e) {
-  if (!e || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (!e || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target || {};
   const tag = String(t.tagName || '').toUpperCase();
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) return;
+  const role = typeof t.getAttribute === 'function' ? t.getAttribute('role') : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable ||
+      role === 'combobox' || role === 'listbox' || role === 'option') return;
   const key = e.key || '';
   if (key === 'f' || key === 'F') {
     if (e.preventDefault) e.preventDefault();
@@ -1155,6 +1158,440 @@ function _syncRockDrawer() {
 
 function _setRockDrawer(open) {
   if (typeof rockDrawer.setOpen === 'function') rockDrawer.setOpen(open);
+}
+
+// --- Custom styled dropdowns (.pxl-select) ------------------------------------
+// Replaces browser-native <select> popups (OS white/blue menus) with themed
+// listbox popovers matching each surface (wood/parchment Pixel HUD, gallery,
+// grammar editor, and Neo-Brutalist fallback) while keeping the underlying
+// <select> synchronized in the DOM for state, labels, and tests.
+const customSelectState = {
+  initialized: false,
+  seq: 0,
+  active: null,
+  observer: null,
+  typeBuf: '',
+  typeTimer: null
+};
+
+function _selectContext(sel) {
+  if (!sel || typeof sel.closest !== 'function') return 'default';
+  if (sel.closest('.gallery-modal')) return 'gallery';
+  if (sel.closest('.grammar-editor-modal')) return 'editor';
+  if (sel.closest('#hud-root')) return 'hud';
+  return 'default';
+}
+
+function _closeCustomSelect(restoreFocus) {
+  const act = customSelectState.active;
+  if (!act) return;
+  customSelectState.active = null;
+  if (act.menu && act.menu.parentNode) act.menu.parentNode.removeChild(act.menu);
+  if (act.ctrl && act.ctrl.trigger) {
+    act.ctrl.trigger.setAttribute('aria-expanded', 'false');
+    act.ctrl.trigger.removeAttribute('aria-controls');
+    act.ctrl.trigger.removeAttribute('aria-activedescendant');
+    if (restoreFocus && act.ctrl.trigger.isConnected) act.ctrl.trigger.focus();
+  }
+}
+
+function _placeCustomSelectMenu(trigger, menu) {
+  const r = trigger.getBoundingClientRect();
+  const margin = 8;
+  const maxW = Math.max(140, Math.min(340, window.innerWidth - margin * 2));
+  menu.style.minWidth = `${Math.round(r.width)}px`;
+  menu.style.maxWidth = `${Math.round(maxW)}px`;
+
+  const spaceBelow = Math.max(0, window.innerHeight - r.bottom - margin);
+  const spaceAbove = Math.max(0, r.top - margin);
+  const desiredH = menu.scrollHeight + 4;
+  const openUp = spaceBelow < Math.min(desiredH, 180) && spaceAbove > spaceBelow;
+  const availH = Math.max(88, Math.min(260, openUp ? spaceAbove : spaceBelow));
+  menu.style.maxHeight = `${Math.floor(availH)}px`;
+
+  const mh = menu.offsetHeight;
+  const mw = menu.offsetWidth;
+  const top = openUp
+    ? Math.max(margin, r.top - mh - 4)
+    : Math.min(window.innerHeight - mh - margin, r.bottom + 4);
+  const left = Math.max(margin, Math.min(r.left, window.innerWidth - mw - margin));
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+  menu.dataset.side = openUp ? 'top' : 'bottom';
+}
+
+function _setCustomSelectHighlight(idx) {
+  const act = customSelectState.active;
+  if (!act || !act.optionEls.length) return;
+  const clamped = Math.max(0, Math.min(act.optionEls.length - 1, idx));
+  act.optionEls.forEach((el, i) => el.classList.toggle('is-highlighted', i === clamped));
+  act.highlightIdx = clamped;
+  const target = act.optionEls[clamped];
+  if (target) {
+    if (act.ctrl && act.ctrl.trigger) act.ctrl.trigger.setAttribute('aria-activedescendant', target.id);
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function _findEnabledOptionIndex(sel, startIdx, step) {
+  const opts = sel.options;
+  const len = opts ? opts.length : 0;
+  if (!len) return -1;
+  let i = startIdx;
+  while (i >= 0 && i < len) {
+    if (!opts[i].disabled) return i;
+    i += step;
+  }
+  return -1;
+}
+
+function _commitCustomSelectIndex(ctrl, idx) {
+  const opts = ctrl.sel.options;
+  if (!opts || idx < 0 || idx >= opts.length || opts[idx].disabled) return;
+  const changed = ctrl.sel.selectedIndex !== idx;
+  ctrl.sel.selectedIndex = idx;
+  ctrl.sync();
+  if (changed) ctrl.sel.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function _populateCustomSelectMenu(act) {
+  const { ctrl, menu, menuId } = act;
+  const opts = [...(ctrl.sel.options || [])];
+  const selectedIdx = ctrl.sel.selectedIndex;
+  menu.innerHTML = '';
+  act.optionEls = [];
+
+  opts.forEach((opt, i) => {
+    const item = document.createElement('div');
+    item.id = `${menuId}-opt-${i}`;
+    item.className = 'pxl-select-option' + (opt.disabled ? ' is-disabled' : '');
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(i === selectedIdx));
+    if (opt.disabled) item.setAttribute('aria-disabled', 'true');
+    item.dataset.value = opt.value;
+
+    const label = document.createElement('span');
+    label.className = 'pxl-select-option-label';
+    label.textContent = opt.textContent || '';
+
+    const check = document.createElement('span');
+    check.className = 'pxl-select-option-check';
+    check.setAttribute('aria-hidden', 'true');
+
+    item.append(label, check);
+    item.addEventListener('pointerenter', () => {
+      if (!opt.disabled) _setCustomSelectHighlight(i);
+    });
+    item.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (opt.disabled) return;
+      _commitCustomSelectIndex(ctrl, i);
+      _closeCustomSelect(true);
+    });
+    menu.appendChild(item);
+    act.optionEls.push(item);
+  });
+
+  const startIdx = selectedIdx >= 0 && opts[selectedIdx] && !opts[selectedIdx].disabled
+    ? selectedIdx
+    : _findEnabledOptionIndex(ctrl.sel, 0, 1);
+  if (startIdx >= 0) _setCustomSelectHighlight(startIdx);
+}
+
+function _openCustomSelect(ctrl) {
+  if (!ctrl || !ctrl.sel || !ctrl.sel.isConnected || ctrl.sel.disabled) return;
+  if (customSelectState.active && customSelectState.active.ctrl === ctrl) {
+    _closeCustomSelect(true);
+    return;
+  }
+  _closeCustomSelect(false);
+
+  const menuId = `pxl-select-menu-${++customSelectState.seq}`;
+  const menu = document.createElement('div');
+  menu.id = menuId;
+  menu.className = 'pxl-select-menu';
+  menu.setAttribute('role', 'listbox');
+  menu.tabIndex = -1;
+  menu.dataset.context = _selectContext(ctrl.sel);
+
+  const ariaLabel = ctrl.trigger.getAttribute('aria-label');
+  const ariaLabelledBy = ctrl.trigger.getAttribute('aria-labelledby');
+  if (ariaLabel) menu.setAttribute('aria-label', ariaLabel);
+  else if (ariaLabelledBy) menu.setAttribute('aria-labelledby', ariaLabelledBy);
+
+  const act = { ctrl, menu, menuId, optionEls: [], highlightIdx: -1 };
+  customSelectState.active = act;
+  _populateCustomSelectMenu(act);
+  document.body.appendChild(menu);
+
+  ctrl.trigger.setAttribute('aria-expanded', 'true');
+  ctrl.trigger.setAttribute('aria-controls', menuId);
+  _placeCustomSelectMenu(ctrl.trigger, menu);
+  if (act.highlightIdx >= 0 && act.optionEls[act.highlightIdx]) {
+    act.optionEls[act.highlightIdx].scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function _wireSelectAccessors(sel, sync) {
+  if (typeof HTMLSelectElement === 'undefined') return;
+  for (const prop of ['value', 'selectedIndex']) {
+    const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, prop);
+    if (!desc || !desc.get || !desc.set) continue;
+    try {
+      Object.defineProperty(sel, prop, {
+        configurable: true,
+        get() { return desc.get.call(this); },
+        set(v) {
+          desc.set.call(this, v);
+          sync();
+        }
+      });
+    } catch (_) { /* ignore non-configurable environments */ }
+  }
+}
+
+function _copySelectAccessibleName(sel, trigger) {
+  let lbl = null;
+  if (sel.id) {
+    const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+      ? CSS.escape(sel.id)
+      : sel.id.replace(/["\\]/g, '\\$&');
+    lbl = document.querySelector(`label[for="${safeId}"]`);
+  }
+  if (!lbl && typeof sel.closest === 'function') {
+    const field = sel.closest('.hud-field');
+    if (field) lbl = field.querySelector('label');
+  }
+  if (lbl) {
+    if (!lbl.id) lbl.id = `pxl-select-lbl-${++customSelectState.seq}`;
+    trigger.setAttribute('aria-labelledby', lbl.id);
+    return;
+  }
+  const aria = sel.getAttribute('aria-label');
+  if (aria) trigger.setAttribute('aria-label', aria);
+}
+
+function _matchTypeAheadOption(sel, char, startIdx) {
+  if (!char || char.length !== 1) return -1;
+  clearTimeout(customSelectState.typeTimer);
+  customSelectState.typeBuf += char.toLowerCase();
+  customSelectState.typeTimer = setTimeout(() => { customSelectState.typeBuf = ''; }, 600);
+  const query = customSelectState.typeBuf;
+  const opts = [...(sel.options || [])];
+  for (let offset = 0; offset < opts.length; offset++) {
+    const i = (startIdx + offset) % opts.length;
+    if (opts[i].disabled) continue;
+    if ((opts[i].textContent || '').trim().toLowerCase().startsWith(query)) return i;
+  }
+  return -1;
+}
+
+function _enhanceSelect(sel) {
+  if (!sel || sel.tagName !== 'SELECT' || !sel.isConnected || !sel.parentNode) return;
+  if (sel.dataset && sel.dataset.pxlSelectEnhanced === '1') return;
+  if (sel.classList.contains('pxl-select-native')) return;
+
+  sel.dataset.pxlSelectEnhanced = '1';
+  const context = _selectContext(sel);
+  const wrap = document.createElement('div');
+  wrap.className = 'pxl-select' + (sel.classList.contains('gallery-sort') ? ' pxl-select--compact' : '');
+  wrap.dataset.context = context;
+
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.className = 'pxl-select-trigger';
+  trigger.setAttribute('role', 'combobox');
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  trigger.setAttribute('aria-expanded', 'false');
+
+  const valSpan = document.createElement('span');
+  valSpan.className = 'pxl-select-value';
+
+  const arrowSpan = document.createElement('span');
+  arrowSpan.className = 'pxl-select-arrow';
+  arrowSpan.setAttribute('aria-hidden', 'true');
+
+  trigger.append(valSpan, arrowSpan);
+  wrap.appendChild(trigger);
+
+  _copySelectAccessibleName(sel, trigger);
+  sel.parentNode.insertBefore(wrap, sel.nextSibling);
+  sel.classList.add('pxl-select-native');
+  sel.tabIndex = -1;
+  sel.setAttribute('aria-hidden', 'true');
+
+  const ctrl = { sel, wrap, trigger, valSpan, context, sync: null };
+  const sync = () => {
+    if (!sel.isConnected) {
+      if (customSelectState.active && customSelectState.active.ctrl === ctrl) _closeCustomSelect(false);
+      return;
+    }
+    const nextCtx = _selectContext(sel);
+    if (nextCtx !== ctrl.context) {
+      ctrl.context = nextCtx;
+      wrap.dataset.context = nextCtx;
+    }
+    const idx = sel.selectedIndex;
+    const opt = sel.options && idx >= 0 ? sel.options[idx] : sel.options && sel.options[0];
+    valSpan.textContent = opt ? opt.textContent : '';
+    trigger.disabled = Boolean(sel.disabled);
+    if (customSelectState.active && customSelectState.active.ctrl === ctrl) {
+      _populateCustomSelectMenu(customSelectState.active);
+      _placeCustomSelectMenu(trigger, customSelectState.active.menu);
+    }
+  };
+  ctrl.sync = sync;
+
+  _wireSelectAccessors(sel, sync);
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(sync).observe(sel, { childList: true, subtree: true, attributes: true, characterData: true });
+  }
+  sel.addEventListener('change', sync);
+  sel.addEventListener('focus', () => { if (trigger.isConnected) trigger.focus(); });
+
+  trigger.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    _openCustomSelect(ctrl);
+  });
+
+  trigger.addEventListener('keydown', (e) => {
+    const isOpen = Boolean(customSelectState.active && customSelectState.active.ctrl === ctrl);
+    if (isOpen) return; // handled by capture keydown while menu is open
+    const k = e.key || '';
+    if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Enter' || k === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      _openCustomSelect(ctrl);
+    } else if (!e.ctrlKey && !e.metaKey && !e.altKey && k.length === 1) {
+      const start = Math.max(0, sel.selectedIndex + 1);
+      const hit = _matchTypeAheadOption(sel, k, start);
+      if (hit >= 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        _commitCustomSelectIndex(ctrl, hit);
+      }
+    }
+  });
+
+  sync();
+}
+
+function _handleOpenSelectKeyDown(e) {
+  const act = customSelectState.active;
+  if (!act) return;
+  const k = e.key || '';
+  const sel = act.ctrl.sel;
+  if (!sel || !sel.isConnected) {
+    _closeCustomSelect(false);
+    return;
+  }
+  if (k === 'Escape' || e.code === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    _closeCustomSelect(true);
+    return;
+  }
+  if (k === 'Tab') {
+    _closeCustomSelect(false);
+    return;
+  }
+  if (k === 'ArrowDown') {
+    e.preventDefault();
+    e.stopPropagation();
+    const next = _findEnabledOptionIndex(sel, act.highlightIdx + 1, 1);
+    if (next >= 0) _setCustomSelectHighlight(next);
+    return;
+  }
+  if (k === 'ArrowUp') {
+    e.preventDefault();
+    e.stopPropagation();
+    const prev = _findEnabledOptionIndex(sel, act.highlightIdx - 1, -1);
+    if (prev >= 0) _setCustomSelectHighlight(prev);
+    return;
+  }
+  if (k === 'Home') {
+    e.preventDefault();
+    e.stopPropagation();
+    const first = _findEnabledOptionIndex(sel, 0, 1);
+    if (first >= 0) _setCustomSelectHighlight(first);
+    return;
+  }
+  if (k === 'End') {
+    e.preventDefault();
+    e.stopPropagation();
+    const last = _findEnabledOptionIndex(sel, (sel.options ? sel.options.length : 1) - 1, -1);
+    if (last >= 0) _setCustomSelectHighlight(last);
+    return;
+  }
+  if (k === 'Enter' || k === ' ') {
+    e.preventDefault();
+    e.stopPropagation();
+    if (act.highlightIdx >= 0) _commitCustomSelectIndex(act.ctrl, act.highlightIdx);
+    _closeCustomSelect(true);
+    return;
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && k.length === 1) {
+    const hit = _matchTypeAheadOption(sel, k, Math.max(0, act.highlightIdx + 1));
+    if (hit >= 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      _setCustomSelectHighlight(hit);
+    }
+  }
+}
+
+function _setupCustomSelects() {
+  if (customSelectState.initialized) return;
+  if (typeof document === 'undefined' || !document.body || typeof document.querySelectorAll !== 'function') return;
+  customSelectState.initialized = true;
+
+  document.querySelectorAll('select').forEach(_enhanceSelect);
+
+  if (typeof MutationObserver === 'function') {
+    customSelectState.observer = new MutationObserver((mutations) => {
+      if (customSelectState.active && !customSelectState.active.ctrl.sel.isConnected) {
+        _closeCustomSelect(false);
+      }
+      for (const m of mutations) {
+        for (const node of m.addedNodes || []) {
+          if (!node || node.nodeType !== 1) continue;
+          if (node.tagName === 'SELECT') _enhanceSelect(node);
+          else if (typeof node.querySelectorAll === 'function') {
+            node.querySelectorAll('select').forEach(_enhanceSelect);
+          }
+        }
+      }
+    });
+    customSelectState.observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  document.addEventListener('pointerdown', (e) => {
+    const act = customSelectState.active;
+    if (!act) return;
+    const t = e.target;
+    if (act.menu.contains(t) || act.ctrl.trigger.contains(t)) return;
+    _closeCustomSelect(false);
+  }, true);
+
+  window.addEventListener('keydown', _handleOpenSelectKeyDown, true);
+  window.addEventListener('resize', () => _closeCustomSelect(false));
+  window.addEventListener('scroll', (e) => {
+    const act = customSelectState.active;
+    if (!act) return;
+    if (e.target === act.menu || (e.target && act.menu.contains(e.target))) return;
+    if (!act.ctrl.trigger.isConnected) {
+      _closeCustomSelect(false);
+      return;
+    }
+    const r = act.ctrl.trigger.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0 || r.bottom < 0 || r.top > window.innerHeight) {
+      _closeCustomSelect(false);
+      return;
+    }
+    _placeCustomSelectMenu(act.ctrl.trigger, act.menu);
+  }, true);
 }
 
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---

@@ -473,7 +473,7 @@
      *   Space -> Play/Pause | 1-5 / P -> Brushes | G / 6 -> Gallery | H -> Heatmap | R -> Reset | Esc -> Close modals.
      */
     handleKeyDown(e) {
-      if (!e) return;
+      if (!e || e.defaultPrevented) return;
       const key = e.key || '';
       const code = e.code || '';
 
@@ -490,7 +490,9 @@
       const t = e.target;
       if (t) {
         const tag = String(t.tagName || '').toUpperCase();
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable) {
+        const role = typeof t.getAttribute === 'function' ? t.getAttribute('role') : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || t.isContentEditable ||
+            role === 'combobox' || role === 'listbox' || role === 'option') {
           return;
         }
       }
