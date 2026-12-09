@@ -37,8 +37,8 @@
 | `05:00 – 05:55` | `0:55` | **Acto II ·** 🎤 *Público elige:* Giro solar `[4]` o Poda `[5]` | **Farid** | Maestría técnica · Story Telling |
 | `05:55 – 07:00` | `1:05` | **Acto II ·** Auxinas en el Inspector, climas y ciclo diurno | **Ariadna** | Maestría técnica · Impacto visual |
 | `07:00 – 07:45` | `0:45` | **Acto III ·** 🎤 *Predicción público:* *Arrecife* y *Cueva Árida* | **Farid** | Maestría técnica (Escena 2) · Visual |
-| `07:45 – 08:35` | `0:50` | **Acto III ·** Cómo sostenemos 60 FPS (render incremental) | **Nicolas** | Reto técnico (optimización gráfica) |
-| `08:35 – 09:40` | `1:05` | **Acto III ·** Escalabilidad a 50 plantas y 1 barrido de luz | **Ángel** | Reto técnico (optimización física) |
+| `07:45 – 08:35` | `0:50` | **Acto III ·** Paisajes por capas como en *Stardew Valley* (`60 FPS`) | **Nicolas** | Reto técnico (optimización gráfica) |
+| `08:35 – 09:40` | `1:05` | **Acto III ·** Ciclo de vida estacional y escala con fauna | **Ángel** | Reto técnico (ciclo vital y rendimiento) |
 | `09:40 – 10:50` | `1:10` | **Acto IV ·** Reto Ecológico en vivo + Editor de Gramática | **Ariadna** | Maestría técnica (Escena 3) · Impacto visual |
 | `10:50 – 12:15` | `1:25` | **Acto IV ·** 🎤 *Público sugiere rasgo:* IA segura y determinismo | **Ángel** | Maestría técnica (Escena 3) · Reto |
 | `12:15 – 13:10` | `0:55` | **Acto IV ·** 🎤 *Público participa:* Galería `[G]` prioritaria y comparativa | **Nicolas** | Aplicabilidad · Impacto visual · Story Telling |
@@ -140,20 +140,20 @@
 
 ---
 
-#### `[07:45 – 08:35]` · Nicolas (Cómo Logramos 60 FPS Visualmente)
-- **Acción de Farid en pantalla:** Mantiene la escena corriendo fluida (puede activar brevemente clima `Tormenta de arena` o `Vendaval` para que se aprecie el movimiento).
+#### `[07:45 – 08:35]` · Nicolas (Paisajes Vivos como en *Stardew Valley* a 60 FPS)
+- **Acción de Farid en pantalla:** Mantiene la escena corriendo fluida (puede activar brevemente clima `Tormenta de arena` o `Vendaval` para que se aprecie el movimiento del viento y la fauna).
 - **Guión hablado:**
-  > "Renderizar cientos de ramas, partículas, fauna y texturas cuadro por cuadro colapsaría el navegador. Nuestro reto visual fue sostener **60 cuadros por segundo** con una estrategia de **dibujo incremental por capas**.
-  > Las plantas no se redibujan desde cero cada frame: mantenemos una capa cacheada a la que solo agregamos los segmentos recién nacidos. Encima componemos el vaivén del viento por bandas horizontales y sprites diminutos de fauna sobre la misma grilla `PX = 2`, manteniendo un terreno determinista cacheado sin recalcular ruido."
-- **Cue / Puente:** *"Y del lado de la simulación física, esa misma disciplina nos permite escalar sin caídas."*
+  > "Si alguna vez jugaron *Stardew Valley* o *Terraria*, saben que un paisaje 2D se siente vivo porque todo se mueve al mismo tiempo: el fondo, las plantas, el clima y los animales. Pero si el juego dibujara cada hoja y cada piedra desde cero sesenta veces por segundo, el computador se congelaría.
+  > Nosotros usamos exactamente el mismo truco práctico de esos videojuegos: **separamos el mundo en capas**. El paisaje lejano y el suelo quedan guardados como un lienzo fijo; sobre las plantas solo dibujamos las ramitas nuevas cuando crecen, y encima aplicamos un suave vaivén de viento y sprites ligeros de fauna. Así sostenemos **60 cuadros por segundo** en cualquier navegador."
+- **Cue / Puente:** *"Y mientras esas capas mantienen todo fluido, por dentro las plantas viven su propio calendario."*
 
 ---
 
-#### `[08:35 – 09:40]` · Ángel (Escalabilidad a 50 Plantas y 1 Barrido de Luz)
-- **Acción de Farid en pantalla:** Planta un par de semillas extra con **`1`** o realiza una poda rápida con **`5`** para mostrar fluidez inmediata sin tirones.
+#### `[08:35 – 09:40]` · Ángel (Ciclo de Vida Estacional y Rendimiento con 13 Especies de Fauna)
+- **Acción de Farid en pantalla:** Planta un par de semillas extra con **`1`** o realiza una poda rápida con **`5`** para mostrar fluidez inmediata sin tirones (y si hay hojas cayendo en bosque o cactus floreciendo, se ven en vivo).
 - **Guión hablado:**
-  > "Acotamos el mundo a un máximo seguro de **50 plantas y 1,500 módulos por individuo**. Al sumar **13 especies de fauna** —peces, medusas, murciélagos, cangrejos o insectos que buscan hojas, flores o refugios según el clima y la hora—, el peligro era multiplicar el costo por cuadro buscando objetivos en toda la escena.
-  > Para evitar cuellos de botella, toda la fauna opera en modo **solo-lectura** sin tocar la física, con límites estrictos por especie, y refrescando sus objetivos y población por intervalos (cada medio segundo) en lugar de cada frame. A eso sumamos difusión de nutrientes en **doble buffer**, **un único barrido de luz por ciclo** y poda topológica en una sola pasada."
+  > "El ciclo de vida de nuestras plantas funciona muy parecido a las **temporadas del hemisferio norte**: tienen su **primavera y verano** cuando brotan y captan luz; luego llega su **otoño**, donde las hojas envejecen en cuatro etapas, cambian de tono y caen devolviendo nutrientes al suelo; y entran en **invierno o reposo** si les falta luz o energía, esperando mejores condiciones para volver a brotar.
+  > Sostener eso junto a **50 plantas y 13 especies de fauna** —peces, medusas, murciélagos, cangrejos e insectos— sin tirones se logra con reglas prácticas: la fauna solo observa el mundo sin frenar la física, actualiza sus objetivos cada medio segundo en lugar de cada cuadro, y toda la escena comparte un único cálculo de luz por ciclo."
 - **Cue / Puente:** *"Hasta aquí vimos especies diseñadas por nosotros. ¿Qué pasa si el usuario quiere crear su propia biología desde cero?"*
 
 ---
