@@ -160,6 +160,30 @@
       coralChance: 0.3
     },
 
+    angelfish: {
+      biome: 'CORAL_REEF',
+      schedule: 'any',
+      behaviour: 'swim',
+      palettes: [
+        { O: '#0c1a4a', B: '#1d4ed8', S: '#fde047', Y: '#facc15', F: '#fbbf24', E: '#0b0b0b' }, // emperor
+        { O: '#0c4a6e', B: '#0ea5e9', S: '#fef08a', Y: '#f59e0b', F: '#fbbf24', E: '#0b0b0b' }  // queen
+      ],
+      // big, tall-bodied, fins swept back, fan tail (16x13); facing right
+      frames: [
+        ['......OO........', '.....OYYO.......', '....OYYYYO......', 'O...OBBSBBBOO...',
+          'FO.OBSBSBSBBBO..', 'FFOBSBSBSBSBBBO.', 'FFOBSBSBSBSBEBBO', 'FFOBSBSBSBSBBBO.',
+          'FO.OBSBSBSBBBO..', 'O...OBBSBBBOO...', '....OYYYYO......', '.....OYYO.......', '......OO........'],
+        ['......OO........', '.....OYYO.......', '....OYYYYO......', '....OBBSBBBOO...',
+          'O..OBSBSBSBBBO..', 'FO.BSBSBSBSBBBO.', 'FFOBSBSBSBSBEBBO', 'FO.BSBSBSBSBBBO.',
+          'O..OBSBSBSBBBO..', '....OBBSBBBOO...', '....OYYYYO......', '.....OYYO.......', '......OO........']
+      ],
+      faceVelocity: true,
+      schools: 1, school: [1, 2],   // alone or a pair
+      gap: [34, 44], spread: 22,    // wider spacing for the big bodies
+      speed: 22, tailS: 0.24,       // slow and stately
+      coralChance: 0.75             // lingers around the corals
+    },
+
     beetle: {
       biome: 'ARID_CAVE',
       schedule: 'any',
@@ -622,8 +646,8 @@
       for (let i = 1; i < size; i++) {
         this.creatures.push(make({
           leader,
-          offX: 14 + i * rand(10, 16),
-          offY: rand(-16, 16),
+          offX: 14 + i * rand(...(sp.gap || [10, 16])),
+          offY: rand(-(sp.spread || 16), sp.spread || 16),
           x: x0 - (fromLeft || inside ? 1 : -1) * i * 16,
           y: y0 + rand(-10, 10)
         }));

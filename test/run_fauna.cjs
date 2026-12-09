@@ -24,6 +24,7 @@ function check(cond, msg) {
 
 const w = createWorld(['src/config.js', 'src/ui/FaunaSystem.js']);
 const { FaunaSystem, CONFIG } = w;
+const SPECIES_OF = (id) => FaunaSystem.SPECIES[id];
 const SURFACE_Y = 480;
 
 function leafPlant(xs, y = 300) {
@@ -125,7 +126,7 @@ console.log('\n[F5] Coral reef & biome switch');
   run(f, world(), 8);
   check(f.creatures.length > 0, 'forest has fauna before the switch');
   run(f, world({ biomeId: CONFIG.BIOMES.CORAL_REEF, plants: [] }), 8);
-  check(f.creatures.every((c) => ['crab', 'clownfish', 'bluetang'].includes(c.id)), 'switching to the reef clears the forest fauna');
+  check(f.creatures.every((c) => c.sp.biome === 'CORAL_REEF'), 'switching to the reef clears the forest fauna');
 }
 
 console.log('\n[F6] scareAt');
@@ -224,9 +225,15 @@ console.log('\n[F10] Coral reef fish');
   run(f, reef, 3);
   const fish = () => f.creatures.filter((c) => c.sp.behaviour === 'swim');
   const leaders = fish().filter((c) => !c.leader);
-  check(leaders.filter((c) => c.id === 'clownfish').length === 2 && leaders.filter((c) => c.id === 'bluetang').length === 1,
-    `2 clownfish schools and 1 blue tang school (${leaders.map((c) => c.id).join(', ')})`);
-  check(fish().length >= 7 && fish().length <= 11, `school sizes add up (${fish().length} fish)`);
+  check(leaders.filter((c) => c.id === 'clownfish').length === 2 && leaders.filter((c) => c.id === 'bluetang').length === 1 &&
+    leaders.filter((c) => c.id === 'angelfish').length === 1,
+    `2 clownfish schools, 1 blue tang school and 1 angelfish (${leaders.map((c) => c.id).join(', ')})`);
+  check(fish().length >= 8 && fish().length <= 13, `school sizes add up (${fish().length} fish)`);
+  const A = SPECIES_OF('angelfish');
+  const C = SPECIES_OF('clownfish');
+  const area = (sp) => sp.frames[0].length * sp.frames[0][0].length;
+  check(area(A) >= 3 * area(C) && A.speed < C.speed, `the angelfish is bigger (${A.frames[0][0].length}x${A.frames[0].length}) and slower`);
+  check(fish().filter((c) => c.id === 'angelfish').length <= 2, 'angelfish swim alone or in pairs');
   const x0 = fish().map((c) => c.x);
   let inBand = true;
   let tight = true;
