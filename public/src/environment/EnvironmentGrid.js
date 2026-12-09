@@ -30,6 +30,196 @@
 (function (global) {
   'use strict';
 
+  // --- Pixel-art sky bodies (forest sun / moon), precomputed once --------
+  const SKY_PX = 2;                 // same virtual pixel as plants and fauna
+  const SUN_R = 12;                 // disc radius in virtual pixels (48 px wide)
+  // Lowest sun centre above the ground: far hills (92 px) + disc and rays (46 px).
+  const SUN_LOW_ABOVE_GROUND = 150;
+
+  function ringCells(r0, r1) {
+    const out = [];
+    for (let y = -r1; y <= r1; y++) {
+      for (let x = -r1; x <= r1; x++) {
+        const d = Math.sqrt(x * x + y * y);
+        if (d > r0 && d <= r1) out.push([x, y]);
+      }
+    }
+    return out;
+  }
+
+  /** Shaded disc split by tone: light from the top-left. */
+  const SUN_DISC = (() => {
+    const out = { hi: [], mid: [], shade: [], rim: [] };
+    const r = SUN_R;
+    for (let y = -r; y <= r; y++) {
+      for (let x = -r; x <= r; x++) {
+        const d2 = x * x + y * y;
+        if (d2 > r * r + r * 0.6) continue;
+        const d = Math.sqrt(d2);
+        const diag = (x + y) / (r * 1.4);
+        if (d > r - 1.2) out.rim.push([x, y]);
+        else if (diag < -0.45 && d < r * 0.8) out.hi.push([x, y]);
+        else if (diag > 0.55) out.shade.push([x, y]);
+        else out.mid.push([x, y]);
+      }
+    }
+    return out;
+  })();
+  const SUN_HALO_1 = ringCells(SUN_R + 0.3, SUN_R + 1.3);
+  const SUN_HALO_2 = ringCells(SUN_R + 1.3, SUN_R + 2.3);
+
+  /** Crescent moon (r = 11) with a soft dithered glow around the lit part only. */
+  const MOON = (() => {
+    const r = 11;
+    const lit = new Set();
+    for (let y = -r; y <= r; y++) {
+      for (let x = -r; x <= r; x++) {
+        if (x * x + y * y > r * r + r * 0.6) continue;
+        if ((x - 6) * (x - 6) + (y - 3) * (y - 3) < (r - 1) * (r - 1)) continue; // crescent cut
+        lit.add(`${x},${y}`);
+      }
+    }
+    const has = (x, y) => lit.has(`${x},${y}`);
+    const out = { lit: [], edge: [], glow: [], craters: [[-6, -3], [-5, 4], [-8, 1]] };
+    const glow = new Set();
+    for (const key of lit) {
+      const [x, y] = key.split(',').map(Number);
+      const border = !has(x + 1, y) || !has(x - 1, y) || !has(x, y + 1) || !has(x, y - 1);
+      (border && x > -r + 2 ? out.edge : out.lit).push([x, y]);
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const gx = x + dx;
+          const gy = y + dy;
+          if (dx * dx + dy * dy <= 9 && !has(gx, gy) && (gx + gy) % 2 === 0) glow.add(`${gx},${gy}`);
+        }
+      }
+    }
+    out.glow = [...glow].map((k) => k.split(',').map(Number));
+    return out;
+  })();
+
+  // --- Pixel-art ground (forest soil + grass, reef seabed, cave sand) -------
+  // The textured ground is painted once per (biome, weather) into its own
+  // canvas and blitted into the terrain cache; grass blades, flowers and
+  // seagrass sway per frame on top of it.
+  const GROUND_LIP_PX = 6;          // texture starts this far above the surface (grass bumps)
+  const GRASS_SETS = {
+    normal: { light: [110, 231, 160], mid: [52, 179, 98], dark: [26, 127, 66], outline: [20, 83, 45] },
+    rain: { light: [86, 214, 140], mid: [34, 150, 80], dark: [20, 105, 55], outline: [15, 70, 38] },
+    drought: { light: [222, 214, 128], mid: [184, 168, 80], dark: [138, 122, 52], outline: [96, 82, 34] }
+  };
+  const FOREST_SOIL = {
+    normal: { soil: [[134, 72, 31], [118, 62, 27], [98, 50, 21]], speck: [168, 104, 48] },
+    rain: { soil: [[112, 58, 26], [96, 49, 22], [78, 39, 17]], speck: [140, 84, 40] },
+    drought: { soil: [[156, 104, 60], [138, 90, 50], [118, 76, 42]], speck: [190, 140, 86] }
+  };
+  const GROUND_STYLE = {
+    FOREST: (weather) => {
+      const w = FOREST_SOIL[weather] ? weather : 'normal';
+      return {
+        soil: FOREST_SOIL[w].soil, speck: FOREST_SOIL[w].speck,
+        stone: [[128, 120, 112], [176, 170, 160], [84, 78, 72]], root: [72, 40, 18],
+        grass: GRASS_SETS[w], flowers: w !== 'drought', mushrooms: w !== 'drought',
+        blades: w === 'drought' ? { density: 0.45, maxH: 4 } : { density: w === 'rain' ? 0.8 : 0.7, maxH: 7 }
+      };
+    },
+    CORAL_REEF: () => ({
+      soil: [[253, 230, 138], [240, 210, 120], [222, 186, 98]], speck: [255, 251, 235],
+      stone: [[148, 163, 184], [203, 213, 225], [100, 116, 139]], root: null,
+      top: [255, 241, 178], ripple: true, seagrass: true, seabed: true
+    }),
+    ARID_CAVE: () => ({
+      soil: [[230, 176, 38], [206, 146, 22], [174, 112, 10]], speck: [254, 240, 138],
+      stone: [[156, 124, 92], [200, 170, 130], [110, 84, 60]], root: null,
+      top: [244, 200, 70], strata: true
+    })
+  };
+  const FLOWER_KINDS = [
+    { petal: [250, 250, 250], center: [250, 204, 21] },   // daisy
+    { petal: [196, 181, 253], center: [250, 204, 21] },   // violet
+    { petal: [253, 224, 71], center: [234, 88, 12] }      // buttercup
+  ];
+
+  // --- Boulder styles (reef / cave) and cave vault size -------------------
+  const REEF_BOULDER_STYLE = {
+    // blue-grey basalt / warmer limestone: [highlight, light, mid, shade, deep, outline]
+    tones: [
+      [[186, 198, 214], [150, 166, 186], [120, 137, 160], [94, 109, 133], [72, 85, 108], [38, 46, 64]],
+      [[196, 190, 178], [160, 156, 146], [128, 126, 120], [100, 98, 96], [78, 76, 78], [42, 42, 50]]
+    ],
+    cap: [[94, 186, 140], [56, 150, 112], [32, 112, 86]],          // algae
+    life: [[244, 114, 182], [192, 132, 252], [251, 146, 60]],       // coralline / anemones
+    barnacle: [226, 232, 240],
+    anemones: false,
+    pebbles: null
+  };
+  const CAVE_BOULDER_STYLE = {
+    // pale limestone / warm sandstone
+    tones: [
+      [[238, 230, 216], [214, 204, 188], [188, 176, 158], [158, 144, 126], [126, 112, 96], [70, 58, 48]],
+      [[242, 210, 166], [222, 184, 134], [196, 156, 110], [166, 126, 88], [134, 98, 66], [74, 52, 36]]
+    ],
+    cap: [[240, 206, 140], [224, 186, 112], [206, 162, 90]],       // wind-blown sand dust
+    life: [[230, 138, 58], [158, 166, 84]],                         // orange and olive lichen
+    barnacle: null,
+    anemones: false,
+    pebbles: [[176, 150, 120], [120, 96, 72]]
+  };
+  const CAVE_VAULT_H = 180;
+  const CAVE_ROCK = [[150, 116, 86], [128, 98, 72], [110, 84, 62], [92, 70, 52], [74, 56, 42]];
+  const CAVE_ROCK_OUTLINE = [52, 38, 28];         // ceiling shoulders (<= 96 px) + stalactites
+  // Far cave scenery: hazier (lighter) than the foreground rock so it reads as depth.
+  const CAVE_FAR_WALL = [[219, 177, 124], [209, 166, 115], [197, 155, 106], [185, 143, 97]];
+  const CAVE_FAR_LEDGE = [231, 195, 141];
+  const CAVE_COLUMN = [[198, 156, 111], [182, 141, 100], [165, 126, 90], [147, 111, 79]];
+  const CAVE_MITE = [[200, 158, 110], [182, 141, 98], [162, 123, 86]];
+  const CAVE_ROOT = [[96, 70, 45], [76, 55, 36], [138, 108, 74]];   // strand, knot, tip
+  const CAVE_ROOT_LEAF = [[110, 152, 68], [80, 120, 52]];
+  const CAVE_SAND_GRAIN = [[228, 180, 98], [198, 148, 70], [170, 124, 56]];
+  // Far reef scenery: hazy blue-teal ridge behind darker mid-ground shelves and muted coral silhouettes.
+  const REEF_FAR_RIDGE = [[30, 136, 166], [23, 116, 146], [17, 96, 124], [13, 78, 104]];
+  const REEF_FAR_CREST = [72, 180, 208];
+  const REEF_MID_WALL = [[19, 98, 126], [14, 80, 106], [10, 64, 88], [8, 50, 72]];
+  const REEF_MID_LEDGE = [52, 154, 184];
+  const REEF_CORAL_SIL = [
+    [[118, 116, 148], [84, 88, 122], [58, 66, 98]],   // muted rose-violet
+    [[62, 148, 148], [40, 116, 122], [26, 88, 98]],   // muted seafoam-teal
+    [[132, 104, 138], [96, 76, 112], [68, 56, 88]],   // muted plum-coral
+    [[116, 138, 118], [82, 108, 96], [56, 82, 78]]    // muted olive-aqua
+  ];
+  const REEF_SEABED_SHELL = [[255, 248, 232], [222, 202, 168]];
+  const REEF_SEABED_RUBBLE = [[228, 138, 156], [226, 166, 96]];
+  const REEF_SEABED_STAR = [[235, 114, 88], [253, 186, 148]];
+  const REEF_KELP = [[19, 108, 86], [29, 142, 108], [72, 188, 138]]; // base, mid, frond/tip
+  // Far forest horizon: weather-aware atmospheric hills & pixel-art treeline.
+  const FOREST_HORIZON_STYLE = {
+    normal: {
+      far: [[164, 212, 206], [148, 200, 194], [134, 186, 182]], farHi: [192, 232, 224],
+      near: [[122, 186, 166], [108, 172, 152], [94, 156, 138]], nearHi: [148, 208, 186],
+      pine: [[96, 162, 140], [78, 142, 120], [62, 120, 102]],
+      oak: [[106, 174, 136], [84, 150, 114], [64, 124, 94]],
+      trunk: [86, 62, 46], mist: [220, 244, 234]
+    },
+    rain: {
+      far: [[136, 174, 188], [120, 158, 174], [106, 144, 160]], farHi: [158, 194, 208],
+      near: [[96, 146, 146], [82, 130, 132], [68, 114, 118]], nearHi: [118, 166, 166],
+      pine: [[74, 128, 118], [58, 108, 100], [46, 90, 84]],
+      oak: [[82, 138, 114], [64, 116, 96], [48, 96, 78]],
+      trunk: [68, 50, 40], mist: [190, 216, 226]
+    },
+    drought: {
+      far: [[196, 204, 174], [180, 190, 158], [164, 174, 144]], farHi: [222, 226, 194],
+      near: [[162, 178, 132], [146, 162, 118], [130, 146, 104]], nearHi: [186, 200, 150],
+      pine: [[134, 154, 102], [114, 134, 86], [94, 114, 72]],
+      oak: [[150, 164, 98], [126, 142, 82], [104, 118, 68]],
+      trunk: [106, 76, 52], mist: [238, 232, 196]
+    }
+  };
+  const FOREST_MUSHROOM = [
+    { cap: [220, 68, 68], spot: [254, 243, 199], stem: [245, 234, 208] },
+    { cap: [234, 148, 38], spot: [254, 240, 138], stem: [245, 234, 208] }
+  ];
+
   class EnvironmentGrid {
     constructor() {
       this.cols = CONFIG.GRID_COLS;   // 96
@@ -294,9 +484,11 @@
 
     /** Sets the active atmospheric weather profile ('normal' | 'rain' | 'drought' | 'marine'). */
     setWeatherProfile(profile) {
-      this.weatherProfile = profile === 'rain' || profile === 'drought' || profile === 'marine'
+      const next = profile === 'rain' || profile === 'drought' || profile === 'marine'
         ? profile
         : 'normal';
+      if (next !== this.weatherProfile) this._dirtyTerrain = true; // grass / soil colours change
+      this.weatherProfile = next;
     }
 
     getWeatherProfile() {
@@ -1078,6 +1270,7 @@
           if (lastFill !== col) { lastFill = col; ctx.fillStyle = col; }
         },
         fillRect(x, y, w, h) { ctx.fillRect(x, y, w, h); },
+        blit(img, x, y) { ctx.drawImage(img, x, y); },
         rect(x, y, w, h, tl = 0, tr = tl, br = tl, bl = tl) {
           if (tl === 0 && tr === 0 && br === 0 && bl === 0) {
             ctx.fillRect(x, y, w, h);
@@ -1244,10 +1437,17 @@
         : this._p5Backend();
       const surfaceY = this._surfaceRow() * this.cell;
       if (this.biomeId === B.FOREST) {
+        this._drawSkyBodies(overlayB);
         this._drawClouds(overlayB);
+        this._drawForestLife(surfaceY, overlayB);
       } else if (this.biomeId === B.CORAL_REEF) {
+        this._drawReefLife(surfaceY, overlayB);
         this._drawCurrentStreaks(surfaceY, overlayB);
+      } else if (this.biomeId === B.ARID_CAVE) {
+        this._drawCaveDrips(overlayB);
+        this._drawCaveLife(overlayB);
       }
+      this._drawGroundFlora(overlayB);
       this._drawWeatherOverlay(surfaceY, overlayB);
     }
 
@@ -1342,9 +1542,10 @@
       // without enabling the Heatmap (deterministic, flicker-free, cheap).
       this._drawAmbientShadows(b);
       this._drawFertilizerPockets(b);
-      this._drawSurfaceLine(b);
-      if (this.biomeId === B.FOREST) {
-        this._drawGrassTufts(this._surfaceRow() * this.cell, b);
+      if (!this._groundBlitted) {
+        // Plain fallback only: the textured ground has its own edge and swaying grass.
+        this._drawSurfaceLine(b);
+        if (this.biomeId === B.FOREST) this._drawGrassTufts(this._surfaceRow() * this.cell, b);
       }
     }
 
@@ -1379,6 +1580,12 @@
       }
       if (this.biomeId === B.ARID_CAVE) {
         stepped([255, 251, 235], [254, 243, 199]);
+        // Pixel-art rock walls matching the ceiling texture (flat quads as fallback).
+        const walls = b && typeof b.blit === 'function' ? this._caveWallTexture(E) : null;
+        if (walls) {
+          b.blit(walls, 0, -walls.height);
+          return;
+        }
         // Rock walls rising from the vault shoulders, funnelling the skylight.
         const spread = E * 0.35;
         b.noStroke();
@@ -1651,30 +1858,27 @@
       // Soft atmospheric sky gradient: sky blue -> pale cyan -> warm mist horizon.
       this._drawGradientBands(0, surfaceY, [147, 213, 253], [198, 236, 255], [222, 247, 232], 18, b);
 
-      // Soft sun disc tracking `-lightDirX` near the upper sky.
-      const sunX = CONFIG.CANVAS_WIDTH * 0.5 - this.lightDirX * 320;
-      const sunY = 68 - (this.skyExtra || 0) * 0.55; // rises into the sky band
-      b.noStroke();
-      b.fill(254, 249, 195, 130);
-      b.circle(sunX, sunY, 92);
-      b.fill(253, 224, 71, 150);
-      b.circle(sunX, sunY, 54);
+      // The sun, moon and stars are drawn per frame (_drawSkyBodies) so the
+      // rays can turn and the stars twinkle.
 
       this._drawForestHorizon(surfaceY, b);
       this._drawSunBeams(surfaceY, 28, b);
 
-      // Rich turf band + layered forest loam below y = 480.
-      b.noStroke();
-      b.fill(34, 166, 92);
-      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 12);
-      b.stroke(26, 26, 26, 255, 2);
-      b.line(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, surfaceY + 12);
-      b.noStroke();
-      b.fill(124, 65, 26);
-      b.fillRect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, 34);
-      b.fill(102, 52, 20);
-      b.fillRect(0, surfaceY + 46, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 46);
-      this._drawSoilDetail(b);
+      // Pixel-art grass cap + textured loam (cached texture); plain bands headless.
+      if (!this._blitGround(surfaceY, b)) {
+        // Rich turf band + layered forest loam below y = 480.
+        b.noStroke();
+        b.fill(34, 166, 92);
+        b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 12);
+        b.stroke(26, 26, 26, 255, 2);
+        b.line(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, surfaceY + 12);
+        b.noStroke();
+        b.fill(124, 65, 26);
+        b.fillRect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, 34);
+        b.fill(102, 52, 20);
+        b.fillRect(0, surfaceY + 46, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 46);
+        this._drawSoilDetail(b);
+      }
     }
 
     /**
@@ -1686,7 +1890,125 @@
       return CONFIG.CANVAS_WIDTH / 960;
     }
 
+    _forestBackdropTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const weather = FOREST_HORIZON_STYLE[this.weatherProfile] ? this.weatherProfile : 'normal';
+      const key = `${CONFIG.CANVAS_WIDTH}|${surfaceY}|${weather}`;
+      if (this._forestFarTex && this._forestFarTexKey === key) return this._forestFarTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = surfaceY;
+      this._paintForestBackdrop(ctx, canvas.width, surfaceY, FOREST_HORIZON_STYLE[weather]);
+      this._forestFarTex = canvas;
+      this._forestFarTexKey = key;
+      return canvas;
+    }
+
+    _paintForestBackdrop(ctx, widthPx, surfaceY, pal) {
+      const P = SKY_PX;
+      const W = widthPx;
+      const GW = Math.floor(W / P);
+      const GH = Math.floor(surfaceY / P);
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+
+      // 1. Far misty rolling mountain ridge.
+      const farTop = new Int16Array(GW);
+      for (let gx = 0; gx < GW; gx++) {
+        const u = gx / GW;
+        const h = 70 + 24 * Math.sin(u * Math.PI * 3.1 + 0.4) + 14 * Math.sin(u * Math.PI * 7.2 + 1.3) +
+          (hash(gx >> 2, 1, 601) - 0.5) * 4;
+        const gy0 = Math.max(2, GH - Math.round(h / P));
+        farTop[gx] = gy0;
+        for (let gy = gy0; gy < GH; gy++) {
+          const depth = gy - gy0;
+          let c;
+          if (depth === 0) c = pal.farHi;
+          else if (depth < 7) c = pal.far[0];
+          else if (depth < 16) c = pal.far[1];
+          else c = pal.far[2];
+          if (depth > 3 && hash(gx >> 1, gy >> 1, 604) > 0.88) c = pal.far[0];
+          set(gx, gy, c);
+        }
+      }
+
+      // 2. Mid-ground rolling forested hills with dithered foliage texture.
+      for (let gx = 0; gx < GW; gx++) {
+        const u = gx / GW;
+        const h = 42 + 16 * Math.sin(u * Math.PI * 4.5 + 2.1) + 9 * Math.cos(u * Math.PI * 9.0) +
+          (hash(gx >> 1, 2, 602) > 0.65 ? 2 : 0);
+        const gy0 = Math.max(2, GH - Math.round(h / P));
+        for (let gy = gy0; gy < GH; gy++) {
+          const depth = gy - gy0;
+          let c;
+          if (depth === 0) c = pal.nearHi;
+          else if (depth < 5) c = pal.near[0];
+          else if (depth < 12) c = pal.near[1];
+          else c = pal.near[2];
+          if (depth > 2 && hash(gx >> 1, gy >> 1, 603) > 0.86) c = pal.near[0];
+          set(gx, gy, c);
+        }
+      }
+
+      // 3. Distant pixel-art treeline (conifers + broadleaf oaks) along horizon.
+      const drawPine = (cx, hV) => {
+        const trunkH = Math.max(2, Math.floor(hV * 0.25));
+        for (let d = 0; d < trunkH; d++) set(cx, GH - 1 - d, pal.trunk);
+        const topGy = GH - 1 - hV;
+        const bodyH = hV - trunkH + 2;
+        for (let d = 0; d < bodyH; d++) {
+          const tier = (d % 4 === 0 && d > 1) ? -1 : 0;
+          const hw = Math.max(0, Math.round((d / Math.max(1, bodyH)) * (2 + hV * 0.28)) + tier);
+          for (let dx = -hw; dx <= hw; dx++) {
+            const shade = dx < 0 ? 0 : (dx > Math.max(0, hw - 1) ? 2 : 1);
+            set(cx + dx, topGy + d, pal.pine[shade]);
+          }
+        }
+      };
+      const drawOak = (cx, hV) => {
+        const trunkH = Math.max(3, Math.floor(hV * 0.35));
+        for (let d = 0; d < trunkH; d++) set(cx, GH - 1 - d, pal.trunk);
+        const r = Math.max(3, Math.round(hV * 0.36));
+        const cy = GH - 1 - trunkH - Math.floor(r * 0.55);
+        for (let dy = -r; dy <= r; dy++) {
+          const hw = Math.round(Math.sqrt(Math.max(0, r * r - dy * dy)));
+          for (let dx = -hw; dx <= hw; dx++) {
+            const lit = (dx + dy) < -r * 0.3 ? 0 : ((dx + dy) > r * 0.35 ? 2 : 1);
+            set(cx + dx, cy + dy, pal.oak[lit]);
+          }
+        }
+      };
+      for (let gx = 4, i = 0; gx < GW - 4; i++) {
+        const h1 = hash(i, 4, 605);
+        const h2 = hash(i, 5, 605);
+        if (h1 > 0.18) {
+          const hV = 8 + Math.floor(h2 * 13);
+          if (h1 > 0.55) drawOak(gx, hV);
+          else drawPine(gx, hV + 2);
+        }
+        gx += 6 + Math.floor(hash(i, 6, 605) * 8);
+      }
+
+      // Subtle valley mist band along the base of the distant treeline.
+      for (let gx = 0; gx < GW; gx++) {
+        for (let gy = GH - 4; gy < GH; gy++) {
+          if ((gx + gy) % 2 === 0 && hash(gx >> 2, gy, 607) > 0.45) set(gx, gy, pal.mist);
+        }
+      }
+
+      this._emitRuns(ctx, grid, GW, GH);
+    }
+
     _drawForestHorizon(surfaceY, b = this._p5Backend()) {
+      const far = b && typeof b.blit === 'function' ? this._forestBackdropTexture() : null;
+      if (far) {
+        b.blit(far, 0, 0);
+        return;
+      }
       const W = CONFIG.CANVAS_WIDTH;
       const k = this._decorScaleX();
       b.noStroke();
@@ -1716,6 +2038,118 @@
         const th = 16 + Math.floor(h * 24);
         b.triangle(x, surfaceY, x + 14, surfaceY, x + 7, surfaceY - th);
         b.triangle(x + 2, surfaceY - th * 0.45, x + 12, surfaceY - th * 0.45, x + 7, surfaceY - th - 7);
+      }
+    }
+
+    /** Tall understory fern fronds for the temperate forest (skips drought & rocks at draw time). */
+    _forestFernLayout() {
+      const W = CONFIG.CANVAS_WIDTH;
+      if (this._forestFerns && this._forestFernsW === W) return this._forestFerns;
+      const items = [];
+      for (const frac of [0.06, 0.19, 0.34, 0.51, 0.67, 0.82, 0.93]) {
+        const i = items.length;
+        const x = Math.floor((frac * W + (this._cellHash(i, 1, 611) - 0.5) * 40) / SKY_PX) * SKY_PX;
+        items.push({
+          x,
+          h: 7 + Math.floor(this._cellHash(i, 2, 611) * 4), // in virtual PX (14..20 px)
+          phase: this._cellHash(i, 3, 611) * Math.PI * 2,
+          dir: i % 2 === 0 ? 1 : -1
+        });
+      }
+      this._forestFerns = items;
+      this._forestFernsW = W;
+      return items;
+    }
+
+    /**
+     * Per-frame forest life: drifting valley mist wisps, distant gliding birds
+     * (daytime, clear/dry), and taller swaying understory ferns (omitted in drought).
+     * Deterministic from frameCount; dimmed at night like ground flora.
+     */
+    _drawForestLife(surfaceY, b = this._p5Backend()) {
+      const P = SKY_PX;
+      const W = CONFIG.CANVAS_WIDTH;
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      const weather = this.weatherProfile || 'normal';
+      const night = this._skyBodies().stars.alpha;
+      const dim = 1 - 0.45 * night;
+      const wind = Math.max(-1, Math.min(1, this.windX || 0));
+      b.noStroke();
+
+      // 1. Drifting valley mist wisps along the distant treeline.
+      if (weather !== 'drought') {
+        const mistAlpha = Math.round((weather === 'rain' ? 78 : 52) * (1 - 0.55 * night));
+        if (mistAlpha > 10) {
+          b.fill(weather === 'rain' ? 190 : 225, weather === 'rain' ? 216 : 246, weather === 'rain' ? 226 : 236, mistAlpha);
+          const span = W + 220;
+          const speed = 5 + wind * 20;
+          for (let i = 0; i < 4; i++) {
+            const x0 = this._cellHash(i, 1, 621) * W;
+            const mx = Math.round(((((x0 + t * speed) % span) + span) % span - 110) / P) * P;
+            const my = Math.round((surfaceY - 36 - i * 11) / P) * P;
+            const mw = (26 + Math.floor(this._cellHash(i, 2, 621) * 20)) * P;
+            b.fillRect(mx, my, mw, P);
+            b.fillRect(mx + 4 * P, my - P, mw - 8 * P, P);
+          }
+        }
+      }
+
+      // 2. Distant gliding birds high in the daytime sky (not in rain or night).
+      if (night < 0.35 && weather !== 'rain') {
+        const birdAlpha = Math.round(205 * (1 - night / 0.35));
+        b.fill(68, 82, 102, birdAlpha);
+        const span = W + 160;
+        const lift = (this.skyExtra || 0) * 0.35;
+        for (let i = 0; i < 3; i++) {
+          const dir = i === 1 ? -1 : 1;
+          const spd = dir * (16 + i * 4) + wind * 14;
+          const bx = Math.round(((((this._cellHash(i, 3, 625) * W + t * spd) % span) + span) % span - 80) / P) * P;
+          const by = Math.round((78 + i * 26 - lift + Math.sin(t * 1.2 + i) * 6) / P) * P;
+          const up = Math.floor((t * 2.2 + i * 0.7) % 2) === 0;
+          b.fillRect(bx, by, P, P);
+          if (up) {
+            b.fillRect(bx - P, by - P, P, P);
+            b.fillRect(bx + P, by - P, P, P);
+            b.fillRect(bx - 2 * P, by - 2 * P, P, P);
+            b.fillRect(bx + 2 * P, by - 2 * P, P, P);
+          } else {
+            b.fillRect(bx - P, by, P, P);
+            b.fillRect(bx + P, by, P, P);
+            b.fillRect(bx - 2 * P, by + P, P, P);
+            b.fillRect(bx + 2 * P, by + P, P, P);
+          }
+        }
+      }
+
+      // 3. Taller swaying understory fern fronds (skip drought & obstacle rocks).
+      if (weather !== 'drought') {
+        const surfRow = this._surfaceRow();
+        const cols = this.cols;
+        const cell = this.cell;
+        const baseY = surfaceY - 2 * P;
+        for (const fn of this._forestFernLayout()) {
+          const cx = Math.min(cols - 1, Math.max(0, Math.floor(fn.x / cell)));
+          const above = this.cells[this._idx(cx, surfRow - 1)];
+          const soil = this.cells[this._idx(cx, surfRow)];
+          if ((above && above.isObstacle) || (soil && soil.isObstacle)) continue;
+          const light = above ? above.light : 1;
+          const shade = (0.55 + 0.45 * Math.min(1, light / 0.72)) * dim;
+          const lean = Math.max(-4, Math.min(4, wind * 4)) + Math.sin(t * 1.5 + fn.phase) * (0.6 + Math.abs(wind));
+          for (let k = 0; k < fn.h; k++) {
+            const f = (k + 1) / fn.h;
+            const dx = Math.round(lean * Math.pow(f, 1.5)) * P;
+            const py = baseY - k * P;
+            const c = k < 2 ? [22, 108, 56] : (k >= fn.h - 2 ? [94, 222, 138] : [36, 168, 86]);
+            b.fill(Math.round(c[0] * shade), Math.round(c[1] * shade), Math.round(c[2] * shade));
+            b.fillRect(fn.x + dx, py, P, P);
+            if (k >= 3 && k < fn.h - 1 && k % 2 === 1) {
+              const arm = fn.dir * P;
+              b.fillRect(fn.x + dx + arm, py, P, P);
+              if (k >= 5 && k < fn.h - 2) b.fillRect(fn.x + dx - arm, py, P, P);
+            }
+          }
+        }
       }
     }
 
@@ -1767,6 +2201,1150 @@
     }
 
     /** Decorative slow-drifting pixel-art clouds modulated by wind & weather. */
+    // ------------------------------------------------------------------
+    // Sky bodies (forest): pixel-art sun with rotating rays, moon and stars.
+    // Drawn per frame (rays turn, stars twinkle), behind clouds and plants.
+    // Deterministic: positions come from the sun angle, time from frameCount.
+    // ------------------------------------------------------------------
+
+    /**
+     * Pure state of the sun / moon / stars for the current light angle and
+     * incident light: the sun follows an arc (low and warm near sunrise and
+     * sunset, high and yellow at noon); at night it fades out and a crescent
+     * moon (mirrored path) and stars fade in.
+     */
+    _skyBodies() {
+      const W = CONFIG.CANVAS_WIDTH;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const theta = (this.getLightAngleDeg() * Math.PI) / 180; // 0 = East (right)
+      const top = 70 - (this.skyExtra || 0) * 0.55;            // zenith height
+      const low = surfaceY - SUN_LOW_ABOVE_GROUND;             // stays above the hills
+      const lift = Math.sin(theta);
+      const x = W * 0.5 + Math.cos(theta) * W * 0.42;
+      const y = low - lift * (low - top);
+
+      const floor = CONFIG.DIURNAL?.NIGHT_LIGHT_FLOOR ?? 0.35;
+      const night = Math.max(0, Math.min(1, (1 - this.incidentLight) / Math.max(0.01, 1 - floor)));
+      const rainy = (this.weatherProfile || 'normal') === 'rain';
+      const warm = Math.max(Math.pow(1 - lift, 1.6), night * 0.8);
+      // Solid and orange through most of the twilight, fading only at the end.
+      const sunAlpha = Math.max(0, Math.min(1, 1 - (night - 0.5) / 0.5)) * (rainy ? 0.45 : 1);
+      const nightAlpha = Math.max(0, Math.min(1, (night - 0.35) / 0.65));
+      return {
+        sun: { x, y, alpha: sunAlpha, warm },
+        moon: { x: W - x, y, alpha: nightAlpha * (rainy ? 0.5 : 1) },
+        stars: { alpha: nightAlpha * (rainy ? 0.25 : 1), bottom: surfaceY - 130 }
+      };
+    }
+
+    _drawSkyBodies(b = this._p5Backend()) {
+      const s = this._skyBodies();
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      if (s.stars.alpha > 0.02) {
+        this._drawNightSky(s.stars.alpha, b);
+        this._drawStars(s.stars, t, b);
+      }
+      if (s.moon.alpha > 0.02) this._drawPixelMoon(s.moon, b);
+      if (s.sun.alpha > 0.02) this._drawPixelSun(s.sun, t, b);
+    }
+
+    _drawPixelSun(sun, t, b = this._p5Backend()) {
+      const P = SKY_PX;
+      const k = sun.warm;
+      const lerp = (a, c) => [0, 1, 2].map((i) => Math.round(a[i] + (c[i] - a[i]) * k));
+      const pal = {
+        hi: lerp([255, 251, 230], [255, 241, 201]),
+        mid: lerp([253, 224, 71], [253, 186, 116]),
+        shade: lerp([249, 191, 59], [244, 136, 70]),
+        rim: lerp([245, 158, 11], [234, 88, 12]),
+        ray: lerp([254, 240, 138], [254, 215, 170]),
+        halo: lerp([254, 249, 195], [254, 215, 170])
+      };
+      const a = Math.round(255 * sun.alpha);
+      const gx = Math.round(sun.x / P);
+      const gy = Math.round(sun.y / P);
+      const dot = (x, y) => b.fillRect((gx + x) * P, (gy + y) * P, P, P);
+      b.noStroke();
+
+      // 12 rays alternating long / short, turning slowly, long ones breathing.
+      const rot = t * 0.12;
+      const breathe = Math.round(Math.sin(t * 1.6));
+      b.fill(pal.ray[0], pal.ray[1], pal.ray[2], a);
+      for (let i = 0; i < 12; i++) {
+        const ang = rot + (i * Math.PI * 2) / 12;
+        const len = i % 2 === 0 ? 9 + breathe : 5;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        for (let step = 0; step < len; step++) {
+          const rr = SUN_R + 2 + step;
+          // 2-pixel-wide ray (perpendicular offset -0.6 / 0 / +0.6 rounds to 2 cells)
+          for (const w of [-0.6, 0, 0.6]) {
+            dot(Math.round(ca * rr - sa * w), Math.round(sa * rr + ca * w));
+          }
+        }
+      }
+      // Soft halo rings hugging the disc.
+      b.fill(pal.halo[0], pal.halo[1], pal.halo[2], Math.round(a * 0.6));
+      for (const [x, y] of SUN_HALO_1) dot(x, y);
+      b.fill(pal.halo[0], pal.halo[1], pal.halo[2], Math.round(a * 0.35));
+      for (const [x, y] of SUN_HALO_2) dot(x, y);
+      // Shaded disc: highlight top-left, shade bottom-right, darker rim.
+      for (const key of ['mid', 'shade', 'hi', 'rim']) {
+        const c = pal[key];
+        b.fill(c[0], c[1], c[2], a);
+        for (const [x, y] of SUN_DISC[key]) dot(x, y);
+      }
+    }
+
+    _drawPixelMoon(moon, b = this._p5Backend()) {
+      const P = SKY_PX;
+      const a = Math.round(255 * moon.alpha);
+      const gx = Math.round(moon.x / P);
+      const gy = Math.round(moon.y / P);
+      const dot = (x, y) => b.fillRect((gx + x) * P, (gy + y) * P, P, P);
+      b.noStroke();
+      b.fill(203, 213, 225, Math.round(a * 0.12));
+      for (const [x, y] of MOON.glow) dot(x, y);
+      b.fill(248, 250, 252, a);
+      for (const [x, y] of MOON.lit) dot(x, y);
+      b.fill(203, 213, 225, a);
+      for (const [x, y] of MOON.edge) dot(x, y);
+      for (const [x, y] of MOON.craters) dot(x, y);
+    }
+
+    /**
+     * Darkens the sky at night (strong at the top, light at the horizon) so the
+     * moon and stars read clearly; the static night veil alone keeps it pale.
+     */
+    _drawNightSky(alpha, b = this._p5Backend()) {
+      const top = -(this.skyExtra || 0);
+      const bottom = this._surfaceRow() * this.cell;
+      const bands = 12;
+      const h = (bottom - top) / bands;
+      b.noStroke();
+      for (let i = 0; i < bands; i++) {
+        const u = i / (bands - 1);
+        // Integer, non-overlapping band edges: overlaps would show as dark seams.
+        const y0 = Math.round(top + i * h);
+        const y1 = Math.round(top + (i + 1) * h);
+        b.fill(12, 18, 48, Math.round(alpha * (150 - 115 * u)));
+        b.fillRect(0, y0, CONFIG.CANVAS_WIDTH, y1 - y0);
+      }
+    }
+
+    /** Deterministic star field over the sky (incl. the sky band), twinkling. */
+    _drawStars(stars, t, b = this._p5Backend()) {
+      const P = SKY_PX;
+      const W = CONFIG.CANVAS_WIDTH;
+      const top = -(this.skyExtra || 0);
+      const span = Math.max(40, stars.bottom - top);
+      const count = Math.round(70 * Math.max(1, span / 380));
+      b.noStroke();
+      for (let i = 0; i < count; i++) {
+        const hx = this._cellHash(i, 91, 7);
+        const hy = this._cellHash(i, 92, 11);
+        const hp = this._cellHash(i, 93, 13);
+        const x = Math.floor((hx * W) / P) * P;
+        const y = Math.floor((top + hy * span) / P) * P;
+        const tw = 0.55 + 0.45 * Math.sin(t * (1.2 + hp * 2.2) + hp * 6.28);
+        const base = i % 9 === 0 ? 1 : (0.35 + hp * 0.5);
+        const al = Math.round(255 * stars.alpha * base * tw);
+        if (al < 6) continue;
+        b.fill(255, 250, 230, al);
+        b.fillRect(x, y, P, P);
+        if (i % 9 === 0) {          // a few bright 'plus' stars
+          b.fill(255, 250, 230, Math.round(al * 0.5));
+          b.fillRect(x - P, y, P, P);
+          b.fillRect(x + P, y, P, P);
+          b.fillRect(x, y - P, P, P);
+          b.fillRect(x, y + P, P, P);
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Pixel-art ground: textured soil / seabed / cave sand (static, cached
+    // per biome + weather) and swaying grass, flowers and seagrass (per frame).
+    // ------------------------------------------------------------------
+
+    _groundStyleKey() {
+      const B = CONFIG.BIOMES;
+      if (this.biomeId === B.CORAL_REEF) return 'CORAL_REEF';
+      if (this.biomeId === B.ARID_CAVE) return 'ARID_CAVE';
+      return 'FOREST';
+    }
+
+    _groundStyle() {
+      return GROUND_STYLE[this._groundStyleKey()](this.weatherProfile || 'normal');
+    }
+
+    /**
+     * Offscreen canvas with the ground texture for the current biome and
+     * weather, rebuilt only when those change. Null when no DOM canvas exists
+     * (headless), so callers fall back to plain bands.
+     */
+    _groundTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const weather = this.weatherProfile || 'normal';
+      const key = `${this._groundStyleKey()}|${weather}|${CONFIG.CANVAS_WIDTH}|${surfaceY}`;
+      if (this._groundTex && this._groundTexKey === key) return this._groundTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = CONFIG.CANVAS_HEIGHT - surfaceY + GROUND_LIP_PX;
+      this._paintGround(ctx, this._groundStyle(), canvas.width, canvas.height);
+      this._groundTex = canvas;
+      this._groundTexKey = key;
+      return canvas;
+    }
+
+    /**
+     * Paints the ground on the PX = 2 grid into `ctx` (texture coordinates:
+     * the surface is at y = GROUND_LIP_PX). Horizontal runs of one colour are
+     * merged into a single fillRect.
+     */
+    _paintGround(ctx, st, widthPx, heightPx) {
+      const P = SKY_PX;
+      const GW = Math.floor(widthPx / P);
+      const GH = Math.floor(heightPx / P);
+      const gs = GROUND_LIP_PX / P;                 // surface row in grid units
+      const soilTop = st.grass ? gs + 4 : gs;
+      const deepRow = soilTop + 14;
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const mixc = (a, b, t) => [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t));
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const [cTop, cMid, cDeep] = st.soil;
+
+      // Soil / sand body: dithered transition between two layers, clustered specks.
+      for (let gy = soilTop; gy < GH; gy++) {
+        for (let gx = 0; gx < GW; gx++) {
+          let c;
+          if (gy < deepRow - 3) c = cTop;
+          else if (gy < deepRow) c = (gx + gy) % 2 === 0 ? cMid : cTop;
+          else c = gy > deepRow + 2 || (gx + gy) % 2 ? cDeep : cMid;
+          if (st.top && gy === soilTop) c = st.top;                              // sunlit sand crest
+          if (st.ripple && (gy - soilTop) % 5 === 2 && (gx + gy * 3) % 7 < 3) c = mixc(c, cDeep, 0.6);
+          if (st.strata && (gy - soilTop) % 6 === 4 && hash(gx >> 2, gy, 5) > 0.3) c = mixc(c, [120, 70, 10], 0.35);
+          if (!st.ripple && !st.strata && gy === deepRow + 9 && hash(gx, 3, 5) > 0.35) c = mixc(cDeep, [0, 0, 0], 0.18);
+          const cl = hash(gx / 3 | 0, gy >> 1, 7);
+          if (cl > 0.86 && hash(gx, gy, 9) > 0.4) c = mixc(c, st.speck, 0.55);
+          else if (cl < 0.05) c = mixc(c, [0, 0, 0], 0.15);
+          set(gx, gy, c);
+        }
+      }
+      // Stones (or shells / pebbles) with a lit top-left and shaded bottom-right.
+      const stones = Math.round(GW / 20);
+      for (let i = 0; i < stones; i++) {
+        const sx = 2 + Math.floor(hash(i, 1, 21) * (GW - 6));
+        const sy = soilTop + 3 + Math.floor(hash(i, 2, 21) * Math.max(1, GH - soilTop - 6));
+        const w = 2 + Math.floor(hash(i, 3, 21) * 2);
+        for (let yy = 0; yy < 2; yy++) {
+          for (let xx = 0; xx < w; xx++) {
+            set(sx + xx, sy + yy, xx === 0 && yy === 0 ? st.stone[1] : (yy === 1 && xx === w - 1 ? st.stone[2] : st.stone[0]));
+          }
+        }
+      }
+      // Fine roots hanging from the grass into the topsoil.
+      if (st.root) {
+        const roots = Math.round(GW / 30);
+        for (let i = 0; i < roots; i++) {
+          let rx = Math.floor(hash(i, 4, 33) * GW);
+          const len = 3 + Math.floor(hash(i, 5, 33) * 4);
+          for (let k = 0; k < len; k++) {
+            set(rx, soilTop + 1 + k, st.root);
+            if (k % 2) rx += hash(i, k, 34) > 0.5 ? 1 : -1;
+          }
+        }
+      }
+      // Reef seabed micro-details: coral rubble, tiny shells, and starfish on open sand.
+      if (st.seabed) {
+        for (let gy = soilTop + 1; gy < Math.min(GH - 1, soilTop + 7); gy++) {
+          for (let gx = 1; gx < GW - 1; gx++) {
+            const rh = hash(gx, gy, 29);
+            if (rh > 0.986) {
+              const col = REEF_SEABED_RUBBLE[rh > 0.993 ? 0 : 1];
+              set(gx, gy, col);
+              if (hash(gx, gy, 30) > 0.65) set(gx + 1, gy, col);
+            }
+          }
+        }
+        const rockSpans = this._reefRockLayout();
+        const clearOfRocks = (gx, pad = 6) => {
+          const px = gx * P;
+          return !rockSpans.some((r) => px >= r.x - pad && px <= r.x + r.w + pad);
+        };
+        const shells = Math.round(GW / 44);
+        for (let i = 0; i < shells; i++) {
+          const sx = 4 + Math.floor(hash(i, 6, 35) * (GW - 10));
+          if (!clearOfRocks(sx, 4)) continue;
+          const onCrest = hash(i, 7, 35) > 0.45;
+          const sy = onCrest ? soilTop : soilTop + 2 + Math.floor(hash(i, 8, 35) * 6);
+          set(sx, sy, REEF_SEABED_SHELL[0]);
+          set(sx + 1, sy, REEF_SEABED_SHELL[0]);
+          set(sx + 2, sy, REEF_SEABED_SHELL[1]);
+          set(sx + 1, sy + 1, REEF_SEABED_SHELL[1]);
+        }
+        for (const frac of [0.18, 0.41, 0.65, 0.87]) {
+          let gx = Math.floor(GW * frac);
+          for (let off = 0; off < 30 && !clearOfRocks(gx, 10); off += 4) gx += 4;
+          if (!clearOfRocks(gx, 8)) continue;
+          set(gx, soilTop - 1, REEF_SEABED_STAR[0]);
+          for (let dx = -2; dx <= 2; dx++) set(gx + dx, soilTop, dx === 0 ? REEF_SEABED_STAR[1] : REEF_SEABED_STAR[0]);
+          set(gx - 1, soilTop + 1, REEF_SEABED_STAR[0]);
+          set(gx + 1, soilTop + 1, REEF_SEABED_STAR[0]);
+        }
+      }
+      // Grass cap: irregular top, 3 tones, a dark lip outline and drips into the soil.
+      if (st.grass) {
+        const g = st.grass;
+        for (let gx = 0; gx < GW; gx++) {
+          const bump = (hash(gx >> 1, 0, 41) > 0.55 ? 1 : 0) + (hash(gx, 0, 42) > 0.85 ? 1 : 0);
+          const top = gs - bump;
+          const drip = hash(gx / 3 | 0, 2, 44) > 0.6 ? 1 + Math.floor(hash(gx >> 1, 1, 43) * 2) : 0;
+          const bottom = soilTop + drip;
+          for (let gy = top - 1; gy < bottom; gy++) {
+            let c;
+            if (gy === top - 1) c = g.outline;
+            else if (gy === top) c = g.light;
+            else if (gy < soilTop - 1) c = (gx + gy) % 3 === 0 && gy === top + 1 ? g.light : g.mid;
+            else c = g.dark;
+            set(gx, gy, c);
+          }
+        }
+        // Tiny forest mushrooms sitting on the grass lip (omitted in drought).
+        if (st.mushrooms) {
+          for (const frac of [0.14, 0.37, 0.61, 0.84]) {
+            const mx = Math.floor(GW * frac);
+            const bump = (hash(mx >> 1, 0, 41) > 0.55 ? 1 : 0) + (hash(mx, 0, 42) > 0.85 ? 1 : 0);
+            const capY = gs - bump - 2;
+            if (capY < 0) continue;
+            const kind = FOREST_MUSHROOM[Math.floor(hash(mx, 9, 45) * FOREST_MUSHROOM.length)];
+            set(mx, capY + 1, kind.stem);
+            set(mx - 1, capY, kind.cap);
+            set(mx, capY, kind.spot);
+            set(mx + 1, capY, kind.cap);
+          }
+        }
+      }
+      // Emit merged horizontal runs.
+      for (let gy = 0; gy < GH; gy++) {
+        let gx = 0;
+        while (gx < GW) {
+          const c = grid[gy * GW + gx];
+          if (!c) { gx++; continue; }
+          let run = 1;
+          while (gx + run < GW) {
+            const n = grid[gy * GW + gx + run];
+            if (!n || n[0] !== c[0] || n[1] !== c[1] || n[2] !== c[2]) break;
+            run++;
+          }
+          ctx.fillStyle = `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+          ctx.fillRect(gx * P, gy * P, run * P, P);
+          gx += run;
+        }
+      }
+    }
+
+    /**
+     * Blits the cached ground texture (static pass). Returns false when it is
+     * unavailable (headless / p5 backend) so the caller draws plain bands.
+     */
+    _blitGround(surfaceY, b) {
+      const tex = b && typeof b.blit === 'function' ? this._groundTexture() : null;
+      this._groundBlitted = Boolean(tex);
+      if (tex) b.blit(tex, 0, surfaceY - GROUND_LIP_PX);
+      return this._groundBlitted;
+    }
+
+    /** Deterministic layout of grass blades, flowers and seagrass for the biome + weather. */
+    _floraLayout() {
+      const key = `${this._groundStyleKey()}|${this.weatherProfile || 'normal'}|${CONFIG.CANVAS_WIDTH}`;
+      if (this._flora && this._floraKey === key) return this._flora;
+      const st = this._groundStyle();
+      const GW = Math.floor(CONFIG.CANVAS_WIDTH / SKY_PX);
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const items = [];
+      if (st.blades) {
+        for (let gx = 0; gx < GW; gx++) {
+          if (hash(gx, 7, 51) >= st.blades.density) continue;
+          items.push({ kind: 'blade', gx, h: 2 + Math.floor(hash(gx, 8, 51) * (st.blades.maxH - 1)), phase: hash(gx, 9, 51) * 6.283 });
+        }
+      }
+      if (st.flowers) {
+        for (let gx = 2; gx < GW - 2; gx++) {
+          if (hash(gx, 12, 61) <= 0.968) continue;
+          items.push({
+            kind: 'flower', gx, h: 3 + Math.floor(hash(gx, 13, 61) * 3), phase: hash(gx, 14, 61) * 6.283,
+            look: FLOWER_KINDS[Math.floor(hash(gx, 15, 61) * FLOWER_KINDS.length)]
+          });
+        }
+      }
+      if (st.seagrass) {
+        for (let gx = 2; gx < GW - 2; gx++) {
+          if (hash(gx, 16, 71) <= 0.955) continue;
+          for (const dx of [-1, 0, 1]) {
+            items.push({ kind: 'seagrass', gx: gx + dx * 2, h: 6 + Math.floor(hash(gx + dx, 17, 71) * 7), phase: hash(gx + dx, 18, 71) * 6.283 });
+          }
+        }
+      }
+      this._flora = items;
+      this._floraKey = key;
+      return items;
+    }
+
+    /** Horizontal lean (virtual px at the tip) from wind/current plus a gentle breeze. */
+    _floraLean(item, t) {
+      const marine = item.kind === 'seagrass';
+      const push = marine ? (this._avgFlowX || 0) : (this.windX || 0);
+      const steady = Math.max(-4, Math.min(4, push * 4));
+      return steady + Math.sin(t * (marine ? 1.2 : 1.8) + item.phase) * (marine ? 1.2 : 0.5 + Math.abs(push) * 1.2);
+    }
+
+    /** Per-frame grass blades, flowers and seagrass, shaded by local light and night. */
+    _drawGroundFlora(b = this._p5Backend()) {
+      const items = this._floraLayout();
+      if (!items.length) return;
+      const P = SKY_PX;
+      const cell = this.cell;
+      const surfRow = this._surfaceRow();
+      const surfaceY = surfRow * cell;
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      const night = this._skyBodies().stars.alpha;
+      const g = GRASS_SETS[GRASS_SETS[this.weatherProfile] ? this.weatherProfile : 'normal'];
+      const sea = { dark: [21, 94, 74], mid: [34, 139, 100], light: [94, 200, 150] };
+      // Per-column shade (canopy shadow + night) and obstacle mask, once per frame.
+      if (!this._floraShade || this._floraShade.length !== this.cols) {
+        this._floraShade = new Float32Array(this.cols);
+      }
+      const shadeCol = this._floraShade;
+      for (let cx = 0; cx < this.cols; cx++) {
+        const above = this.cells[this._idx(cx, surfRow - 1)];
+        const soil = this.cells[this._idx(cx, surfRow)];
+        if ((above && above.isObstacle) || (soil && soil.isObstacle)) { shadeCol[cx] = -1; continue; }
+        const light = above ? above.light : 1;
+        const shade = (0.55 + 0.45 * Math.min(1, light / 0.72)) * (1 - 0.45 * night);
+        shadeCol[cx] = Math.round(shade * 8) / 8;
+      }
+      // Reef: refresh the average current (brush edits mark it dirty) and keep
+      // seagrass from growing through the boulders.
+      const reef = this._groundStyleKey() === 'CORAL_REEF';
+      if (reef) this.getAverageWaterFlow();
+      const rockSpans = reef ? this._reefRockLayout() : null;
+      b.noStroke();
+      const baseY = surfaceY - 2 * P;
+      for (const it of items) {
+        const px = it.gx * P;
+        const lvl = shadeCol[Math.min(this.cols - 1, Math.max(0, Math.floor(px / cell)))];
+        if (lvl < 0) continue;
+        if (rockSpans && rockSpans.some((r) => px >= r.x - 4 && px <= r.x + r.w + 4)) continue;
+        const tone = (c) => b.fill(Math.round(c[0] * lvl), Math.round(c[1] * lvl), Math.round(c[2] * lvl));
+        const lean = this._floraLean(it, t);
+        const pal = it.kind === 'seagrass' ? sea : g;
+        // Vertical runs with the same offset and colour become one rect.
+        let runStart = 0;
+        let runDx = null;
+        let runCol = null;
+        let tipX = px;
+        const flush = (endK) => {
+          if (runCol === null) return;
+          tone(runCol);
+          b.fillRect(px + runDx, baseY - (endK - 1) * P, P, (endK - runStart) * P);
+        };
+        for (let k = 0; k < it.h; k++) {
+          const dx = Math.round(lean * Math.pow((k + 1) / it.h, 1.6)) * P;
+          const col = k === it.h - 1 && it.kind !== 'flower' ? pal.light : (k === 0 ? pal.dark : pal.mid);
+          if (dx !== runDx || col !== runCol) {
+            flush(k);
+            runStart = k;
+            runDx = dx;
+            runCol = col;
+          }
+          tipX = px + dx;
+        }
+        flush(it.h);
+        if (it.kind === 'flower') {
+          const fy = baseY - it.h * P;
+          tone(it.look.petal);
+          b.fillRect(tipX, fy - P, P, P);
+          b.fillRect(tipX - P, fy, P, P);
+          b.fillRect(tipX + P, fy, P, P);
+          b.fillRect(tipX, fy + P, P, P);
+          tone(it.look.center);
+          b.fillRect(tipX, fy, P, P);
+        }
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Reef boulders (pixel art, cached): irregular silhouettes, top-left light,
+    // cracks, an algae cap and encrusting life (coralline, barnacles, anemones).
+    // ------------------------------------------------------------------
+
+    /** Boulder layout in world px (same spots as the old formations, larger). */
+    _reefRockLayout() {
+      const k = this._decorScaleX();
+      return [
+        { x: 84, w: 68, h: 36, tint: 0 },
+        { x: 305, w: 96, h: 48, tint: 1 },
+        { x: 565, w: 76, h: 32, tint: 0 },
+        { x: 775, w: 104, h: 44, tint: 1 }
+      ].map((r) => ({ x: Math.round(r.x * k), w: Math.round(r.w * 1.3), h: Math.round(r.h * 1.15), tint: r.tint }));
+    }
+
+    _reefRockTexture() {
+      return this._boulderTexture('reef', this._reefRockLayout(), REEF_BOULDER_STYLE);
+    }
+
+    /** Height (in virtual PX units) of boulder `ri` at column `i` (`0 .. w-1`). */
+    _boulderHeightAt(r, ri, i) {
+      const w = Math.floor(r.w / SKY_PX);
+      const h = Math.floor(r.h / SKY_PX);
+      const u = ((i + 0.5) / w) * 2 - 1;
+      const dome = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(u), 2.6)), 0.45);
+      const bump = (this._cellHash(i >> 2, ri, 101) - 0.5) * 3 + (this._cellHash(i, ri, 102) > 0.8 ? -1 : 0);
+      return Math.max(1, Math.round(h * dome + bump));
+    }
+
+    /** Pixel-art boulders: silhouette, light, cracks, outline, cap and life from `style`. */
+    _paintBoulders(ctx, rocks, widthPx, heightPx, style) {
+      const P = SKY_PX;
+      const GW = Math.floor(widthPx / P);
+      const GH = Math.floor(heightPx / P);
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const get = (gx, gy) => (gx >= 0 && gx < GW && gy >= 0 && gy < GH ? grid[gy * GW + gx] : null);
+      const TONES = style.tones;
+      const ALGAE = style.cap;
+      const LIFE = style.life;
+
+      rocks.forEach((r, ri) => {
+        const tones = TONES[r.tint];
+        const x0 = Math.floor(r.x / P);
+        const w = Math.floor(r.w / P);
+        const h = Math.floor(r.h / P);
+        const base = GH;                                  // rocks sit on the bottom edge
+        const inside = new Uint8Array(w * (h + 2));
+        // Boulder silhouette: flattened dome with deterministic bumps.
+        const topOf = new Int16Array(w);
+        for (let i = 0; i < w; i++) {
+          topOf[i] = this._boulderHeightAt(r, ri, i);
+        }
+        for (let i = 0; i < w; i++) {
+          const colH = topOf[i];
+          for (let d = 0; d < colH; d++) {
+            const gx = x0 + i;
+            const gy = base - 1 - d;
+            // Light from the top-left: left and upper pixels brighter, dithered.
+            const nx = i / Math.max(1, w - 1);
+            const ny = 1 - d / Math.max(1, colH - 1);         // 0 at top, 1 at the base
+            let v = 0.55 * (1 - nx) + 0.45 * (1 - ny) + (hash(gx, gy, 103) - 0.5) * 0.18;
+            if ((gx + gy) % 2 === 0) v += 0.04;
+            const t = v > 0.78 ? 0 : v > 0.6 ? 1 : v > 0.42 ? 2 : v > 0.26 ? 3 : 4;
+            set(gx, gy, tones[t]);
+          }
+        }
+        // Cracks: short dark diagonal runs.
+        for (let c = 0; c < 2 + Math.floor(w / 18); c++) {
+          let cx = x0 + 2 + Math.floor(hash(c, ri, 104) * (w - 4));
+          let cy = base - 2 - Math.floor(hash(c, ri, 105) * Math.max(1, h * 0.7));
+          for (let k = 0; k < 3 + Math.floor(hash(c, ri, 106) * 3); k++) {
+            if (get(cx, cy)) set(cx, cy, tones[4]);
+            cy += 1;
+            cx += hash(c, k, 107) > 0.5 ? 1 : -1;
+          }
+        }
+        // Outline on the top and sides (not on the sand line).
+        const outlined = [];
+        for (let i = 0; i < w; i++) {
+          for (let d = 0; d < topOf[i]; d++) {
+            const gx = x0 + i;
+            const gy = base - 1 - d;
+            if (!get(gx, gy - 1) || !get(gx - 1, gy) || !get(gx + 1, gy)) outlined.push([gx, gy]);
+          }
+        }
+        for (const [gx, gy] of outlined) set(gx, gy, tones[5]);
+        // Cap (algae / sand dust) on the top surface, dripping down a little.
+        for (let i = 1; i < w - 1; i++) {
+          if (hash(i >> 1, ri, 108) < 0.3) continue;
+          const gx = x0 + i;
+          const top = base - topOf[i];
+          const len = 1 + Math.floor(hash(i, ri, 109) * 3);
+          for (let k = 0; k < len; k++) set(gx, top + 1 + k, ALGAE[Math.min(2, k)]);
+          set(gx, top, ALGAE[0]);
+        }
+        // Encrusting coralline patches and barnacles on the flanks.
+        for (let c = 0; c < 2 + Math.floor(w / 14); c++) {
+          const i = 1 + Math.floor(hash(c, ri, 110) * (w - 2));
+          const d = 1 + Math.floor(hash(c, ri, 111) * Math.max(1, topOf[i] - 3));
+          const gx = x0 + i;
+          const gy = base - 1 - d;
+          if (!get(gx, gy)) continue;
+          if (hash(c, ri, 112) > 0.45) {
+            const col = LIFE[Math.floor(hash(c, ri, 113) * 2)];
+            set(gx, gy, col);
+            if ((gx + gy) % 2 === 0 && get(gx + 1, gy)) set(gx + 1, gy, col);
+            if (get(gx, gy + 1)) set(gx, gy + 1, col);
+          } else if (style.barnacle) {
+            set(gx, gy, style.barnacle);
+          }
+        }
+        // Pebbles at the foot of the boulder.
+        if (style.pebbles) {
+          for (const side of [-1, 1]) {
+            const px = side < 0 ? x0 - 2 : x0 + w + 1;
+            set(px, base - 1, style.pebbles[0]);
+            set(px + side, base - 1, style.pebbles[1]);
+            if (hash(ri, side, 116) > 0.5) set(px, base - 2, style.pebbles[0]);
+          }
+        }
+        // A couple of anemones on top: short swaying-looking tentacle tufts.
+        for (let a = 0; style.anemones && a < (w > 50 ? 2 : 1); a++) {
+          const i = 3 + Math.floor(hash(a, ri, 114) * (w - 6));
+          const gx = x0 + i;
+          const top = base - topOf[i];
+          const col = LIFE[Math.floor(hash(a, ri, 115) * LIFE.length)];
+          const tip = [Math.min(255, col[0] + 30), Math.min(255, col[1] + 50), Math.min(255, col[2] + 40)];
+          for (const [dx, hgt] of [[-1, 2], [0, 3], [1, 2]]) {
+            for (let k = 1; k <= hgt; k++) set(gx + dx, top - k, k === hgt ? tip : col);
+          }
+        }
+      });
+
+      this._emitRuns(ctx, grid, GW, GH);
+    }
+
+    // ------------------------------------------------------------------
+    // Cave (pixel art, cached): boulders on the floor and the ceiling
+    // shoulders with tapered, ringed stalactites.
+    // ------------------------------------------------------------------
+
+    _caveRockLayout() {
+      const k = this._decorScaleX();
+      return [
+        { x: 150, w: 78, h: 32, tint: 0 },
+        { x: 435, w: 102, h: 42, tint: 1 },
+        { x: 705, w: 72, h: 28, tint: 0 }
+      ].map((r) => ({ x: Math.round(r.x * k), w: Math.round(r.w * 1.3), h: Math.round(r.h * 1.15), tint: r.tint }));
+    }
+
+    _caveRockTexture() {
+      return this._boulderTexture('cave', this._caveRockLayout(), CAVE_BOULDER_STYLE);
+    }
+
+    /** Shared cached boulder texture (reef / cave), bottom row on the ground. */
+    _boulderTexture(kind, rocks, style) {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      this._boulderTex = this._boulderTex || {};
+      const maxH = Math.ceil((Math.max(...rocks.map((r) => r.h)) + 16) / SKY_PX) * SKY_PX;
+      const key = `${CONFIG.CANVAS_WIDTH}|${maxH}`;
+      const hit = this._boulderTex[kind];
+      if (hit && hit.key === key) return hit.canvas;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = maxH;
+      this._paintBoulders(ctx, rocks, canvas.width, maxH, style);
+      this._boulderTex[kind] = { key, canvas };
+      return canvas;
+    }
+
+    _caveVaultTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const key = `${CONFIG.CANVAS_WIDTH}`;
+      if (this._vaultTex && this._vaultTexKey === key) return this._vaultTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = CAVE_VAULT_H;
+      this._paintCaveVault(ctx, canvas.width, canvas.height);
+      this._vaultTex = canvas;
+      this._vaultTexKey = key;
+      return canvas;
+    }
+
+    /** Underside of the left ceiling shoulder at x (px; mirror for the right one), -1 past the rim. */
+    _caveEdge(x) {
+      return x <= 150 ? 92 - 50 * (x / 150) : (x <= 290 ? 42 * (1 - (x - 150) / 140) : -1);
+    }
+
+    /** Ceiling shoulders (strata + outline) and stalactites hanging from their edge. */
+    _paintCaveVault(ctx, widthPx, heightPx) {
+      const P = SKY_PX;
+      const W = widthPx;
+      const GW = Math.floor(widthPx / P);
+      const GH = Math.floor(heightPx / P);
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const get = (gx, gy) => (gx >= 0 && gx < GW && gy >= 0 && gy < GH ? grid[gy * GW + gx] : null);
+      const ROCK = CAVE_ROCK;
+      const OUTLINE = CAVE_ROCK_OUTLINE;
+      const bright = new Set();   // wet tips and drops: never outlined
+      const tips = [];            // world px of each stalactite tip (for the drips)
+      const cones = new Set();    // stalactite pixels (their undersides are not outlined)
+      const isCone = (gx, gy) => cones.has(gy * GW + gx);
+      // Underside edge of each shoulder (same silhouette as before), in px.
+      const edge = (x) => this._caveEdge(x);
+      const inner = (x) => (x <= 105 ? 64 - 38 * (x / 105) : (x <= 220 ? 26 * (1 - (x - 105) / 115) : -1));
+
+      for (const side of [0, 1]) {
+        const mx = (x) => (side === 0 ? x : W - 1 - x);
+        // Shoulder body with dithered strata, darker towards the inner core.
+        for (let gx = 0; gx < Math.ceil(300 / P); gx++) {
+          const x = gx * P + 1;
+          const bottom = edge(x);
+          if (bottom <= 0) continue;
+          for (let gy = 0; gy * P < bottom; gy++) {
+            const y = gy * P + 1;
+            const core = y < inner(x);
+            let t = core ? 3 : 1;
+            if (gy % 5 === 2 && (gx + gy) % 2 === 0) t += 1;                 // strata
+            if (hash(gx >> 1, gy >> 1, 201) > 0.86) t = Math.max(0, t - 1);    // lighter flecks
+            else if (hash(gx, gy, 202) < 0.08) t = Math.min(4, t + 1);
+            set(Math.floor(mx(x) / P), gy, ROCK[t]);
+          }
+        }
+        // Stalactites along the underside edge.
+        let x = 6;
+        let i = 0;
+        while (x < 286) {
+          const h1 = hash(i, side, 203);
+          const h2 = hash(i, side, 204);
+          const top = edge(x);
+          const lenV = Math.round((7 + h1 * 18) * (1.2 - x / 380));    // longer near the walls
+          const w0 = 3 + Math.floor(h2 * 4);                              // 3..6 virtual px wide
+          const cx = Math.floor(mx(x) / P);
+          const gy0 = Math.floor(top / P) - 1;
+          for (let d = 0; d < lenV; d++) {
+            const wd = Math.max(1, Math.round(w0 * (1 - d / lenV)));     // straight cone
+            const left = cx - (wd >> 1);
+            for (let k = 0; k < wd; k++) {
+              let t = wd === 1 ? 1 : (k === 0 ? 0 : (k === wd - 1 ? 3 : 1));    // lit left, shaded right
+              if (side === 1 && wd > 1) t = k === 0 ? 3 : (k === wd - 1 ? 0 : 1); // mirrored light
+              if ((d + i) % 5 === 4) t = Math.min(4, t + 1);                       // growth rings
+              set(left + k, gy0 + d, ROCK[t]);
+              cones.add((gy0 + d) * GW + left + k);
+            }
+          }
+          // Wet tip and, on some, a hanging water drop.
+          set(cx, gy0 + lenV, [214, 196, 170]);
+          tips.push({ x: cx * P, y: (gy0 + lenV + 1) * P, seed: i * 2 + side });
+          bright.add((gy0 + lenV) * GW + cx);
+          if (h1 > 0.55) {
+            set(cx, gy0 + lenV + 2, [186, 230, 253]);
+            bright.add((gy0 + lenV + 2) * GW + cx);
+          }
+          // A short stub next to the bigger ones.
+          if (h2 > 0.6) {
+            const sx = cx + (side === 0 ? 2 : -2) + (w0 >> 1);
+            const sTop = Math.floor(edge(x + w0 * P) / P) - 1;
+            for (let d = 0; d < 3 + Math.floor(h1 * 4); d++) set(sx, sTop + d, ROCK[2]);
+          }
+          x += 10 + Math.floor(hash(i, side, 205) * 14);
+          i++;
+        }
+      }
+      // Dark outline on the underside and on the sides of anything at least 2 px
+      // wide; 1-px stalactite tips keep their colour, drops and wet tips stay bright.
+      const out = [];
+      for (let gy = 1; gy < GH; gy++) {
+        for (let gx = 0; gx < GW; gx++) {
+          const c = get(gx, gy);
+          if (!c || bright.has(gy * GW + gx)) continue;
+          const l = get(gx - 1, gy);
+          const r = get(gx + 1, gy);
+          // Only rows at least 3 px wide get side outlines, so thin cone ends keep their colour.
+          const wide = (l && r) || (r && get(gx + 2, gy)) || (l && get(gx - 2, gy));
+          if (!get(gx, gy + 1) && wide && get(gx, gy - 1) && !isCone(gx, gy)) out.push([gx, gy]);
+          else if (wide && !(l && r)) out.push([gx, gy]);
+        }
+      }
+      for (const [gx, gy] of out) set(gx, gy, OUTLINE);
+      this._stalactiteTips = tips;
+      this._emitRuns(ctx, grid, GW, GH);
+    }
+
+    /**
+     * Water drops falling from about a third of the stalactite tips: each forms
+     * at the tip, falls under gravity to the sand and splashes. Deterministic
+     * per-tip cycles (4-11 s) from frameCount; tips above boulders never drip.
+     */
+    _drawCaveDrips(b = this._p5Backend()) {
+      const tips = this._stalactiteTips;
+      if (!tips || !tips.length) return;
+      const P = SKY_PX;
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      const groundY = this._surfaceRow() * this.cell;
+      const rocks = this._caveRockLayout();
+      const G = 900;                                   // px/s^2
+      const FORM = 0.7;                                // swelling at the tip
+      const SPLASH = 0.3;
+      b.noStroke();
+      for (const tip of tips) {
+        if (this._cellHash(tip.seed, 5, 301) < 0.66) continue;
+        if (rocks.some((r) => tip.x >= r.x - 4 && tip.x <= r.x + r.w + 4)) continue;
+        const period = 4 + this._cellHash(tip.seed, 6, 302) * 7;
+        const local = (t + this._cellHash(tip.seed, 7, 303) * period) % period;
+        const fall = Math.sqrt((2 * (groundY - tip.y)) / G);
+        if (local < FORM) {
+          const big = local > FORM * 0.5;
+          b.fill(96, 178, 232);
+          b.fillRect(tip.x, tip.y, P, big ? 2 * P : P);
+        } else if (local < FORM + fall) {
+          const tau = local - FORM;
+          const y = Math.floor((tip.y + 0.5 * G * tau * tau) / P) * P;
+          b.fill(96, 178, 232, 90);
+          b.fillRect(tip.x, y - 2 * P, P, 2 * P);      // faint trail
+          b.fill(96, 178, 232);
+          b.fillRect(tip.x, y, P, 3 * P);
+          b.fill(230, 246, 255);
+          b.fillRect(tip.x, y, P, P);                  // highlight on top
+        } else if (local < FORM + fall + SPLASH) {
+          const u = (local - FORM - fall) / SPLASH;     // 0 -> 1
+          const spread = (1 + Math.floor(u * 3)) * P;
+          const a = Math.round(230 * (1 - u));
+          b.fill(96, 178, 232, a);
+          b.fillRect(tip.x - spread, groundY - P - (u < 0.5 ? P : 0), P, P);
+          b.fillRect(tip.x + spread, groundY - P - (u < 0.5 ? P : 0), P, P);
+          if (u < 0.4) b.fillRect(tip.x, groundY - 2 * P, P, P);
+        }
+      }
+    }
+
+    /** Far-scenery layout of the cave: stepped side walls, two columns, background stalagmites. */
+    _caveBackdropLayout() {
+      const W = CONFIG.CANVAS_WIDTH;
+      // Wall top (px) at distance x from the side; left and right differ a little.
+      const left = [[0, 118], [44, 150], [150, 172], [232, 184], [300, 236], [362, 300], [420, 380], [472, 482]];
+      const right = [[0, 124], [64, 160], [168, 180], [262, 192], [326, 258], [396, 340], [460, 482]];
+      const columns = [{ x: 262, lit: 1 }, { x: W - 252, lit: -1 }];
+      const mites = [118, 470, 522, 612, 893, 946, 1248, 1322].map((x, i) => {
+        const h1 = this._cellHash(i, 1, 411);
+        const h2 = this._cellHash(i, 2, 412);
+        return { x: Math.round((x * W) / 1440), h: Math.round(24 + h1 * 38), w: 5 + Math.floor(h2 * 4) };
+      });
+      return { left, right, columns, mites };
+    }
+
+    _caveBackdropTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const key = `${CONFIG.CANVAS_WIDTH}|${surfaceY}`;
+      if (this._caveFarTex && this._caveFarTexKey === key) return this._caveFarTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = surfaceY;
+      this._paintCaveBackdrop(ctx, canvas.width, surfaceY);
+      this._caveFarTex = canvas;
+      this._caveFarTexKey = key;
+      return canvas;
+    }
+
+    _paintCaveBackdrop(ctx, widthPx, surfaceY) {
+      const P = SKY_PX;
+      const W = widthPx;
+      const GW = Math.floor(W / P);
+      const GH = Math.floor(surfaceY / P);
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const L = this._caveBackdropLayout();
+      const interp = (nodes, x) => {
+        for (let i = 1; i < nodes.length; i++) {
+          const [x0, y0] = nodes[i - 1];
+          const [x1, y1] = nodes[i];
+          if (x <= x1) return y0 + (y1 - y0) * ((x - x0) / (x1 - x0));
+        }
+        return Infinity;
+      };
+
+      // 1. Far walls: irregular ledges (8-26 px wide, jittered height) following
+      // the wall profile, with world-fixed strata and a shaded face on each drop.
+      const tops = new Array(GW).fill(Infinity);
+      const shift = new Array(GW).fill(0);           // strata offset per ledge block
+      for (const side of [0, 1]) {
+        const nodes = side === 0 ? L.left : L.right;
+        let d = 0;
+        let i = 0;
+        while (d < W / 2) {
+          const wSeg = Math.round((6 + hash(i, side, 415) * 26) / P) * P;
+          const base = interp(nodes, d + wSeg / 2);
+          const slope = Math.abs(interp(nodes, d + wSeg) - interp(nodes, d)) / Math.max(1, wSeg);
+          const jitter = (hash(i, side, 416) - 0.5) * (14 + 26 * Math.min(1, slope));  // rougher on the slope
+          const top = Math.round((base + jitter) / P) * P;
+          const off = Math.floor(hash(i, side, 417) * 4) * P;
+          for (let dd = d; dd < d + wSeg && dd < W / 2; dd += P) {
+            const gx = side === 0 ? Math.floor(dd / P) : GW - 1 - Math.floor(dd / P);
+            tops[gx] = top;
+            shift[gx] = off;
+          }
+          d += wSeg;
+          i++;
+        }
+      }
+      for (let gx = 0; gx < GW; gx++) {
+        const top = tops[gx];
+        if (!Number.isFinite(top) || top >= surfaceY) continue;
+        const towardMid = gx < GW / 2 ? 1 : -1;
+        const nextTop = gx + towardMid >= 0 && gx + towardMid < GW ? tops[gx + towardMid] : Infinity;
+        for (let gy = Math.floor(top / P); gy < GH; gy++) {
+          const y = gy * P;
+          let c;
+          if (y - top < P) c = CAVE_FAR_LEDGE;                             // lit ledge lip
+          else if (y < nextTop) c = CAVE_FAR_WALL[3];                      // exposed face of a drop
+          else {
+            const ys = y + shift[gx];
+            const band = Math.floor(ys / 14);
+            let t = band % 3 === 0 ? 2 : (band % 3 === 1 ? 0 : 1);
+            if (ys % 14 < P && (gx + gy) % 2 === 0) t = 3;                  // dithered seam
+            if (y - top < 3 * P) t = Math.max(t, 2);                        // shadow under the lip
+            if (hash(gx >> 1, gy >> 1, 413) > 0.9) t = Math.max(0, t - 1);
+            c = CAVE_FAR_WALL[t];
+          }
+          set(gx, gy, c);
+        }
+      }
+
+      // 3. Natural columns (stalactite met stalagmite): flared ends, ringed body,
+      // lit on the side that faces the central skylight.
+      for (const col of L.columns) {
+        for (let gy = 0; gy < GH; gy++) {
+          const y = gy * P;
+          const flareTop = Math.max(0, 1 - y / 80);
+          const flareBot = Math.max(0, 1 - (surfaceY - y) / 56);
+          const hw = 8 + 14 * flareTop * flareTop + 12 * flareBot * flareBot + Math.sin(y / 23) * 1.6 + Math.sin(y / 61) * 1.4;
+          const g0 = Math.floor((col.x - hw) / P);
+          const g1 = Math.floor((col.x + hw) / P);
+          for (let gx = g0; gx <= g1; gx++) {
+            const u = (gx - g0) / Math.max(1, g1 - g0);                     // 0 left .. 1 right
+            const v = col.lit > 0 ? 1 - u : u;                              // 0 lit side .. 1 shade
+            let t = v < 0.22 ? 0 : (v > 0.78 ? 3 : (v > 0.55 ? 2 : 1));
+            if (gy % 9 === 0 && t < 3) t += 1;                              // growth rings
+            if (hash(gx, gy >> 1, 414) > 0.93) t = Math.max(0, t - 1);
+            set(gx, gy, CAVE_COLUMN[t]);
+          }
+        }
+      }
+
+      // 4. Background stalagmites rising from the floor.
+      const midX = W / 2;
+      for (const m of L.mites) {
+        const cx = Math.floor(m.x / P);
+        const hV = Math.max(4, Math.round(m.h / P));
+        const litLeft = m.x > midX;                                         // faces the skylight
+        for (let d = 0; d < hV; d++) {
+          const wd = Math.max(1, Math.round(m.w * (1 - d / hV)));
+          const left = cx - (wd >> 1);
+          for (let k = 0; k < wd; k++) {
+            let t = 1;
+            if (wd > 1 && k === 0) t = litLeft ? 0 : 2;
+            if (wd > 1 && k === wd - 1) t = litLeft ? 2 : 0;
+            if (wd === 1) t = 0;
+            set(left + k, GH - 1 - d, CAVE_MITE[t]);
+          }
+        }
+      }
+      this._emitRuns(ctx, grid, GW, GH);
+    }
+
+    /** Roots hanging from the rim of the skylight opening (anchor, length, leaves, forks). */
+    _caveRootLayout() {
+      const W = CONFIG.CANVAS_WIDTH;
+      if (this._caveRoots && this._caveRootsW === W) return this._caveRoots;
+      const roots = [];
+      for (const side of [0, 1]) {
+        for (let i = 0; i < 11; i++) {
+          const h = (s) => this._cellHash(i, side, s);
+          if (h(421) < 0.28) continue;
+          const d = 226 + i * 8 + Math.floor(h(422) * 5);             // distance from the side wall
+          const y = d <= 290 ? this._caveEdge(d) : -(d - 290) / 0.35;  // ceiling edge or sky-band wall
+          const x = side === 0 ? d : W - 1 - d;
+          const len = Math.round(26 + h(423) * 56);
+          const leaves = [];
+          for (let k = 0; k < 3; k++) if (h(430 + k) > 0.45) leaves.push({ at: 0.25 + 0.25 * k + h(440 + k) * 0.15, dir: h(450 + k) > 0.5 ? 1 : -1 });
+          roots.push({
+            x: Math.floor(x / SKY_PX) * SKY_PX,
+            y: Math.floor(y / SKY_PX) * SKY_PX,
+            len,
+            amp: 3 + h(424) * 3,
+            phase: h(425) * Math.PI * 2,
+            fork: h(426) > 0.55 ? { at: 0.35 + h(427) * 0.2, len: 0.3 + h(428) * 0.2, dir: side === 0 ? 1 : -1 } : null,
+            leaves
+          });
+        }
+      }
+      this._caveRoots = roots;
+      this._caveRootsW = W;
+      return roots;
+    }
+
+    /** Where the sand trickles from a crack in the ceiling: the first spot clear of boulders. */
+    _caveTrickleSpot() {
+      const W = CONFIG.CANVAS_WIDTH;
+      const rocks = this._caveRockLayout();
+      for (const d of [196, 120, 230]) {
+        for (const x of [d, W - 1 - d]) {
+          if (rocks.some((r) => x >= r.x - 26 && x <= r.x + r.w + 26)) continue;
+          const xs = Math.floor(x / SKY_PX) * SKY_PX;
+          return { x: xs, y: Math.floor(this._caveEdge(d) / SKY_PX) * SKY_PX };
+        }
+      }
+      return null;
+    }
+
+    /**
+     * Per-frame cave life: roots swaying from the skylight rim (wind leans them)
+     * and a thin trickle of sand falling from a ceiling crack onto a small pile.
+     * Deterministic from frameCount; dimmed at night like the ground flora.
+     */
+    _drawCaveLife(b = this._p5Backend()) {
+      const P = SKY_PX;
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      const night = this._skyBodies().stars.alpha;
+      const dim = 1 - 0.45 * night;
+      const fillC = (c, a) => {
+        if (a === undefined) b.fill(Math.round(c[0] * dim), Math.round(c[1] * dim), Math.round(c[2] * dim));
+        else b.fill(Math.round(c[0] * dim), Math.round(c[1] * dim), Math.round(c[2] * dim), a);
+      };
+      const wind = Math.max(-1, Math.min(1, this.windX || 0));
+      b.noStroke();
+
+      // Swaying roots: the offset grows towards the tip.
+      const strand = (x0, y0, len, sway, phase, offset0, colour) => {
+        let prevDx = offset0;
+        const n = Math.max(2, Math.round(len / P));
+        for (let j = 0; j < n; j++) {
+          const f = j / n;
+          const dx = offset0 + Math.floor(((Math.sin(t * 0.9 + phase + f * 1.3) * sway + wind * 9) * Math.pow(f, 1.5)) / P) * P;
+          const c = j >= n - 2 ? CAVE_ROOT[2] : (j % 6 === 3 ? CAVE_ROOT[1] : colour);
+          fillC(c);
+          b.fillRect(x0 + dx, y0 + j * P, P, P);
+          if (Math.abs(dx - prevDx) >= 2 * P) b.fillRect(x0 + (dx + prevDx) / 2, y0 + j * P, P, P);
+          prevDx = dx;
+        }
+        return (f) => offset0 + Math.floor(((Math.sin(t * 0.9 + phase + f * 1.3) * sway + wind * 9) * Math.pow(f, 1.5)) / P) * P;
+      };
+      for (const r of this._caveRootLayout()) {
+        const at = strand(r.x, r.y, r.len, r.amp, r.phase, 0, CAVE_ROOT[0]);
+        for (const lf of r.leaves) {
+          const j = Math.round((lf.at * r.len) / P);
+          fillC(CAVE_ROOT_LEAF[j % 2]);
+          b.fillRect(r.x + at(lf.at) + lf.dir * P, r.y + j * P, P, P);
+          fillC(CAVE_ROOT_LEAF[0]);
+          b.fillRect(r.x + at(lf.at) + lf.dir * 2 * P, r.y + (j - 1) * P, P, P);
+        }
+        if (r.fork) {
+          const j0 = Math.round((r.fork.at * r.len) / P);
+          strand(r.x + r.fork.dir * P, r.y + j0 * P, r.len * r.fork.len, r.amp * 0.8, r.phase + 1.1, at(r.fork.at), CAVE_ROOT[1]);
+        }
+      }
+
+      // Sand trickle: a broken stream of grains scrolling down, a pile, a few hops.
+      const spot = this._caveTrickleSpot();
+      if (!spot) return;
+      const groundY = this._surfaceRow() * this.cell;
+      fillC(CAVE_ROCK_OUTLINE);
+      b.fillRect(spot.x - P, spot.y - 2 * P, P, P);
+      b.fillRect(spot.x, spot.y - P, P, P);
+      b.fillRect(spot.x + P, spot.y - 2 * P, P, P);
+      const pileTop = groundY - 4 * P;
+      const speed = 150;
+      for (let y = spot.y; y < pileTop; y += P) {
+        const cell = Math.floor((y - t * speed) / P);
+        const h = this._cellHash(cell, 3, 461);
+        if (h < 0.2) continue;                                   // gaps between clumps
+        let x = spot.x;
+        if (y > pileTop - 30 && h > 0.86) x += (h > 0.93 ? P : -P);  // grains spread near the pile
+        fillC(CAVE_SAND_GRAIN[h < 0.62 ? 1 : 2]);
+        b.fillRect(x, y, P, P);
+      }
+      for (let r = 0; r < 4; r++) {
+        const half = 7 - 2 * r;
+        fillC(CAVE_SAND_GRAIN[r === 3 ? 0 : (r === 0 ? 2 : 1)]);
+        b.fillRect(spot.x - half * P, groundY - (r + 1) * P, (2 * half + 1) * P, P);
+      }
+      for (let k = 0; k < 2; k++) {
+        const u = (t * 1.6 + k * 0.5) % 1;
+        const dir = k === 0 ? -1 : 1;
+        const gx = spot.x + dir * Math.floor((2 + u * 6)) * P;
+        const gy = pileTop - Math.floor((Math.sin(u * Math.PI) * 8) / P) * P + Math.floor(u * 3) * P;
+        fillC(CAVE_SAND_GRAIN[0], Math.round(255 * (1 - u * 0.6)));
+        b.fillRect(gx, gy, P, P);
+      }
+    }
+
+    /** Rock walls of the cave in the visual sky band (height E above the world). */
+    _caveWallTexture(E) {
+      if (E <= 0 || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const key = `${CONFIG.CANVAS_WIDTH}|${E}`;
+      if (this._wallTex && this._wallTexKey === key) return this._wallTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = Math.ceil(E / SKY_PX) * SKY_PX;
+      const P = SKY_PX;
+      const W = canvas.width;
+      const GW = Math.floor(W / P);
+      const GH = canvas.height / P;
+      const grid = new Array(GW * GH).fill(null);
+      const off = canvas.height - E;                 // texture rows above the band top
+      for (let gy = 0; gy < GH; gy++) {
+        const y = gy * P + 1 - off - E;               // world y (negative inside the band)
+        const up = Math.max(0, Math.min(1, -y / E));  // 0 at the world top, 1 at the band top
+        const outerX = 290 + E * 0.35 * up;
+        const innerX = 220 + E * 0.28 * up;
+        const worldRow = Math.floor(y / P);
+        for (let gx = 0; gx < GW; gx++) {
+          const xl = gx * P + 1;
+          const x = Math.min(xl, W - xl);             // mirror: both walls
+          if (x > outerX) continue;
+          let t = x <= innerX ? 3 : 1;
+          if (((worldRow % 5) + 5) % 5 === 2 && (gx + gy) % 2 === 0) t += 1;
+          if (this._cellHash(gx >> 1, worldRow >> 1, 201) > 0.86) t = Math.max(0, t - 1);
+          else if (this._cellHash(gx, worldRow, 202) < 0.08) t = Math.min(4, t + 1);
+          grid[gy * GW + gx] = x > outerX - P * 1.5 ? CAVE_ROCK_OUTLINE : CAVE_ROCK[t];
+        }
+      }
+      this._emitRuns(ctx, grid, GW, GH);
+      this._wallTex = canvas;
+      this._wallTexKey = key;
+      return canvas;
+    }
+
+    /** Draws a colour grid as merged horizontal runs. */
+    _emitRuns(ctx, grid, GW, GH) {
+      const P = SKY_PX;
+      for (let gy = 0; gy < GH; gy++) {
+        let gx = 0;
+        while (gx < GW) {
+          const c = grid[gy * GW + gx];
+          if (!c) { gx++; continue; }
+          let run = 1;
+          while (gx + run < GW) {
+            const n = grid[gy * GW + gx + run];
+            if (!n || n[0] !== c[0] || n[1] !== c[1] || n[2] !== c[2]) break;
+            run++;
+          }
+          ctx.fillStyle = `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+          ctx.fillRect(gx * P, gy * P, run * P, P);
+          gx += run;
+        }
+      }
+    }
+
     _drawClouds(b = this._p5Backend()) {
       const weather = this.weatherProfile || 'normal';
       const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
@@ -1792,27 +3370,35 @@
       const k = this._decorScaleX();
       const span = CONFIG.CANVAS_WIDTH + 140;
       const lift = (this.skyExtra || 0) * 0.45; // keep clouds in the upper sky
+      const night = this._skyBodies().stars.alpha; // 0 by day -> 1 at full night
       for (const cl of clouds) {
         const cx = (((cl.x * k + t) % span) + span) % span - 70;
-        this._pixelCloud(cx, cl.y - lift, cl.s, weather, b);
+        this._pixelCloud(cx, cl.y - lift, cl.s, weather, b, night);
       }
     }
 
-    /** Stepped pixel-art cloud: shifts between crisp white, rain slate, and drought wisp. */
-    _pixelCloud(x, y, s, weather = 'normal', b = this._p5Backend()) {
+    /**
+     * Stepped pixel-art cloud: shifts between crisp white, rain slate, and drought
+     * wisp; at night (`night` 0..1) it turns to a dim moonlit blue-grey.
+     */
+    _pixelCloud(x, y, s, weather = 'normal', b = this._p5Backend(), night = 0) {
+      // Underside -> deep night blue, top -> moonlit grey, proportional to night.
+      const moonlit = (rgb, target) => rgb.map((v, i) => Math.round(v + (target[i] - v) * night * 0.75));
+      const under = (rgb, a) => { const c = moonlit(rgb, [38, 50, 92]); b.fill(c[0], c[1], c[2], a); };
+      const top = (rgb, a) => { const c = moonlit(rgb, [128, 142, 182]); b.fill(c[0], c[1], c[2], a); };
       b.noStroke();
       if (weather === 'rain') {
-        b.fill(100, 116, 139, 210);
+        under([100, 116, 139], 210);
         b.fillRect(x, y + s * 0.6, s * 3.2, s * 0.85);
-        b.fill(148, 163, 184, 235);
+        top([148, 163, 184], 235);
       } else if (weather === 'drought') {
-        b.fill(254, 240, 138, 95);
+        under([254, 240, 138], 95);
         b.fillRect(x, y + s * 0.6, s * 3, s * 0.7);
-        b.fill(255, 251, 235, 115);
+        top([255, 251, 235], 115);
       } else {
-        b.fill(147, 197, 253, 180);
+        under([147, 197, 253], 180);
         b.fillRect(x, y + s * 0.6, s * 3, s * 0.8);
-        b.fill(255, 255, 255, 235);
+        top([255, 255, 255], 235);
       }
       b.fillRect(x, y + s * 0.4, s * 3, s * 0.8);
       b.fillRect(x + s * 0.6, y, s * 1.8, s * 0.8);
@@ -1833,18 +3419,261 @@
       // Distant soft reef ridge & coral head silhouettes on the horizon.
       this._drawReefHorizon(surfaceY, b);
 
-      // Layered reef seabed sand + coralline sub-layer.
-      b.noStroke();
-      b.fill(253, 230, 138);
-      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 18);
-      b.fill(234, 197, 102);
-      b.fillRect(0, surfaceY + 18, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 18);
-      this._drawReefFloorDetail(b);
+      // Rippled pixel-art seabed (cached texture); plain bands headless.
+      if (!this._blitGround(surfaceY, b)) {
+        // Layered reef seabed sand + coralline sub-layer.
+        b.noStroke();
+        b.fill(253, 230, 138);
+        b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 18);
+        b.fill(234, 197, 102);
+        b.fillRect(0, surfaceY + 18, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 18);
+        this._drawReefFloorDetail(b);
+      }
       this._reefFormations(surfaceY, b);
     }
 
-    /** Soft distant reef seamounts and coral head silhouettes in deep teal. */
+    /** Far-scenery layout of the reef: hazy far ridge, mid-ground shelves, and distant corals. */
+    _reefBackdropLayout() {
+      const W = CONFIG.CANVAS_WIDTH;
+      const far = [
+        [0, 112], [0.08, 124], [0.18, 92], [0.28, 70], [0.39, 96],
+        [0.50, 60], [0.62, 102], [0.73, 74], [0.84, 116], [0.93, 128], [1.0, 110]
+      ].map(([u, h]) => [Math.round(u * W), h]);
+      // Mid-ground reef shelves: asymmetrical side walls + two low central-flank outcrops.
+      const midLeft = [[0, 152], [0.07, 134], [0.14, 102], [0.20, 56], [0.23, 0]].map(([u, h]) => [Math.round(u * W), h]);
+      const midRight = [[0, 158], [0.06, 138], [0.13, 98], [0.19, 52], [0.23, 0]].map(([u, h]) => [Math.round(u * W), h]);
+      const outcrops = [
+        { x0: Math.round(0.30 * W), x1: Math.round(0.41 * W), h: 58 },
+        { x0: Math.round(0.60 * W), x1: Math.round(0.71 * W), h: 64 }
+      ];
+      return { far, midLeft, midRight, outcrops };
+    }
+
+    _reefBackdropTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const key = `${CONFIG.CANVAS_WIDTH}|${surfaceY}`;
+      if (this._reefFarTex && this._reefFarTexKey === key) return this._reefFarTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = surfaceY;
+      this._paintReefBackdrop(ctx, canvas.width, surfaceY);
+      this._reefFarTex = canvas;
+      this._reefFarTexKey = key;
+      return canvas;
+    }
+
+    _paintReefBackdrop(ctx, widthPx, surfaceY) {
+      const P = SKY_PX;
+      const W = widthPx;
+      const GW = Math.floor(W / P);
+      const GH = Math.floor(surfaceY / P);
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const L = this._reefBackdropLayout();
+      const interp = (nodes, x) => {
+        for (let i = 1; i < nodes.length; i++) {
+          const [x0, y0] = nodes[i - 1];
+          const [x1, y1] = nodes[i];
+          if (x <= x1) return y0 + (y1 - y0) * ((x - x0) / Math.max(1, x1 - x0));
+        }
+        return 0;
+      };
+
+      // Helper to paint stepped rocky reef mass from a per-column height map.
+      const paintMass = (heights, shift, palette, crestCol, salt) => {
+        for (let gx = 0; gx < GW; gx++) {
+          const hPx = heights[gx];
+          if (!(hPx > 0)) continue;
+          const top = Math.max(0, surfaceY - hPx);
+          const gyTop = Math.floor(top / P);
+          const prevH = gx > 0 ? heights[gx - 1] : hPx;
+          const nextH = gx < GW - 1 ? heights[gx + 1] : hPx;
+          const dropLeft = prevH < hPx;
+          const dropRight = nextH < hPx;
+          for (let gy = gyTop; gy < GH; gy++) {
+            const y = gy * P;
+            let c;
+            if (gy === gyTop) c = crestCol;
+            else if ((dropLeft && surfaceY - y > prevH) || (dropRight && surfaceY - y > nextH)) c = palette[3];
+            else {
+              const ys = y + shift[gx];
+              const band = Math.floor(ys / 16);
+              let t = band % 3 === 0 ? 2 : (band % 3 === 1 ? 0 : 1);
+              if (ys % 16 < P && (gx + gy) % 2 === 0) t = Math.min(3, t + 1);
+              if (gy - gyTop < 2) t = Math.max(t, 1);
+              if (hash(gx >> 1, gy >> 1, salt) > 0.89) t = Math.max(0, t - 1);
+              else if (hash(gx, gy, salt + 1) < 0.08) t = Math.min(3, t + 1);
+              c = palette[t];
+            }
+            set(gx, gy, c);
+          }
+        }
+      };
+
+      // Helper to paint distant muted coral silhouettes anchored on top of a reef shelf.
+      const drawCoral = (kind, cx, baseGy, pal, size) => {
+        if (baseGy <= 4 || baseGy >= GH) return;
+        const [hi, mid, shade] = pal;
+        if (kind === 'table') {
+          const h = 7 + size * 3;
+          const w = 12 + size * 5;
+          for (let d = 0; d < h; d++) {
+            set(cx, baseGy - d, shade);
+            if (d < 3) set(cx - 1, baseGy - d, mid);
+          }
+          const plateY = baseGy - h;
+          for (let dx = -w; dx <= w; dx++) {
+            set(cx + dx, plateY, hi);
+            set(cx + dx, plateY + 1, Math.abs(dx) > w - 3 ? shade : mid);
+            if (Math.abs(dx) < w - 2) set(cx + dx, plateY + 2, shade);
+          }
+          if (size >= 2) {
+            const w2 = Math.floor(w * 0.65);
+            const y2 = plateY - 4;
+            for (let d = 1; d < 4; d++) set(cx + 2, plateY - d, shade);
+            for (let dx = -w2; dx <= w2; dx++) {
+              set(cx + 2 + dx, y2, hi);
+              set(cx + 2 + dx, y2 + 1, mid);
+            }
+          }
+        } else if (kind === 'dome') {
+          const r = 5 + size * 2;
+          for (let dy = 0; dy <= r; dy++) {
+            const hw = Math.round(Math.sqrt(Math.max(0, r * r - dy * dy * 1.15)));
+            for (let dx = -hw; dx <= hw; dx++) {
+              const groove = ((dx + dy * 2) % 4 === 0 && hash(cx + dx, baseGy - dy, 521) > 0.45);
+              let col = groove ? shade : (dy > r * 0.65 && dx < 0 ? hi : mid);
+              if (dx > hw - 2 || dy === 0) col = shade;
+              set(cx + dx, baseGy - dy, col);
+            }
+          }
+        } else if (kind === 'tubes') {
+          const count = 2 + (size % 3);
+          for (let t = 0; t < count; t++) {
+            const tx = cx + (t - 1) * 4;
+            const th = 7 + ((t * 5 + size * 3) % 9);
+            const w = t === 1 ? 3 : 2;
+            for (let d = 0; d < th; d++) {
+              for (let k = 0; k < w; k++) {
+                set(tx + k, baseGy - d, d === th - 1 && k === 1 ? shade : (k === 0 ? hi : mid));
+              }
+            }
+          }
+        } else {
+          // Branching staghorn / sea-fan silhouette.
+          const h = 10 + size * 4;
+          for (let d = 0; d < h; d++) {
+            set(cx, baseGy - d, d > h - 3 ? hi : mid);
+            if (d === Math.floor(h * 0.35) || d === Math.floor(h * 0.68)) {
+              const span = 4 + size * 2;
+              for (let b = 1; b <= span; b++) {
+                const up = Math.floor(b * 0.7);
+                set(cx - b, baseGy - d - up, b === span ? hi : mid);
+                set(cx + b, baseGy - d - up, b === span ? hi : shade);
+                if (b === span - 1) {
+                  set(cx - b, baseGy - d - up - 1, hi);
+                  set(cx + b, baseGy - d - up - 1, hi);
+                }
+              }
+            }
+          }
+        }
+      };
+
+      // 1. Far hazy reef ridge across the full width (segmented stepped ledges).
+      const farH = new Array(GW).fill(0);
+      const farShift = new Array(GW).fill(0);
+      for (let x = 0, i = 0; x < W; i++) {
+        const wSeg = Math.round((8 + hash(i, 1, 501) * 24) / P) * P;
+        const base = interp(L.far, x + wSeg * 0.5);
+        const jitter = (hash(i, 2, 501) - 0.5) * 14;
+        const hPx = Math.max(24, Math.round((base + jitter) / P) * P);
+        const off = Math.floor(hash(i, 3, 501) * 4) * P;
+        for (let xx = x; xx < x + wSeg && xx < W; xx += P) {
+          const gx = Math.floor(xx / P);
+          farH[gx] = hPx;
+          farShift[gx] = off;
+        }
+        x += wSeg;
+      }
+      paintMass(farH, farShift, REEF_FAR_RIDGE, REEF_FAR_CREST, 503);
+
+      // Far coral heads sitting on the far ridge (drawn behind mid-ground shelves).
+      const kinds = ['table', 'dome', 'branch', 'tubes'];
+      for (let i = 0; i < 16; i++) {
+        const gx = Math.floor((0.04 + (i / 16) * 0.92 + (hash(i, 4, 511) - 0.5) * 0.03) * GW);
+        if (gx < 4 || gx >= GW - 4 || farH[gx] <= 0) continue;
+        const baseGy = Math.floor((surfaceY - farH[gx]) / P) + 1;
+        const kind = kinds[Math.floor(hash(i, 5, 511) * kinds.length)];
+        const pal = REEF_CORAL_SIL[Math.floor(hash(i, 6, 511) * REEF_CORAL_SIL.length)];
+        const size = 1 + Math.floor(hash(i, 7, 511) * 2);
+        drawCoral(kind, gx, baseGy, pal, size);
+      }
+
+      // 2. Mid-ground reef shelves (flanking walls + two low central-flank mounds).
+      const midH = new Array(GW).fill(0);
+      const midShift = new Array(GW).fill(0);
+      for (const side of [0, 1]) {
+        const nodes = side === 0 ? L.midLeft : L.midRight;
+        const maxD = nodes[nodes.length - 1][0];
+        for (let d = 0, i = 0; d < maxD; i++) {
+          const wSeg = Math.round((6 + hash(i, side, 505) * 18) / P) * P;
+          const base = interp(nodes, d + wSeg * 0.5);
+          if (base <= 4) { d += wSeg; continue; }
+          const jitter = (hash(i, side, 506) - 0.5) * 14;
+          const hPx = Math.max(0, Math.round((base + jitter) / P) * P);
+          const off = Math.floor(hash(i, side, 507) * 4) * P;
+          for (let dd = d; dd < d + wSeg && dd < maxD; dd += P) {
+            const gx = side === 0 ? Math.floor(dd / P) : GW - 1 - Math.floor(dd / P);
+            midH[gx] = hPx;
+            midShift[gx] = off;
+          }
+          d += wSeg;
+        }
+      }
+      for (let oi = 0; oi < L.outcrops.length; oi++) {
+        const oc = L.outcrops[oi];
+        const span = oc.x1 - oc.x0;
+        for (let x = oc.x0, i = 0; x < oc.x1; i++) {
+          const wSeg = Math.round((6 + hash(i, oi, 508) * 16) / P) * P;
+          const u = ((x + wSeg * 0.5 - oc.x0) / Math.max(1, span)) * 2 - 1;
+          const dome = Math.pow(Math.max(0, 1 - u * u), 0.7);
+          const hPx = Math.max(0, Math.round((oc.h * dome + (hash(i, oi, 509) - 0.5) * 8) / P) * P);
+          const off = Math.floor(hash(i, oi, 510) * 4) * P;
+          for (let xx = x; xx < x + wSeg && xx < oc.x1; xx += P) {
+            const gx = Math.floor(xx / P);
+            if (hPx > midH[gx]) { midH[gx] = hPx; midShift[gx] = off; }
+          }
+          x += wSeg;
+        }
+      }
+      paintMass(midH, midShift, REEF_MID_WALL, REEF_MID_LEDGE, 515);
+
+      // Mid-ground coral silhouettes anchored on the mid shelves/outcrops.
+      for (let i = 0; i < 12; i++) {
+        const gx = Math.floor((0.03 + (i / 12) * 0.94) * GW);
+        if (gx < 4 || gx >= GW - 4 || midH[gx] < 24) continue;
+        const baseGy = Math.floor((surfaceY - midH[gx]) / P) + 1;
+        const kind = kinds[(i + 1) % kinds.length];
+        const pal = REEF_CORAL_SIL[(i + 2) % REEF_CORAL_SIL.length];
+        const size = midH[gx] > 90 ? 2 : 1;
+        drawCoral(kind, gx, baseGy, pal, size);
+      }
+
+      this._emitRuns(ctx, grid, GW, GH);
+    }
+
+    /** Soft distant reef seamounts and coral head silhouettes (pixel art cached; flat fallback headless). */
     _drawReefHorizon(surfaceY, b = this._p5Backend()) {
+      const far = b && typeof b.blit === 'function' ? this._reefBackdropTexture() : null;
+      if (far) {
+        b.blit(far, 0, 0);
+        return;
+      }
       const k = this._decorScaleX();
       b.noStroke();
       b.fill(12, 92, 118, 135);
@@ -1863,6 +3692,240 @@
         const tx = tx0 * k;
         b.fillRect(tx + tw * 0.38, surfaceY - tyOff, tw * 0.24, tyOff);
         b.ellipse(tx + tw * 0.5, surfaceY - tyOff, tw, 14);
+      }
+    }
+
+    /** Tall background kelp stems placed in open channels and side shelves (clear of foreground boulders). */
+    _reefKelpLayout() {
+      const W = CONFIG.CANVAS_WIDTH;
+      if (this._reefKelp && this._reefKelpW === W) return this._reefKelp;
+      const rocks = this._reefRockLayout();
+      const stems = [];
+      const fracs = [0.04, 0.22, 0.26, 0.48, 0.52, 0.72, 0.94];
+      for (let i = 0; i < fracs.length; i++) {
+        const x = Math.floor((fracs[i] * W) / SKY_PX) * SKY_PX;
+        if (rocks.some((r) => x >= r.x - 12 && x <= r.x + r.w + 12)) continue;
+        const h = (s) => this._cellHash(i, 1, s);
+        stems.push({
+          x,
+          len: Math.round(38 + h(531) * 42),
+          amp: 3 + h(532) * 3.5,
+          phase: h(533) * Math.PI * 2
+        });
+      }
+      this._reefKelp = stems;
+      this._reefKelpW = W;
+      return stems;
+    }
+
+    /** Animated anemone tufts sitting on top of the four reef boulders. */
+    _reefAnemoneLayout() {
+      const surfaceY = this._surfaceRow() * this.cell;
+      const key = `${CONFIG.CANVAS_WIDTH}|${surfaceY}`;
+      if (this._reefAnemones && this._reefAnemonesKey === key) return this._reefAnemones;
+      const P = SKY_PX;
+      const rocks = this._reefRockLayout();
+      const LIFE = REEF_BOULDER_STYLE.life;
+      const out = [];
+      rocks.forEach((r, ri) => {
+        const x0 = Math.floor(r.x / P);
+        const w = Math.floor(r.w / P);
+        const count = w > 50 ? 2 : 1;
+        for (let a = 0; a < count; a++) {
+          const i = 3 + Math.floor(this._cellHash(a, ri, 114) * (w - 6));
+          const col = LIFE[Math.floor(this._cellHash(a, ri, 115) * LIFE.length)];
+          const tip = [Math.min(255, col[0] + 30), Math.min(255, col[1] + 50), Math.min(255, col[2] + 40)];
+          const topH = this._boulderHeightAt(r, ri, i);
+          out.push({
+            x: (x0 + i) * P,
+            y: surfaceY - topH * P,
+            col,
+            tip,
+            phase: this._cellHash(a, ri, 541) * Math.PI * 2
+          });
+        }
+      });
+      this._reefAnemones = out;
+      this._reefAnemonesKey = key;
+      return out;
+    }
+
+    /** Deterministic seabed/rock micro-bubble vents for the coral reef. */
+    _reefBubbleVents() {
+      const W = CONFIG.CANVAS_WIDTH;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const key = `${W}|${surfaceY}`;
+      if (this._reefVents && this._reefVentsKey === key) return this._reefVents;
+      const rocks = this._reefRockLayout();
+      const vents = [
+        { x: rocks[0].x + Math.round(rocks[0].w * 0.65), y: surfaceY - Math.round(rocks[0].h * 0.72), period: 4.4, seed: 1 },
+        { x: rocks[1].x + Math.round(rocks[1].w * 0.30), y: surfaceY - Math.round(rocks[1].h * 0.85), period: 5.8, seed: 2 },
+        { x: Math.round(W * 0.46), y: surfaceY - 4, period: 5.1, seed: 3 },
+        { x: rocks[3].x + Math.round(rocks[3].w * 0.45), y: surfaceY - Math.round(rocks[3].h * 0.82), period: 6.4, seed: 4 }
+      ].map((v) => ({ ...v, x: Math.floor(v.x / SKY_PX) * SKY_PX, y: Math.floor(v.y / SKY_PX) * SKY_PX }));
+      this._reefVents = vents;
+      this._reefVentsKey = key;
+      return vents;
+    }
+
+    /**
+     * Per-frame reef life: rippling water surface, seabed caustics, tall swaying
+     * background kelp, waving anemones on boulders and rising micro-bubble vents.
+     * Deterministic from frameCount; dimmed at night like ground flora.
+     */
+    _drawReefLife(surfaceY, b = this._p5Backend()) {
+      const P = SKY_PX;
+      const W = CONFIG.CANVAS_WIDTH;
+      const GW = Math.floor(W / P);
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      const night = this._skyBodies().stars.alpha;
+      const day = Math.max(0.15, 1 - night * 0.82);
+      const dim = 1 - 0.45 * night;
+      const flow = this.getAverageWaterFlow().flowX || 0;
+      const rockSpans = this._reefRockLayout();
+      const fillDim = (c, a) => {
+        const r = Math.round(c[0] * dim);
+        const g = Math.round(c[1] * dim);
+        const bl = Math.round(c[2] * dim);
+        if (a === undefined) b.fill(r, g, bl);
+        else b.fill(r, g, bl, a);
+      };
+      b.noStroke();
+
+      // 1. Water surface wave highlight at the very top of the underwater view.
+      if (day > 0.2) {
+        const topY = -(this.skyExtra || 0);
+        const crestAlpha = Math.round(135 * day);
+        const subAlpha = Math.round(80 * day);
+        let gx = 0;
+        while (gx < GW) {
+          const wv = Math.sin(gx * 0.09 - t * (1.1 + Math.abs(flow) * 1.4)) + 0.5 * Math.sin(gx * 0.21 + t * 0.75);
+          if (wv <= 0.45) { gx++; continue; }
+          const high = wv > 0.92;
+          const gx0 = gx;
+          while (gx + 1 < GW) {
+            const nw = Math.sin((gx + 1) * 0.09 - t * (1.1 + Math.abs(flow) * 1.4)) + 0.5 * Math.sin((gx + 1) * 0.21 + t * 0.75);
+            if ((nw > 0.92) !== high || nw <= 0.45) break;
+            gx++;
+          }
+          const runW = (gx - gx0 + 1) * P;
+          b.fill(high ? 255 : 186, high ? 255 : 230, high ? 255 : 253, high ? crestAlpha : subAlpha);
+          b.fillRect(gx0 * P, topY + (high ? 0 : P), runW, P);
+          gx++;
+        }
+      }
+
+      // 2. Animated caustic light shimmer along the seabed crest (skipping boulders).
+      if (day > 0.25) {
+        const caustAlpha = Math.round(92 * day);
+        b.fill(255, 252, 224, caustAlpha);
+        let gx = 0;
+        while (gx < GW) {
+          const px = gx * P;
+          if (rockSpans.some((r) => px >= r.x - 4 && px <= r.x + r.w + 4)) { gx++; continue; }
+          const cv = Math.sin(gx * 0.14 - t * (1.4 + flow * 0.9)) + Math.cos(gx * 0.07 + t * 0.85);
+          if (cv <= 1.1) { gx++; continue; }
+          const gx0 = gx;
+          while (gx + 1 < GW) {
+            const npx = (gx + 1) * P;
+            if (rockSpans.some((r) => npx >= r.x - 4 && npx <= r.x + r.w + 4)) break;
+            const ncv = Math.sin((gx + 1) * 0.14 - t * (1.4 + flow * 0.9)) + Math.cos((gx + 1) * 0.07 + t * 0.85);
+            if (ncv <= 1.1) break;
+            gx++;
+          }
+          b.fillRect(gx0 * P, surfaceY, (gx - gx0 + 1) * P, P);
+          gx++;
+        }
+      }
+
+      // 3. Tall swaying background kelp in open channels & side shelves.
+      const flowLean = Math.max(-7, Math.min(7, flow * 9));
+      for (const k of this._reefKelpLayout()) {
+        const n = Math.max(4, Math.round(k.len / P));
+        let prevDx = 0;
+        for (let j = 0; j < n; j++) {
+          const f = j / n;
+          const dx = Math.round(((flowLean + Math.sin(t * 1.15 + k.phase - f * 2.1) * k.amp) * Math.pow(f, 1.35)) / P) * P;
+          const col = j >= n - 2 ? REEF_KELP[2] : (j < 4 ? REEF_KELP[0] : REEF_KELP[1]);
+          fillDim(col);
+          const y = surfaceY - (j + 1) * P;
+          b.fillRect(k.x + dx, y, P, P);
+          if (Math.abs(dx - prevDx) >= 2 * P) b.fillRect(k.x + (dx + prevDx) / 2, y, P, P);
+          if (j > 3 && j < n - 2 && j % 5 === 0) {
+            const side = ((j / 5) % 2 === 0 ? 1 : -1) * P;
+            fillDim(REEF_KELP[2]);
+            b.fillRect(k.x + dx + side, y, P, P);
+            b.fillRect(k.x + dx + side * 2, y - P, P, P);
+          }
+          prevDx = dx;
+        }
+      }
+
+      // 4. Swaying anemones on top of the reef boulders (tips glow softly at night).
+      for (const an of this._reefAnemoneLayout()) {
+        const sway = Math.round((flow * 1.6 + Math.sin(t * 1.8 + an.phase)) * 0.9) * P;
+        fillDim(an.col);
+        b.fillRect(an.x - P, an.y - P, 3 * P, P); // base disc
+        for (const [dx, hgt, idx] of [[-1, 2, 0], [0, 3, 1], [1, 2, 2]]) {
+          const tipSway = idx === 1 ? sway : Math.round((flow * 1.5 + Math.sin(t * 1.8 + an.phase + idx * 0.7)) * 0.8) * P;
+          for (let step = 1; step <= hgt; step++) {
+            const ox = step === hgt ? tipSway : 0;
+            if (step === hgt && night > 0.05) {
+              const g = 0.65 * night;
+              b.fill(
+                Math.round(an.tip[0] * dim * (1 - g) + 103 * g),
+                Math.round(an.tip[1] * dim * (1 - g) + 232 * g),
+                Math.round(an.tip[2] * dim * (1 - g) + 249 * g)
+              );
+            } else {
+              fillDim(step === hgt ? an.tip : an.col);
+            }
+            b.fillRect(an.x + dx * P + ox, an.y - step * P, P, P);
+          }
+        }
+      }
+
+      // 5. Periodic rising micro-bubbles from reef vents.
+      const topLimit = Math.max(40, surfaceY * 0.16);
+      for (const v of this._reefBubbleVents()) {
+        const riseSpan = Math.max(40, v.y - topLimit);
+        const speed = 38;
+        const travelS = riseSpan / speed;
+        const basePhase = this._cellHash(v.seed, 0, 551) * v.period;
+        for (let bi = 0; bi < 3; bi++) {
+          const offset = basePhase + bi * 0.42;
+          const age = (t + offset) % v.period;
+          if (age > travelS) continue;
+          const u = age / travelS;
+          const bx = Math.round((v.x + Math.sin(age * 3.4 + v.seed + bi) * 4 + flow * age * 16) / P) * P;
+          const by = Math.round((v.y - age * speed) / P) * P;
+          const alpha = Math.round(210 * (1 - u * 0.75) * dim);
+          if (alpha < 18) continue;
+          b.fill(186, 230, 253, alpha);
+          b.fillRect(bx, by, P, P);
+          if (bi === 0) {
+            b.fill(255, 255, 255, alpha);
+            b.fillRect(bx, by - P, P, P);
+          }
+        }
+      }
+
+      // 6. Nocturnal reef bioluminescence: drifting plankton motes & faint shelf glow.
+      if (night > 0.08) {
+        for (let i = 0; i < 18; i++) {
+          const hx = this._cellHash(i, 1, 561);
+          const hy = this._cellHash(i, 2, 561);
+          const hp = this._cellHash(i, 3, 561);
+          const pulse = 0.5 + 0.5 * Math.sin(t * (1.1 + hp * 1.4) + hp * 6.283);
+          const al = Math.round(165 * night * pulse);
+          if (al < 16) continue;
+          const bx = Math.round((((hx * W + flow * t * 14 + Math.sin(t * 0.7 + i) * 10) % W) + W) % W / P) * P;
+          const by = Math.round((surfaceY - 14 - hy * 165 - Math.cos(t * 0.6 + i) * 6) / P) * P;
+          if (i % 3 === 0) b.fill(167, 139, 250, al);
+          else b.fill(34, 211, 238, al);
+          b.fillRect(bx, by, P, P);
+        }
       }
     }
 
@@ -1892,6 +3955,12 @@
     }
 
     _reefFormations(surfaceY, b = this._p5Backend()) {
+      // Pixel-art boulders (cached texture); the plain rounded blocks remain as fallback.
+      const tex = b && typeof b.blit === 'function' ? this._reefRockTexture() : null;
+      if (tex) {
+        b.blit(tex, 0, surfaceY - tex.height);
+        return;
+      }
       const rocks = [
         { x: 84, w: 68, h: 36, c: [148, 163, 184] },
         { x: 305, w: 96, h: 48, c: [100, 116, 139] },
@@ -1929,25 +3998,34 @@
       // framing the central overhead skylight opening (purely atmospheric).
       this._drawCaveVault(b);
 
-      // Stratified desert sand below y = 480.
-      b.noStroke();
-      b.fill(234, 179, 8);
-      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 14);
-      b.fill(202, 138, 4);
-      b.fillRect(0, surfaceY + 14, CONFIG.CANVAS_WIDTH, 38);
-      b.fill(168, 108, 6);
-      b.fillRect(0, surfaceY + 52, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 52);
-      this._drawSandStrata(b);
+      // Stratified pixel-art cave sand (cached texture); plain bands headless.
+      if (!this._blitGround(surfaceY, b)) {
+        // Stratified desert sand below y = 480.
+        b.noStroke();
+        b.fill(234, 179, 8);
+        b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 14);
+        b.fill(202, 138, 4);
+        b.fillRect(0, surfaceY + 14, CONFIG.CANVAS_WIDTH, 38);
+        b.fill(168, 108, 6);
+        b.fillRect(0, surfaceY + 52, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 52);
+        this._drawSandStrata(b);
+      }
     }
 
     /** Layered warm sandstone canyon ledges and desert dunes along the horizon. */
     _drawAridCanyonBackdrop(surfaceY, b = this._p5Backend()) {
       const W = CONFIG.CANVAS_WIDTH;
       b.noStroke();
-      // Back canyon sandstone wall strata.
-      b.fill(217, 164, 88, 135);
-      b.rect(0, surfaceY - 120, 210, 120, 0, 26, 0, 0);
-      b.rect(W - 220, surfaceY - 135, 220, 135, 28, 0, 0, 0);
+      // Far stratified walls, natural columns and background stalagmites (cached
+      // pixel art); two translucent wall blocks as headless fallback.
+      const far = b && typeof b.blit === 'function' ? this._caveBackdropTexture() : null;
+      if (far) {
+        b.blit(far, 0, 0);
+      } else {
+        b.fill(217, 164, 88, 135);
+        b.rect(0, surfaceY - 120, 210, 120, 0, 26, 0, 0);
+        b.rect(W - 220, surfaceY - 135, 220, 135, 28, 0, 0, 0);
+      }
 
       // Soft warm sand dunes rolling across the cave floor horizon.
       b.fill(224, 168, 46, 175);
@@ -1956,7 +4034,13 @@
       b.ellipse(520 * k, surfaceY, 440 * k, 52);
       b.ellipse(830 * k, surfaceY, 340 * k, 68);
 
-      // Decorative limestone boulders resting on the surface.
+      // Decorative limestone / sandstone boulders resting on the surface
+      // (pixel-art cached texture; plain blocks as headless fallback).
+      const boulders = b && typeof b.blit === 'function' ? this._caveRockTexture() : null;
+      if (boulders) {
+        b.blit(boulders, 0, surfaceY - boulders.height);
+        return;
+      }
       const rocks = [
         { x: 150, w: 78, h: 32 },
         { x: 435, w: 102, h: 42 },
@@ -1970,6 +4054,12 @@
 
     /** Draws atmospheric cave ceiling arches & stalactites on upper left/right corners. */
     _drawCaveVault(b = this._p5Backend()) {
+      // Pixel-art ceiling shoulders and stalactites (cached); flat shapes as fallback.
+      const vault = b && typeof b.blit === 'function' ? this._caveVaultTexture() : null;
+      if (vault) {
+        b.blit(vault, 0, 0);
+        return;
+      }
       const W = CONFIG.CANVAS_WIDTH;
       b.noStroke();
       // Dark warm sandstone ceiling shoulders leaving central skylight wide open.

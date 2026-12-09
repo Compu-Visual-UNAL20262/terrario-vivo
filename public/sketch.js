@@ -417,7 +417,17 @@ function _setupPixelHud() {
     if (firstTool && firstTool.parentNode && firstTool.parentNode.classList) {
       firstTool.parentNode.classList.add('qb-hotbar');
     }
-    if (refs.quickHeatmapBtn) refs.quickHeatmapBtn.classList.add('qb-heatmap');
+    // Scanner [H]: a captioned slot under the Gallery in the left column
+    // (same look as the Gallery); the floating corner button is the fallback.
+    const scan = refs.quickHeatmapBtn;
+    const hotbar = firstTool && firstTool.parentNode;
+    if (scan && hotbar && typeof hotbar.appendChild === 'function') {
+      scan.classList.add('qb-scanner-slot');
+      scan.dataset.label = 'Escáner';
+      hotbar.appendChild(scan);
+    } else if (scan) {
+      scan.classList.add('qb-heatmap');
+    }
 
     // 2. Fullscreen joins Pausar / Paso / Resetear at the top. The quick-bar
     //    experiments and PNG groups stay hidden in pixel mode (CSS): experiments
@@ -1250,6 +1260,7 @@ function _insideCanvas(pt) {
 function _faunaWorld() {
   const solar = typeof simEngine.getSolarState === 'function' ? simEngine.getSolarState() : null;
   const wind = typeof envGrid.getWindVector === 'function' ? envGrid.getWindVector() : null;
+  const flow = typeof envGrid.getAverageWaterFlow === 'function' ? envGrid.getAverageWaterFlow() : null;
   return {
     biomeId: appState.activeBiomeId,
     plants: simEngine.plants,
@@ -1258,7 +1269,9 @@ function _faunaWorld() {
     windY: wind ? wind.windY || 0 : 0,
     isNight: Boolean(solar && solar.isNight),
     surfaceY: envGrid._surfaceRow() * CONFIG.CELL_SIZE,
-    groundAt: _faunaGroundAt
+    groundAt: _faunaGroundAt,
+    flowX: flow ? flow.flowX || 0 : 0,
+    flowY: flow ? flow.flowY || 0 : 0
   };
 }
 

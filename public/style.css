@@ -3619,13 +3619,15 @@ body.pixel-hud .qb-hotbar .tool-btn {
   }
 
   body.pixel-hud .qb-hotbar .tool-btn kbd,
-  body.pixel-hud .qb-hotbar .qb-gallery-slot kbd {
+  body.pixel-hud .qb-hotbar .qb-gallery-slot kbd,
+  body.pixel-hud .qb-hotbar .qb-scanner-slot kbd {
     top: 7px;
     left: 7px;
     font-size: 8px;
   }
 
-  body.pixel-hud .qb-hotbar .qb-gallery-slot::after {
+  body.pixel-hud .qb-hotbar .qb-gallery-slot::after,
+  body.pixel-hud .qb-hotbar .qb-scanner-slot::after {
     font-size: 13px;
     bottom: -14px;
   }
@@ -4823,7 +4825,8 @@ body.pixel-hud .qb-hotbar .qb-hotbar-divider {
   pointer-events: none;
 }
 
-body.pixel-hud .qb-hotbar .qb-gallery-slot {
+body.pixel-hud .qb-hotbar .qb-gallery-slot,
+body.pixel-hud .qb-hotbar .qb-scanner-slot {
   position: relative;
   flex: 0 0 auto;
   width: var(--slot-size);
@@ -4842,22 +4845,26 @@ body.pixel-hud .qb-hotbar .qb-gallery-slot {
   cursor: pointer;
 }
 
-body.pixel-hud .qb-hotbar .qb-gallery-slot:hover {
+body.pixel-hud .qb-hotbar .qb-gallery-slot:hover,
+body.pixel-hud .qb-hotbar .qb-scanner-slot:hover {
   background-image: url("./assets/ui/slot_hover.png");
 }
 
-body.pixel-hud .qb-hotbar .qb-gallery-slot.active {
+body.pixel-hud .qb-hotbar .qb-gallery-slot.active,
+body.pixel-hud .qb-hotbar .qb-scanner-slot.active {
   background-image: url("./assets/ui/slot_selected.png");
   filter: drop-shadow(0 2px 0 rgba(26, 26, 26, 0.4)) drop-shadow(0 0 6px rgba(250, 204, 21, 0.85));
 }
 
-body.pixel-hud .qb-hotbar .qb-gallery-slot:active {
+body.pixel-hud .qb-hotbar .qb-gallery-slot:active,
+body.pixel-hud .qb-hotbar .qb-scanner-slot:active {
   background-image: url("./assets/ui/slot_pressed.png");
   transform: translateY(2px);
 }
 
 /* Crisp 16x16 pixel-art framed landscape icon */
-body.pixel-hud .qb-hotbar .qb-gallery-slot::before {
+body.pixel-hud .qb-hotbar .qb-gallery-slot::before,
+body.pixel-hud .qb-hotbar .qb-scanner-slot::before {
   content: "";
   position: absolute;
   inset: calc(var(--slot-size) * 0.13) 0 0 calc(var(--slot-size) * 0.1);
@@ -4871,11 +4878,13 @@ body.pixel-hud .qb-hotbar .qb-gallery-slot::before {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='2' width='14' height='12' fill='%232c181e'/%3E%3Crect x='2' y='3' width='12' height='10' fill='%23d48c49'/%3E%3Crect x='3' y='4' width='10' height='8' fill='%237dd3fc'/%3E%3Crect x='10' y='5' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='3' y='9' width='10' height='2' fill='%234cb549'/%3E%3Crect x='5' y='7' width='3' height='2' fill='%236cc95a'/%3E%3Crect x='3' y='11' width='10' height='1' fill='%23693e28'/%3E%3C/svg%3E");
 }
 
-body.pixel-hud .qb-hotbar .qb-gallery-slot.active::before {
+body.pixel-hud .qb-hotbar .qb-gallery-slot.active::before,
+body.pixel-hud .qb-hotbar .qb-scanner-slot.active::before {
   transform: translateY(-2px) scale(1.06);
 }
 
-body.pixel-hud .qb-hotbar .qb-gallery-slot kbd {
+body.pixel-hud .qb-hotbar .qb-gallery-slot kbd,
+body.pixel-hud .qb-hotbar .qb-scanner-slot kbd {
   display: block;
   position: absolute;
   top: calc(var(--slot-size) * 0.2);
@@ -4889,7 +4898,8 @@ body.pixel-hud .qb-hotbar .qb-gallery-slot kbd {
 }
 
 /* Visible pixel caption underneath Option 6 so touch/new users spot it immediately */
-body.pixel-hud .qb-hotbar .qb-gallery-slot::after {
+body.pixel-hud .qb-hotbar .qb-gallery-slot::after,
+body.pixel-hud .qb-hotbar .qb-scanner-slot::after {
   content: attr(data-label);
   position: absolute;
   left: 50%;
@@ -4903,8 +4913,18 @@ body.pixel-hud .qb-hotbar .qb-gallery-slot::after {
   pointer-events: none;
 }
 
-body.pixel-hud .qb-hotbar .qb-gallery-slot.active::after {
+body.pixel-hud .qb-hotbar .qb-gallery-slot.active::after,
+body.pixel-hud .qb-hotbar .qb-scanner-slot.active::after {
   color: #ffd166;
+}
+
+/* Scanner slot [H] under the Gallery: magnifier icon, room for the caption above. */
+body.pixel-hud .qb-hotbar .qb-scanner-slot {
+  margin-top: 18px;
+}
+
+body.pixel-hud .qb-hotbar .qb-scanner-slot::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='4' y='1' width='5' height='1' fill='%232c181e'/%3E%3Crect x='2' y='2' width='2' height='1' fill='%232c181e'/%3E%3Crect x='9' y='2' width='2' height='1' fill='%232c181e'/%3E%3Crect x='1' y='4' width='1' height='5' fill='%232c181e'/%3E%3Crect x='11' y='4' width='1' height='5' fill='%232c181e'/%3E%3Crect x='2' y='9' width='2' height='1' fill='%232c181e'/%3E%3Crect x='9' y='9' width='2' height='1' fill='%232c181e'/%3E%3Crect x='4' y='10' width='5' height='1' fill='%232c181e'/%3E%3Crect x='2' y='3' width='1' height='1' fill='%232c181e'/%3E%3Crect x='10' y='3' width='1' height='1' fill='%232c181e'/%3E%3Crect x='2' y='8' width='1' height='1' fill='%232c181e'/%3E%3Crect x='10' y='8' width='1' height='1' fill='%232c181e'/%3E%3Crect x='4' y='2' width='5' height='8' fill='%237dd3fc'/%3E%3Crect x='2' y='4' width='9' height='4' fill='%237dd3fc'/%3E%3Crect x='3' y='3' width='7' height='6' fill='%237dd3fc'/%3E%3Crect x='3' y='6' width='7' height='2' fill='%2334d399'/%3E%3Crect x='4' y='8' width='5' height='1' fill='%2310b981'/%3E%3Crect x='4' y='3' width='2' height='1' fill='%23ffffff'/%3E%3Crect x='3' y='4' width='1' height='2' fill='%23ffffff'/%3E%3Crect x='10' y='10' width='2' height='2' fill='%232c181e'/%3E%3Crect x='11' y='11' width='2' height='2' fill='%23693e28'/%3E%3Crect x='12' y='12' width='2' height='2' fill='%232c181e'/%3E%3Crect x='13' y='13' width='2' height='2' fill='%232c181e'/%3E%3Crect x='12' y='11' width='1' height='1' fill='%23c07940'/%3E%3Crect x='13' y='12' width='1' height='1' fill='%23c07940'/%3E%3C/svg%3E");
 }
 
 /* Toast action button ("Deshacer") in Pixel HUD */
