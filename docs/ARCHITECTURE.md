@@ -43,7 +43,7 @@ terrario-vivo/
 │       ├── rateLimit.js                  # Fixed-window in-memory per-IP rate limiter
 │       └── validators.js                 # Zod schemas, LIMITS, sanitizeSpeciesPreset(), safeValidate()
 ├── public/                               # Zero-build browser client
-│   ├── index.html                        # #canvas-root, #hud-root, strict 17-script <script defer> sequence
+│   ├── index.html                        # #canvas-root, #hud-root, strict 18-script <script defer> sequence
 │   ├── style.css                         # Neo-Brutalist theme + Pixel-Art Game HUD (Jersey 10/15, VT323)
 │   ├── sketch.js                         # Composition root, p5 loop, skyExtra framing, Pixel HUD overlays
 │   ├── assets/
@@ -69,13 +69,14 @@ terrario-vivo/
 │       │   └── TurtleRenderer.js         # PX = 2 virtual-grid pixel-art renderer (p5.Graphics + band sway)
 │       └── ui/
 │           ├── AppState.js               # Pub/sub store with clamped setters, climate & scanner state
+│           ├── FaunaSystem.js            # Decorative PX = 2 day/night ambient fauna (outside MAX_PARTICLES)
 │           ├── GrammarEditor.js          # Live interactive L-System modal with inline 40-tick SVG preview
 │           ├── UIManager.js              # 3-tab HUD, Env Lab, Scanner legend/probe, Inspector, Challenges, codecs
 │           └── ParticleSystem.js         # FIFO capped particle engine (pollen, bubbles, rain, leaves, confetti)
 └── test/                                 # Headless Node verification suites & performance profiler
     ├── harness.cjs                       # Isolated VM sandbox + offscreen graphics/DOM stubs
     ├── profile.cjs                       # Un-asserted per-phase CPU profiler for the 50-tree benchmark
-    └── run*.cjs / verify_*.cjs / benchmark_angel.cjs   # 17 automated test & benchmark scripts
+    └── run*.cjs / verify_*.cjs / benchmark_angel.cjs   # 20 automated test & benchmark scripts
 ```
 
 ---
@@ -84,7 +85,7 @@ terrario-vivo/
 
 The browser application requires no bundler or `<script type="module">`. Every module in `public/src/` registers an immutable contract or class on `window`, and [`public/sketch.js`](../public/sketch.js) wires them together inside `setup()`.
 
-### Strict 17-Script `<script defer>` Sequence (`public/index.html`)
+### Strict 18-Script `<script defer>` Sequence (`public/index.html`)
 
 | Order | Script Path | Exposed Global | Architectural Role |
 | :---: | :--- | :--- | :--- |
@@ -99,12 +100,13 @@ The browser application requires no bundler or `<script type="module">`. Every m
 | 9 | `./src/lsystem/GrammarValidator.js` | `window.GrammarValidator` | Alphabet/bracket syntax checker & numeric clamping matching backend Zod bounds. |
 | 10 | `./src/lsystem/TurtleRenderer.js` | `window.TurtleRenderer` | `PX = 2` virtual-grid botanical rasterizer with sprite cache and wind-band sway. |
 | 11 | `./src/ui/ParticleSystem.js` | `window.ParticleSystem` | Strictly bounded (`<= 300`) biome, climate, prune, leaf-fall, and confetti particles. |
-| 12 | `./src/core/ApiClient.js` | `window.ApiClient` | HTTP client with `/api/health` probe and static offline fallback. |
-| 13 | `./src/core/SimulationEngine.js` | `window.SimulationEngine` | Fixed-step tick coordinator, validator, senescence lifecycle, replay, and experiments. |
-| 14 | `./src/environment/BrushTool.js` | `window.BrushTool` | Pointer interpreter for `SEED`, `OBSTACLE` (+ rock erase), `FERTILIZER`, `VECTOR`, `PRUNE`. |
-| 15 | `./src/ui/GrammarEditor.js` | `window.GrammarEditor` | Modal editor with live 40-tick inline SVG preview and JSON/SVG export actions. |
-| 16 | `./src/ui/UIManager.js` | `window.UIManager` | 3-tab HUD builder, Ecological Scanner legend/probe, Inspector, Challenges, codecs. |
-| 17 | `./sketch.js` | p5 lifecycle hooks | Composition root instantiating the graph and driving the responsive loop. |
+| 12 | `./src/ui/FaunaSystem.js` | `window.FaunaSystem` | Decorative `PX = 2` day/night biome fauna (`flutter`, `glow`, `crawl`, `swim`, `bat`). |
+| 13 | `./src/core/ApiClient.js` | `window.ApiClient` | HTTP client with `/api/health` probe and static offline fallback. |
+| 14 | `./src/core/SimulationEngine.js` | `window.SimulationEngine` | Fixed-step tick coordinator, validator, senescence lifecycle, replay, and experiments. |
+| 15 | `./src/environment/BrushTool.js` | `window.BrushTool` | Pointer interpreter for `SEED`, `OBSTACLE` (+ rock erase), `FERTILIZER`, `VECTOR`, `PRUNE`. |
+| 16 | `./src/ui/GrammarEditor.js` | `window.GrammarEditor` | Modal editor with live 40-tick inline SVG preview and JSON/SVG export actions. |
+| 17 | `./src/ui/UIManager.js` | `window.UIManager` | 3-tab HUD builder, Ecological Scanner legend/probe, Inspector, Challenges, codecs. |
+| 18 | `./sketch.js` | p5 lifecycle hooks | Composition root instantiating the graph and driving the responsive loop. |
 
 ### Composition & Frame Render Graph
 
@@ -362,14 +364,14 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_scenes_hash ON shared_scenes (scene
 
 ## 7. Traceability Matrix & Automated Verification
 
-`npm test` executes **17** standalone headless Node verification scripts in sequence (while `.github/workflows/deploy-vercel.yml` runs the initial 4 fast suites `run.cjs`, `run2.cjs`, `run_api.cjs`, and `run_ai.cjs` before Vercel deployment).
+`npm test` executes **20** standalone headless Node verification scripts in sequence (while `.github/workflows/deploy-vercel.yml` runs the initial 4 fast suites `run.cjs`, `run2.cjs`, `run_api.cjs`, and `run_ai.cjs` before Vercel deployment).
 
 | Subsystem | Source Module(s) | Key Verification Suite(s) |
 | :--- | :--- | :--- |
 | L-System Grammar, Auxins, Crown Shyness, Tropisms & Senescence | [`LSystemEngine.js`](../public/src/lsystem/LSystemEngine.js), [`Ecosystems.js`](../public/src/lsystem/Ecosystems.js) | [`run.cjs`](../test/run.cjs), [`verify_redesign.cjs`](../test/verify_redesign.cjs), [`run_topology.cjs`](../test/run_topology.cjs), [`run_lifecycle.cjs`](../test/run_lifecycle.cjs) |
 | Simulation Loop, Pruning, Uproot, Experiments & Replay | [`SimulationEngine.js`](../public/src/core/SimulationEngine.js), [`config.js`](../public/src/config.js) | [`run2.cjs`](../test/run2.cjs), [`run_lifecycle.cjs`](../test/run_lifecycle.cjs), [`benchmark_angel.cjs`](../test/benchmark_angel.cjs) |
-| Environmental Grid Physics, Understory Light & Brushes | [`EnvironmentGrid.js`](../public/src/environment/EnvironmentGrid.js), [`BrushTool.js`](../public/src/environment/BrushTool.js) | [`run.cjs`](../test/run.cjs), [`run2.cjs`](../test/run2.cjs), [`verify_fixes.cjs`](../test/verify_fixes.cjs), [`benchmark_angel.cjs`](../test/benchmark_angel.cjs) |
-| Pixel-Art Virtual-Grid Renderer & Sway Overlay | [`TurtleRenderer.js`](../public/src/lsystem/TurtleRenderer.js), [`SegmentStyle.js`](../public/src/lsystem/SegmentStyle.js) | [`run_pixel_renderer.cjs`](../test/run_pixel_renderer.cjs), [`verify_redesign.cjs`](../test/verify_redesign.cjs) |
+| Environmental Grid Physics, Understory Light, Scenery & Brushes | [`EnvironmentGrid.js`](../public/src/environment/EnvironmentGrid.js), [`BrushTool.js`](../public/src/environment/BrushTool.js) | [`run.cjs`](../test/run.cjs), [`run2.cjs`](../test/run2.cjs), [`verify_fixes.cjs`](../test/verify_fixes.cjs), [`run_sky.cjs`](../test/run_sky.cjs), [`run_ground.cjs`](../test/run_ground.cjs), [`benchmark_angel.cjs`](../test/benchmark_angel.cjs) |
+| Pixel-Art Virtual-Grid Renderer, Ambient Fauna & Sway Overlay | [`TurtleRenderer.js`](../public/src/lsystem/TurtleRenderer.js), [`SegmentStyle.js`](../public/src/lsystem/SegmentStyle.js), [`FaunaSystem.js`](../public/src/ui/FaunaSystem.js) | [`run_pixel_renderer.cjs`](../test/run_pixel_renderer.cjs), [`run_fauna.cjs`](../test/run_fauna.cjs), [`verify_redesign.cjs`](../test/verify_redesign.cjs) |
 | Pixel HUD, Scanner, Challenges, Grammar Editor & Codecs | [`UIManager.js`](../public/src/ui/UIManager.js), [`GrammarEditor.js`](../public/src/ui/GrammarEditor.js), [`GrammarValidator.js`](../public/src/lsystem/GrammarValidator.js), [`sketch.js`](../public/sketch.js) | [`run2.cjs`](../test/run2.cjs), [`run_grammar_editor.cjs`](../test/run_grammar_editor.cjs), [`verify_redesign.cjs`](../test/verify_redesign.cjs) |
 | Headless SDK, Vector/Sprite/PNG Exporters & CLI | [`core/index.mjs`](../core/index.mjs), [`core/export/`](../core/export), [`cli/terrario.mjs`](../cli/terrario.mjs), [`SvgExport.js`](../public/src/lsystem/SvgExport.js) | [`run_core_headless.cjs`](../test/run_core_headless.cjs), [`run_export.cjs`](../test/run_export.cjs), [`run_spritesheet.cjs`](../test/run_spritesheet.cjs), [`run_raster.cjs`](../test/run_raster.cjs), [`run_cli.cjs`](../test/run_cli.cjs) |
 | Dev Server, Neon Persistence, Short Links & AI Species API | [`scripts/dev-server.mjs`](../scripts/dev-server.mjs), [`api/`](../api), [`ApiClient.js`](../public/src/core/ApiClient.js) | [`run_api.cjs`](../test/run_api.cjs), [`run_ai.cjs`](../test/run_ai.cjs), [`verify_fixes.cjs`](../test/verify_fixes.cjs), [`run_local_dev.cjs`](../test/run_local_dev.cjs) |
