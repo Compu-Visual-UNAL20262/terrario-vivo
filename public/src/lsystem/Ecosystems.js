@@ -244,7 +244,7 @@
       { id: 'normal', label: 'Aguas calmas', slot: 0, weatherProfile: 'normal', particle: 'none',
         flow: [0, 0], nutrient: 0.7, lightMod: 1.0, fertilize: null,
         tip: 'Aguas calmas y claras del arrecife' },
-      { id: 'upwelling', label: 'Afloramiento', slot: 1, weatherProfile: 'marine', particle: 'plankton',
+      { id: 'upwelling', label: 'Plancton', slot: 1, weatherProfile: 'marine', particle: 'plankton',
         flow: [0.55, -0.05], nutrient: 1.0, lightMod: 0.9, fertilize: 'water-column',
         tip: 'Afloramiento de plancton que nutre la columna de agua sin frenar la corriente (clic de nuevo para normal)' },
       { id: 'warmpool', label: 'Agua estancada', slot: 2, weatherProfile: 'drought', particle: 'haze',

@@ -3391,7 +3391,11 @@ body.pixel-hud .grammar-subtitle {
 }
 
 body.pixel-hud #hud-root .climate-presets .hud-btn {
-  font-size: 18px;
+  font-size: 13px;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  hyphens: auto;
 }
 
 body.pixel-hud .challenge-item {
@@ -3810,6 +3814,8 @@ body.pixel-hud #hud-root .challenge-item {
   margin: 0;
   padding: 6px 3px;
   white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   text-align: center;
   font: 400 13px/1.05 var(--pixel-font);
   color: var(--paper-ink);
@@ -3869,6 +3875,41 @@ body.pixel-hud #hud-root .hud-tile[data-climate="drought"]::before {
 }
 body.pixel-hud #hud-root .hud-tile[data-climate="marine"]::before {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='5' width='4' height='2' fill='%237dd3fc'/%3E%3Crect x='5' y='4' width='3' height='2' fill='%237dd3fc'/%3E%3Crect x='8' y='5' width='3' height='2' fill='%237dd3fc'/%3E%3Crect x='11' y='4' width='4' height='2' fill='%237dd3fc'/%3E%3Crect x='1' y='9' width='4' height='2' fill='%2334d399'/%3E%3Crect x='5' y='8' width='3' height='2' fill='%2334d399'/%3E%3Crect x='8' y='9' width='3' height='2' fill='%2334d399'/%3E%3Crect x='11' y='8' width='4' height='2' fill='%2334d399'/%3E%3C/svg%3E");
+}
+
+/* FOREST — Vendaval: horizontal wind streaks sweeping a leaf. */
+body.pixel-hud #hud-root .hud-tile[data-climate="gale"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='2' y='4' width='7' height='1' fill='%23f6e3bd'/%3E%3Crect x='9' y='4' width='2' height='1' fill='%23f6e3bd'/%3E%3Crect x='1' y='8' width='10' height='1' fill='%23f6e3bd'/%3E%3Crect x='11' y='8' width='2' height='1' fill='%23f6e3bd'/%3E%3Crect x='3' y='12' width='6' height='1' fill='%23f6e3bd'/%3E%3Crect x='11' y='5' width='3' height='3' fill='%236cc95a'/%3E%3Crect x='12' y='4' width='1' height='1' fill='%236cc95a'/%3E%3Crect x='13' y='8' width='1' height='2' fill='%232c181e'/%3E%3C/svg%3E");
+}
+
+/* CORAL_REEF — Afloramiento: plankton motes rising through blue water. */
+body.pixel-hud #hud-root .hud-tile[data-climate="upwelling"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='1' width='14' height='14' fill='%237dd3fc'/%3E%3Crect x='3' y='11' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='4' y='7' width='2' height='2' fill='%2334d399'/%3E%3Crect x='3' y='3' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='8' y='12' width='2' height='2' fill='%2334d399'/%3E%3Crect x='9' y='8' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='8' y='4' width='2' height='2' fill='%2334d399'/%3E%3Crect x='12' y='10' width='2' height='2' fill='%236cc95a'/%3E%3Crect x='12' y='5' width='2' height='2' fill='%2334d399'/%3E%3C/svg%3E");
+}
+
+/* CORAL_REEF — Agua estancada / Ola cálida: still warm water with sun glow. */
+body.pixel-hud #hud-root .hud-tile[data-climate="warmpool"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='1' width='14' height='14' fill='%237dd3fc'/%3E%3Crect x='10' y='2' width='4' height='4' fill='%23ffd166'/%3E%3Crect x='9' y='3' width='1' height='2' fill='%23ffd166'/%3E%3Crect x='14' y='3' width='1' height='2' fill='%23ffd166'/%3E%3Crect x='1' y='9' width='14' height='1' fill='%23bae6fd'/%3E%3Crect x='1' y='12' width='14' height='1' fill='%23bae6fd'/%3E%3C/svg%3E");
+}
+
+/* CORAL_REEF — Marejada: strong rolling wave crest. */
+body.pixel-hud #hud-root .hud-tile[data-climate="surge"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='2' y='6' width='2' height='2' fill='%237dd3fc'/%3E%3Crect x='4' y='4' width='2' height='2' fill='%237dd3fc'/%3E%3Crect x='6' y='3' width='3' height='2' fill='%237dd3fc'/%3E%3Crect x='9' y='4' width='2' height='2' fill='%23f6e3bd'/%3E%3Crect x='7' y='5' width='2' height='2' fill='%23f6e3bd'/%3E%3Crect x='1' y='9' width='14' height='2' fill='%2334d399'/%3E%3Crect x='3' y='11' width='10' height='2' fill='%2334d399'/%3E%3Crect x='2' y='8' width='3' height='1' fill='%23f6e3bd'/%3E%3C/svg%3E");
+}
+
+/* ARID_CAVE — Chubasco en claraboya: rain falling through a rock gap. */
+body.pixel-hud #hud-root .hud-tile[data-climate="skylight_shower"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='1' width='5' height='3' fill='%23c47e46'/%3E%3Crect x='10' y='1' width='5' height='3' fill='%23c47e46'/%3E%3Crect x='1' y='4' width='3' height='2' fill='%23c47e46'/%3E%3Crect x='12' y='4' width='3' height='2' fill='%23c47e46'/%3E%3Crect x='6' y='2' width='4' height='2' fill='%23ffd166'/%3E%3Crect x='6' y='7' width='1' height='3' fill='%237dd3fc'/%3E%3Crect x='9' y='7' width='1' height='3' fill='%237dd3fc'/%3E%3Crect x='7' y='11' width='1' height='3' fill='%237dd3fc'/%3E%3Crect x='10' y='11' width='1' height='2' fill='%237dd3fc'/%3E%3C/svg%3E");
+}
+
+/* ARID_CAVE — Calor extremo: blazing sun with long rays. */
+body.pixel-hud #hud-root .hud-tile[data-climate="scorch"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='7' y='0' width='2' height='3' fill='%23ffd166'/%3E%3Crect x='7' y='13' width='2' height='3' fill='%23ffd166'/%3E%3Crect x='0' y='7' width='3' height='2' fill='%23ffd166'/%3E%3Crect x='13' y='7' width='3' height='2' fill='%23ffd166'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='12' y='2' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='2' y='12' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='12' y='12' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='5' y='5' width='6' height='6' fill='%23ffb703'/%3E%3Crect x='4' y='6' width='8' height='4' fill='%23ffb703'/%3E%3Crect x='6' y='6' width='3' height='3' fill='%23ffd166'/%3E%3C/svg%3E");
+}
+
+/* ARID_CAVE — Tormenta de arena: diagonal sand streaks blowing across. */
+body.pixel-hud #hud-root .hud-tile[data-climate="sandstorm"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='2' width='6' height='1' fill='%23e2a267'/%3E%3Crect x='7' y='2' width='2' height='1' fill='%23ffd166'/%3E%3Crect x='3' y='5' width='8' height='1' fill='%23c47e46'/%3E%3Crect x='11' y='5' width='2' height='1' fill='%23e2a267'/%3E%3Crect x='1' y='8' width='7' height='1' fill='%23e2a267'/%3E%3Crect x='8' y='8' width='3' height='1' fill='%23ffd166'/%3E%3Crect x='4' y='11' width='9' height='1' fill='%23c47e46'/%3E%3Crect x='2' y='11' width='2' height='1' fill='%23e2a267'/%3E%3Crect x='6' y='13' width='7' height='1' fill='%23e2a267'/%3E%3C/svg%3E");
 }
 
 /* Share/gallery tiles -> inline 16x16 pixel SVG (crispEdges), game palette. */
