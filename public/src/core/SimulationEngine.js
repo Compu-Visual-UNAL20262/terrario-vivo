@@ -798,6 +798,64 @@
       return out;
     }
 
+    /**
+     * Removes and recycles rock-anchored plants (lichens, elevated corals) whose
+     * supporting ROCK cells were erased, preventing plants from floating in AIR/WATER.
+     * @returns {{ removedPlants: number, cutSegments: number, freedNutrients: number }}
+     */
+    applyRockEraseImpact(cx, cy, radius = 2) {
+      const out = { removedPlants: 0, cutSegments: 0, freedNutrients: 0 };
+      if (!this.plants.length) return out;
+      const envGrid = this.envGrid;
+      const cell = envGrid.cell;
+      const px = (cx + 0.5) * cell;
+      const py = (cy + 0.5) * cell;
+      let totalLitter = 0;
+
+      for (const plant of this.plants) {
+        if (!plant.alive) continue;
+        const anchors = Array.isArray(plant.preset?.anchorSubstrates)
+          ? plant.preset.anchorSubstrates
+          : null;
+        const baseCell = envGrid.getCellAt(plant.x, plant.y);
+        const supported = Boolean(
+          baseCell && (
+            baseCell.isObstacle
+              ? (!anchors || anchors.includes(CONFIG.SUBSTRATES.ROCK))
+              : (baseCell.isAnchorable && (!anchors || anchors.includes(baseCell.substrateType)))
+          )
+        );
+        if (supported) continue;
+
+        const segCount = Array.isArray(plant.segments) ? plant.segments.length : 0;
+        totalLitter += this._computePlantBiomass(plant);
+        this._clearPlantBody(plant);
+        if (this.metrics.tickCount === 0 && !this._replaying && Array.isArray(this._spawnedSeeds)) {
+          const idx = this._spawnedSeeds.findIndex(
+            (s) => !s.bornTick && s.x === plant.x && s.y === plant.y && s.speciesId === plant.speciesId
+          );
+          if (idx >= 0) this._spawnedSeeds.splice(idx, 1);
+        }
+        out.removedPlants += 1;
+        out.cutSegments += Math.max(1, segCount);
+      }
+
+      if (out.removedPlants > 0) {
+        this.plants = this.plants.filter((p) => p.alive);
+        this.rebuildCanopyOpacity();
+        envGrid.recomputeLight();
+        this._pendingSenescenceOpacity = false;
+        this._pendingSenescenceLayer = false;
+        out.freedNutrients = this._returnLitterNutrients(px, py, Math.min(0.8, totalLitter));
+        if (!this._replaying) {
+          this._rebuildPlantLayer();
+          this.particleSystem?.emitPruneEffect?.(px, py, out);
+        }
+        this._recomputeAggregateMetrics();
+      }
+      return out;
+    }
+
     /** Severs root segments intersecting rocks (plus descendants) and updates rootNodes. */
     _pruneBuriedRoots(plant) {
       const segs = Array.isArray(plant.segments) ? plant.segments : [];
@@ -1273,12 +1331,12 @@
     }
 
     /**
-     * Captures a downscaled thumbnail of the p5 canvas (width x height).
+     * Captures a downscaled 2.4:1 thumbnail of the p5 canvas (width x height).
      * Returns a Data URL (webp with jpeg fallback) or null when DOM is absent.
-     * @param {number} [width=240] @param {number} [height=150]
+     * @param {number} [width=336] @param {number} [height=140]
      * @returns {string|null}
      */
-    captureThumbnail(width = 240, height = 150) {
+    captureThumbnail(width = 336, height = 140) {
       try {
         if (typeof document === 'undefined' || !document.querySelector) return null;
         const src = document.querySelector('#canvas-root canvas');
@@ -1289,6 +1347,7 @@
         off.height = height;
         const ctx = off.getContext && off.getContext('2d');
         if (!ctx) return null;
+        if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = false;
         // Crop the world (bottom CANVAS_HEIGHT rows): the canvas may carry a
         // visual sky band above it (sketch.js skyExtra).
         const sy = Math.max(0, (src.height || 0) - CONFIG.CANVAS_HEIGHT);
@@ -1420,6 +1479,7 @@
         const r = ev[5] ?? 2;
         const changed = this.envGrid.paintObstacleCircle?.(ev[2], ev[3], paint, r);
         if (paint && changed > 0) this.applyRockImpact(ev[2], ev[3], r);
+        else if (!paint && changed > 0) this.applyRockEraseImpact(ev[2], ev[3], r);
       } else if (kind === 'f') {
         this.envGrid.applyFertilizerCircle?.(ev[2], ev[3], ev[4] ?? 2);
       } else if (kind === 'l') {

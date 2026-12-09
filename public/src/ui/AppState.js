@@ -49,6 +49,8 @@
       this._selectedPlantId = null;
       this._inspectorEnabled = false;
       this._activeClimate = 'normal';
+      this._rockMode = 'place';
+      this._rockRadius = 2;
     }
 
     /** Returns the first valid species ID of a biome (via Ecosystems if loaded). */
@@ -214,6 +216,24 @@
       if (valid === this._activeClimate) return;
       this._activeClimate = valid;
       this._notify('activeClimate');
+    }
+
+    get rockMode() { return this._rockMode; }
+    set rockMode(mode) {
+      const next = mode === 'erase' ? 'erase' : 'place';
+      if (next === this._rockMode) return;
+      this._rockMode = next;
+      this._notify('rockMode');
+    }
+
+    get rockRadius() { return this._rockRadius; }
+    set rockRadius(radius) {
+      const n = Math.round(Number(radius));
+      if (!Number.isFinite(n)) return;
+      const next = clamp(n, 1, 3);
+      if (next === this._rockRadius) return;
+      this._rockRadius = next;
+      this._notify('rockRadius');
     }
   }
 

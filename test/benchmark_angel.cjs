@@ -590,6 +590,91 @@ function countCalls(obj, method) {
       re.sim.plants[0].segments.length === tree.segments.length,
       `rock impact replays identically (${sim.plants.length} plants, ${tree.segments.length} segs)`, 'A5');
   }
+  {
+    // AppState.rockMode / rockRadius, PRUNE decoupling, and lithophyte/coral cleanup on rock erase.
+    const { w, sim, envGrid, brush, appState } = makeSim('ARID_CAVE');
+    assert(appState.rockMode === 'place' && appState.rockRadius === 2,
+      'AppState initializes rockMode="place" and rockRadius=2', 'A5');
+    appState.rockMode = 'bogus';
+    appState.rockRadius = 99;
+    assert(appState.rockMode === 'place' && appState.rockRadius === 3,
+      'AppState validates rockMode and clamps rockRadius to [1..3]', 'A5');
+
+    // Brush size 1 (3x3 cell circle) vs size 3 (7x7 cell circle)
+    appState.activeTool = w.CONFIG.TOOLS.OBSTACLE;
+    appState.rockRadius = 1;
+    brush.onPointerDown(205, 445);
+    brush.onPointerUp(205, 445);
+    assert(envGrid.getCellAt(205, 445).isObstacle && !envGrid.getCellAt(235, 445).isObstacle,
+      'rockRadius=1 paints compact 1-cell radius rock', 'A5');
+
+    // Seed arid_lichen on elevated rock (row 43 -> y = 435), grow, then erase via appState.rockMode='erase'
+    const lichen = sim.spawnPlant(205, 400, 'arid_lichen');
+    assert(Boolean(lichen) && lichen.y < envGrid._surfaceRow() * envGrid.cell,
+      `arid_lichen anchors on elevated rock (y=${lichen?.y})`, 'A5');
+    for (let i = 0; i < 15; i++) sim.stepOnce();
+    assert(lichen.segments.length > 0, 'elevated lichen grows aerial segments on rock', 'A5');
+
+    // Decoupling: rockMode='erase' (or brush.eraseMode=true) must NOT turn PRUNE into uproot.
+    appState.rockMode = 'erase';
+    brush.eraseMode = true;
+    appState.activeTool = w.CONFIG.TOOLS.PRUNE;
+    const cactus = sim.spawnPlant(500, 480, 'arid_cactus');
+    for (let i = 0; i < 20; i++) sim.stepOnce();
+    brush.onPointerDown(cactus.x, cactus.y); // normal click near collar without Shift/right-click
+    brush.onPointerUp(cactus.x, cactus.y);
+    assert(cactus.alive && sim.plants.includes(cactus),
+      'rock eraseMode does NOT leak into PRUNE uproot mode', 'A5');
+    brush.eraseMode = false;
+
+    // Switch back to OBSTACLE with rockMode='erase' & rockRadius=3 and erase the elevated rock
+    appState.activeTool = w.CONFIG.TOOLS.OBSTACLE;
+    appState.rockRadius = 3;
+    brush.onPointerDown(205, 445);
+    brush.onPointerUp(205, 445);
+    assert(!envGrid.getCellAt(205, 435).isObstacle && !sim.plants.includes(lichen) && !lichen.alive,
+      'erasing elevated rock via rockMode="erase" removes rock and recycles unsupported lichen', 'A5');
+
+    // Export/import replay stays deterministic after erasing rock + lichen
+    const erasedScene = sim.exportScene();
+    const reErased = makeSim('ARID_CAVE');
+    reErased.sim.importScene(erasedScene);
+    assert(reErased.sim.plants.length === sim.plants.length &&
+      reErased.envGrid.hasObstacles() === envGrid.hasObstacles(),
+      'rock erase + lithophyte removal replays deterministically', 'A5');
+  }
+  {
+    // CORAL_REEF: elevated coral is recycled on rock erase, seabed coral on REEF survives.
+    const { w, sim, envGrid, brush, appState } = makeSim('CORAL_REEF');
+    const surf = envGrid._surfaceRow();
+    envGrid.paintObstacleCircle(30, surf - 4, true, 1); // elevated rock at row 44
+    envGrid.paintObstacleCircle(70, surf + 1, true, 1); // seabed rock top at row 48 (REEF)
+    envGrid.recomputeLight();
+    const elevCoral = sim.spawnPlant(305, 400, 'coral_fan');
+    const floorCoral = sim.spawnPlant(705, 400, 'coral_fan');
+    for (let i = 0; i < 12; i++) sim.stepOnce();
+    appState.activeTool = w.CONFIG.TOOLS.OBSTACLE;
+    appState.rockMode = 'erase';
+    appState.rockRadius = 2;
+    brush.onPointerDown(305, (surf - 4) * 10 + 5);
+    brush.onPointerUp(305, (surf - 4) * 10 + 5);
+    brush.onPointerDown(705, surf * 10 + 5);
+    brush.onPointerUp(705, surf * 10 + 5);
+    assert(!sim.plants.includes(elevCoral) && sim.plants.includes(floorCoral),
+      'erasing elevated reef rock recycles floating coral while seabed rock erase preserves REEF-supported coral', 'A5');
+
+    // Tick-0 rock erase removes tick-0 rock-anchored seed so export/import does not drop it on floor
+    const { w: w0, sim: sim0, envGrid: g0, brush: b0, appState: a0 } = makeSim('ARID_CAVE');
+    g0.paintObstacleCircle(40, g0._surfaceRow() - 4, true, 1);
+    sim0.spawnPlant(405, 400, 'arid_lichen');
+    a0.activeTool = w0.CONFIG.TOOLS.OBSTACLE;
+    a0.rockMode = 'erase';
+    b0.onPointerDown(405, (g0._surfaceRow() - 4) * 10 + 5);
+    b0.onPointerUp(405, (g0._surfaceRow() - 4) * 10 + 5);
+    const s0 = sim0.exportScene();
+    assert(s0.seeds.length === 0 && sim0.plants.length === 0,
+      'erasing rock at tick 0 drops orphaned rock-anchored seed from exportScene', 'A5');
+  }
 
   // -------------------------------------------------------------------------
   // A6 — Responsive pointer mapping (sketch.js)
@@ -641,6 +726,89 @@ function countCalls(obj, method) {
     assert(calls.length === 3 &&
       calls[0].join() === `down,${W / 2},${H / 2},true` && calls[1].join() === 'move,0,0,false' && calls[2][1] === W && calls[2][2] === H - 2,
       `mousePressed/mouseDragged/mouseReleased use scaled logical coordinates (${JSON.stringify(calls)})`, 'A6');
+
+    // Integration: Rock Drawer lifecycle (open on OBSTACLE, mode/size selection, close on outside click/tool switch).
+    const makeDomNode = (tag = 'div') => {
+      const classes = new Set();
+      const listeners = new Map();
+      const props = new Map();
+      const node = {
+        tagName: tag.toUpperCase(),
+        children: [],
+        dataset: {},
+        hidden: false,
+        style: {
+          setProperty: (k, v) => props.set(k, v),
+          getPropertyValue: (k) => props.get(k) || ''
+        },
+        classList: {
+          add: (...xs) => xs.forEach((x) => classes.add(x)),
+          remove: (...xs) => xs.forEach((x) => classes.delete(x)),
+          toggle: (x, f) => { const on = f === undefined ? !classes.has(x) : Boolean(f); if (on) classes.add(x); else classes.delete(x); return on; },
+          contains: (x) => classes.has(x)
+        },
+        appendChild(c) { c.parentNode = node; this.children.push(c); return c; },
+        append(...cs) { cs.forEach((c) => c && this.appendChild(c)); },
+        setAttribute(k, v) { this[k] = String(v); },
+        getAttribute(k) { return this[k]; },
+        addEventListener(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+        dispatch(ev, arg = {}) { for (const fn of listeners.get(ev) || []) fn(arg); },
+        contains(t) { return t === node || node.children.some((c) => c.contains && c.contains(t)); },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = (el) => {
+            for (const c of el.children || []) {
+              if (sel === '[data-rock-mode]' && c.dataset && 'rockMode' in c.dataset) out.push(c);
+              else if (sel === '[data-rock-radius]' && c.dataset && 'rockRadius' in c.dataset) out.push(c);
+              walk(c);
+            }
+          };
+          walk(node);
+          return out;
+        },
+        getBoundingClientRect: () => ({ left: 12, top: 200, right: 80, bottom: 268, width: 68, height: 68 })
+      };
+      return node;
+    };
+    const docListeners = new Map();
+    const rockSlot = makeDomNode('button');
+    const drawerState = createWorld([
+      'src/config.js', 'src/ui/AppState.js', 'src/lsystem/Ecosystems.js',
+      'src/environment/EnvironmentGrid.js', 'src/lsystem/LSystemEngine.js',
+      'src/lsystem/TurtleRenderer.js', 'src/ui/ParticleSystem.js', 'src/core/ApiClient.js',
+      'src/core/SimulationEngine.js', 'src/environment/BrushTool.js', 'src/ui/UIManager.js',
+      'sketch.js'
+    ]);
+    const drApp = new drawerState.AppState();
+    drawerState.__drApp = drApp;
+    drawerState.__drUi = { refs: { quickToolButtons: { [drawerState.CONFIG.TOOLS.OBSTACLE]: rockSlot } } };
+    drawerState.document = {
+      body: makeDomNode('body'),
+      createElement: (t) => makeDomNode(t),
+      addEventListener: (ev, fn) => { if (!docListeners.has(ev)) docListeners.set(ev, []); docListeners.get(ev).push(fn); }
+    };
+    drawerState.window.addEventListener = () => {};
+    vm.runInContext('appState = __drApp; uiManager = __drUi;', drawerState);
+    drawerState._setupRockDrawer();
+    const rDrawer = vm.runInContext('rockDrawer', drawerState);
+    assert(Boolean(rDrawer.el) && rDrawer.el.hidden === true && !rDrawer.open,
+      'rockDrawer mounts hidden by default', 'A6');
+    drApp.activeTool = drawerState.CONFIG.TOOLS.OBSTACLE;
+    assert(rDrawer.open === true && rDrawer.el.hidden === false && rockSlot.getAttribute('aria-expanded') === 'true',
+      'rockDrawer opens when OBSTACLE tool becomes active', 'A6');
+    const modeBtns = rDrawer.row.querySelectorAll('[data-rock-mode]');
+    const sizeBtns = rDrawer.row.querySelectorAll('[data-rock-radius]');
+    assert(modeBtns.length === 2 && sizeBtns.length === 3,
+      `rockDrawer builds 2 modes and 3 brush sizes (${modeBtns.length}, ${sizeBtns.length})`, 'A6');
+    modeBtns[1].dispatch('click');
+    sizeBtns[0].dispatch('click');
+    assert(drApp.rockMode === 'erase' && drApp.rockRadius === 1 &&
+      rockSlot.dataset.rockMode === 'erase' && /tool_rock_erase\.png/.test(rockSlot.style.getPropertyValue('--rock-mode-icon')),
+      'rockDrawer updates AppState.rockMode, rockRadius and slot 2 corner badge icon', 'A6');
+    // Outside pointerdown closes rockDrawer
+    for (const fn of docListeners.get('pointerdown') || []) fn({ target: makeDomNode('canvas') });
+    assert(rDrawer.open === false && rDrawer.el.hidden === true,
+      'outside pointerdown closes rockDrawer so canvas click applies immediately', 'A6');
   }
 
   // -------------------------------------------------------------------------

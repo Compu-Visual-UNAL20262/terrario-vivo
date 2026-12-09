@@ -433,7 +433,7 @@ input[type="range"] {
   box-shadow: 1px 1px 0 var(--ink);
 }
 
-/* ================= Community Gallery Modal ================= */
+/* ================= Community & Local Gallery Modal ================= */
 .gallery-overlay {
   position: fixed;
   inset: 0;
@@ -450,8 +450,8 @@ input[type="range"] {
   border: 3px solid var(--ink);
   border-radius: 8px;
   box-shadow: 6px 6px 0 var(--ink);
-  width: min(860px, 100%);
-  max-height: 86vh;
+  width: min(940px, 100%);
+  max-height: 88vh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -461,14 +461,43 @@ input[type="range"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 14px 18px;
   border-bottom: 3px solid var(--ink);
+  flex-shrink: 0;
+}
+
+.gallery-header-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
 }
 
 .gallery-title {
   margin: 0;
   font-size: 18px;
   font-weight: 800;
+}
+
+.gallery-conn-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--metric-bg);
+}
+
+.gallery-conn-badge.online {
+  background: #dcfce7;
+}
+
+.gallery-conn-badge.offline {
+  background: #fef3c7;
 }
 
 .gallery-close {
@@ -482,6 +511,7 @@ input[type="range"] {
   font-size: 16px;
   font-weight: 900;
   cursor: pointer;
+  flex: 0 0 auto;
 }
 
 .gallery-close:active {
@@ -491,8 +521,10 @@ input[type="range"] {
 
 .gallery-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 12px 18px 0;
+  flex-shrink: 0;
 }
 
 .gallery-tab {
@@ -513,13 +545,46 @@ input[type="range"] {
 .gallery-body {
   padding: 18px;
   overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gallery-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gallery-source-btn {
+  background: var(--metric-bg);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 2px 2px 0 var(--ink);
+  padding: 6px 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gallery-source-btn.active {
+  background: var(--accent);
+}
+
+.gallery-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .gallery-filters {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 14px;
 }
 
 .gallery-filter {
@@ -530,21 +595,81 @@ input[type="range"] {
   padding: 6px 12px;
   font-weight: 700;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .gallery-filter.active {
   background: var(--accent);
 }
 
+.gallery-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  justify-content: flex-end;
+}
+
+.gallery-search {
+  flex: 1 1 160px;
+  min-width: 140px;
+  max-width: 240px;
+  background: var(--card);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gallery-sort {
+  width: auto;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.gallery-refresh-btn {
+  flex: 0 0 auto;
+  min-width: 36px;
+  padding: 6px 10px;
+}
+
 .gallery-state {
   color: var(--muted);
   font-weight: 600;
-  padding: 12px 0;
+  padding: 8px 0;
+  margin: 0;
+}
+
+.gallery-banner,
+.gallery-empty {
+  background: var(--metric-bg);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.gallery-banner p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.gallery-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .gallery-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 14px;
 }
 
@@ -559,12 +684,19 @@ input[type="range"] {
 }
 
 .gallery-thumb {
-  height: 110px;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 12 / 5;
+  height: auto;
+  padding: 0;
+  border: 0;
   border-bottom: 2px solid var(--ink);
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  cursor: pointer;
+  background: var(--metric-bg);
 }
 
 .gallery-thumb img {
@@ -582,49 +714,173 @@ input[type="range"] {
   letter-spacing: 0.05em;
 }
 
-.gallery-meta {
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.gallery-card-title {
-  font-weight: 800;
-  font-size: 13px;
-}
-
-.gallery-card-author {
-  font-size: 11px;
-  color: var(--muted);
-}
-
 .gallery-card-biome {
-  align-self: flex-start;
-  margin-top: 4px;
+  display: inline-block;
   font-size: 10px;
   font-weight: 700;
   background: var(--metric-bg);
+  color: var(--ink);
   border: 1.5px solid var(--ink);
   border-radius: 4px;
   padding: 1px 6px;
 }
 
-.gallery-load {
-  margin: 0 10px 10px;
+.gallery-thumb .gallery-card-biome {
+  position: absolute;
+  top: 6px;
+  right: 6px;
 }
 
-/* Publish view */
+.gallery-card-biome.biome-forest { background: #dcfce7; }
+.gallery-card-biome.biome-reef { background: #e0f2fe; }
+.gallery-card-biome.biome-arid { background: #fef3c7; }
+
+.gallery-meta {
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+}
+
+.gallery-card-title {
+  font-weight: 800;
+  font-size: 13.5px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gallery-card-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gallery-card-author,
+.gallery-card-date {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.gallery-card-desc {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.gallery-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 10px;
+}
+
+.gallery-load {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.gallery-card-icon-btn {
+  flex: 0 0 auto;
+  min-width: 36px;
+  padding: 8px 9px;
+}
+
+.gallery-load-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+}
+
+.gallery-load-more {
+  flex: 0 0 auto;
+  min-width: 220px;
+}
+
+/* Detail preview subview */
+.gallery-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gallery-back-btn {
+  align-self: flex-start;
+  flex: 0 0 auto;
+}
+
+.gallery-detail-preview {
+  width: 100%;
+  aspect-ratio: 12 / 5;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--metric-bg);
+}
+
+.gallery-detail-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  image-rendering: pixelated;
+}
+
+.gallery-detail-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gallery-detail-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.gallery-detail-desc {
+  margin: 6px 0 0;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.gallery-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* Publish & Save view */
+.gallery-publish-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.gallery-publish-preview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .gallery-publish {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-width: 420px;
 }
 
 .gallery-preview {
-  width: 240px;
-  height: 150px;
+  width: 100%;
+  aspect-ratio: 12 / 5;
+  height: auto;
   border: 2px solid var(--ink);
   border-radius: 6px;
   box-shadow: 4px 4px 0 var(--ink);
@@ -648,6 +904,38 @@ input[type="range"] {
   font-size: 12px;
 }
 
+.gallery-scene-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gallery-stat-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  background: var(--metric-bg);
+}
+
+.gallery-empty-warn,
+.gallery-offline-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: #fef3c7;
+}
+
+.gallery-publish-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .gallery-input {
   background: var(--card);
   color: var(--ink);
@@ -663,13 +951,61 @@ input[type="range"] {
 .gallery-published {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  padding: 10px;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: #dcfce7;
 }
 
-.gallery-published .hud-btn {
-  text-align: left;
-  word-break: break-all;
-  font-size: 11px;
+.gallery-published-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Share & Export view */
+.gallery-share-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.gallery-share-card,
+.gallery-dropzone {
+  background: var(--card);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  box-shadow: 3px 3px 0 var(--ink);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gallery-dropzone {
+  border-style: dashed;
+  background: var(--metric-bg);
+  align-items: flex-start;
+}
+
+.gallery-dropzone.dragover {
+  background: #fef3c7;
+  border-style: solid;
+}
+
+.gallery-share-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.gallery-share-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  flex: 1 1 auto;
 }
 
 /* ================= AI Species Generator (Option B) ================= */
@@ -1306,6 +1642,19 @@ input[type="range"] {
   background: var(--metric-bg);
 }
 
+.qb-hotbar-divider {
+  display: inline-block;
+  width: 2px;
+  height: 20px;
+  margin: 0 3px;
+  background: var(--ink);
+  opacity: 0.35;
+}
+
+.qb-gallery-slot {
+  background: var(--accent);
+}
+
 /* ================= Non-Intrusive Neo-Brutalist Toast ================= */
 .terrario-toast {
   position: absolute;
@@ -1326,6 +1675,32 @@ input[type="range"] {
 
 .terrario-toast.positive {
   background: var(--accent);
+}
+
+.terrario-toast.has-action {
+  pointer-events: auto;
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.terrario-toast-action {
+  pointer-events: auto;
+  background: var(--card);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  box-shadow: 2px 2px 0 var(--ink);
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.terrario-toast-action:active {
+  transform: translate(1px, 1px);
+  box-shadow: 0 0 0 var(--ink);
 }
 
 /* =========================================================================
@@ -1552,14 +1927,28 @@ body[data-biome] .quick-bar {
   }
 
   .gallery-grid {
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
     gap: 10px;
   }
 
   .gallery-preview {
     width: 100%;
     height: auto;
-    aspect-ratio: 16 / 10;
+    aspect-ratio: 12 / 5;
+  }
+
+  .gallery-publish-layout,
+  .gallery-share-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gallery-controls {
+    justify-content: stretch;
+  }
+
+  .gallery-search {
+    max-width: none;
+    font-size: 16px;
   }
 }
 
@@ -1581,6 +1970,8 @@ body[data-biome] .quick-bar {
   select,
   .gallery-tab,
   .gallery-filter,
+  .gallery-source-btn,
+  .gallery-search,
   .ai-chip,
   .grammar-symbol-chip {
     min-height: var(--touch-min);
@@ -3222,15 +3613,21 @@ body.pixel-hud .qb-hotbar .tool-btn {
 
 @media (max-height: 440px) {
   body.pixel-hud {
-    --slot-size: 40px;
-    --slot-icon: 20px;
+    --slot-size: 36px;
+    --slot-icon: 18px;
     --hotbar-gap: 3px;
   }
 
-  body.pixel-hud .qb-hotbar .tool-btn kbd {
-    top: 8px;
-    left: 8px;
+  body.pixel-hud .qb-hotbar .tool-btn kbd,
+  body.pixel-hud .qb-hotbar .qb-gallery-slot kbd {
+    top: 7px;
+    left: 7px;
     font-size: 8px;
+  }
+
+  body.pixel-hud .qb-hotbar .qb-gallery-slot::after {
+    font-size: 13px;
+    bottom: -14px;
   }
 }
 
@@ -3525,16 +3922,18 @@ body.pixel-hud .grammar-edit-actions .hud-btn {
 }
 
 /* =========================================================================
-   Pixel HUD — seed drawer (sketch.js `_setupSeedDrawer`)
-   A wooden drawer that slides out to the right of slot 1 with the species
-   of the active biome and a "+" slot (Crear especie con IA). Positioned by
-   JS (left/top = right-middle of slot 1); hovering a species lifts it with
-   a stepped pixel bob and shows its name.
+   Pixel HUD — hotbar drawers (sketch.js `_setupSeedDrawer`, `_setupRockDrawer`)
+   Wooden drawers that slide out to the right of slot 1 (Semilla) and slot 2
+   (Roca). Positioned by JS (left/top = right-middle of the anchor slot);
+   hovering an option shakes it with a stepped pixel bob and shows its name.
    ========================================================================= */
-.pxl-seed-drawer {
+.pxl-tool-drawer,
+.pxl-seed-drawer,
+.pxl-rock-drawer {
   display: none;
 }
 
+body.pixel-hud .pxl-tool-drawer:not([hidden]),
 body.pixel-hud .pxl-seed-drawer:not([hidden]) {
   /* Same height as the hotbar slots; the wood frame scales with them. */
   --drawer-border: clamp(6px, calc(var(--slot-size) * 0.18), 12px);
@@ -3557,14 +3956,17 @@ body.pixel-hud .pxl-seed-drawer:not([hidden]) {
 }
 
 @media (max-height: 620px) {
+  body.pixel-hud .pxl-tool-drawer:not([hidden]),
   body.pixel-hud .pxl-seed-drawer:not([hidden]) { --drawer-icon: 24px; }
 }
 
 @media (max-height: 440px) {
+  body.pixel-hud .pxl-tool-drawer:not([hidden]),
   body.pixel-hud .pxl-seed-drawer:not([hidden]) { --drawer-icon: 20px; }
 }
 
-/* Little wooden hinge joining the drawer to slot 1. */
+/* Little wooden hinge joining the drawer to its anchor slot. */
+body.pixel-hud .pxl-tool-drawer:not([hidden])::before,
 body.pixel-hud .pxl-seed-drawer:not([hidden])::before {
   content: "";
   position: absolute;
@@ -3584,12 +3986,23 @@ body.pixel-hud .pxl-seed-drawer:not([hidden])::before {
 
 /* One row of loose icons resting in the drawer. No overflow clipping, so the
    hover bob and the name label can rise above the drawer. */
+body.pixel-hud .pxl-tool-drawer-row,
 body.pixel-hud .pxl-seed-drawer-row {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: calc(var(--drawer-icon) * 0.4);
   padding: 0 calc(var(--drawer-icon) * 0.2);
+}
+
+/* Thin vertical wood-ink divider separating mode buttons from brush sizes. */
+body.pixel-hud .pxl-drawer-sep {
+  flex: 0 0 auto;
+  width: 2px;
+  height: calc(var(--drawer-icon) * 0.85);
+  background: var(--wood-ink, #2c181e);
+  opacity: 0.65;
+  margin: 0 2px;
 }
 
 /* Bare icon, no slot frame, resting slightly tilted like loose items.
@@ -3625,6 +4038,8 @@ body.pixel-hud .pxl-drawer-slot:nth-child(4n + 2) { --tilt: 5deg; }
 body.pixel-hud .pxl-drawer-slot:nth-child(4n + 3) { --tilt: -3deg; }
 body.pixel-hud .pxl-drawer-slot:nth-child(4n + 4) { --tilt: 8deg; }
 body.pixel-hud .pxl-drawer-slot.pxl-drawer-add { --tilt: 4deg; }
+body.pixel-hud .pxl-drawer-slot.pxl-drawer-erase { --tilt: 6deg; }
+body.pixel-hud .pxl-drawer-slot.pxl-drawer-size { --tilt: 0deg; }
 
 @keyframes pxl-drawer-slot-in {
   from { opacity: 0; translate: -10px 0; }
@@ -3651,7 +4066,7 @@ body.pixel-hud .pxl-drawer-slot:focus-visible::before {
   80% { rotate: calc(var(--tilt) + 2deg); }
 }
 
-/* Selected species: a yellow pixel outline that follows the icon's shape. */
+/* Selected drawer option: a yellow pixel outline that follows the icon's shape. */
 body.pixel-hud .pxl-drawer-slot.active::before {
   filter:
     drop-shadow(2px 0 0 #ffd166) drop-shadow(-2px 0 0 #ffd166)
@@ -3695,28 +4110,43 @@ body.pixel-hud .pxl-drawer-add.is-disabled::before {
   filter: grayscale(0.8) brightness(0.92) drop-shadow(0 2px 0 rgba(44, 24, 30, 0.45));
 }
 
-/* Slot 1 shows the active species as a corner badge. */
-body.pixel-hud .qb-hotbar .tool-btn[data-tool="SEED"]::after {
+/* Slot 1 & Slot 2 corner badges (active species / active rock mode). */
+body.pixel-hud .qb-hotbar .tool-btn[data-tool="SEED"]::after,
+body.pixel-hud .qb-hotbar .tool-btn[data-tool="OBSTACLE"]::after {
   content: "";
   position: absolute;
   right: 6%;
   bottom: 6%;
   width: 40%;
   height: 40%;
-  background: var(--species-icon, none) center / 70% 70% no-repeat, var(--paper-light, #f6e3bd);
   border: 2px solid var(--wood-ink, #2c181e);
   image-rendering: pixelated;
   pointer-events: none;
 }
 
-/* Phones: the open side panel hides the hotbar, hide the drawer too. */
+body.pixel-hud .qb-hotbar .tool-btn[data-tool="SEED"]::after {
+  background: var(--species-icon, none) center / 70% 70% no-repeat, var(--paper-light, #f6e3bd);
+}
+
+body.pixel-hud .qb-hotbar .tool-btn[data-tool="OBSTACLE"]::after {
+  background: var(--rock-mode-icon, url("./assets/icons/tool_rock.png")) center / 74% 74% no-repeat, var(--paper-light, #f6e3bd);
+}
+
+body.pixel-hud .qb-hotbar .tool-btn[data-tool="OBSTACLE"][data-rock-mode="erase"]::after {
+  background-color: #ffe4e6;
+  border-color: #be123c;
+}
+
+/* Phones: the open side panel hides the hotbar, hide open drawers too. */
 @media (max-width: 767.98px) {
+  body.pixel-hud.pixel-panel-open .pxl-tool-drawer,
   body.pixel-hud.pixel-panel-open .pxl-seed-drawer {
     display: none !important;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  body.pixel-hud .pxl-tool-drawer:not([hidden]),
   body.pixel-hud .pxl-seed-drawer:not([hidden]),
   body.pixel-hud .pxl-drawer-slot,
   body.pixel-hud .pxl-drawer-slot:hover::before,
@@ -4375,4 +4805,428 @@ body.pixel-hud.pixel-inspecting .qb-hotbar .tool-btn.active:hover {
 
 body.pixel-hud.pixel-inspecting .qb-hotbar .tool-btn.active::before {
   transform: none;
+}
+
+/* =========================================================================
+   Pixel HUD — Option 6: Separated Gallery Slot [G] in Left Hotbar
+   Visually separated from canvas brushes [1-5] with a wooden divider,
+   carrying a pixel-art framed terrarium icon, [G] keycap, and caption.
+   ========================================================================= */
+body.pixel-hud .qb-hotbar .qb-hotbar-divider {
+  display: block;
+  width: calc(var(--slot-size) * 0.72);
+  height: 4px;
+  margin: 4px auto 2px;
+  background: var(--wood-dark, #693e28);
+  border: 1.5px solid var(--wood-ink, #2c181e);
+  box-shadow: 0 1px 0 rgba(255, 226, 180, 0.45);
+  pointer-events: none;
+}
+
+body.pixel-hud .qb-hotbar .qb-gallery-slot {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--slot-size);
+  height: var(--slot-size);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 0;
+  color: transparent;
+  background: url("./assets/ui/slot_normal.png") 0 0 / 100% 100% no-repeat;
+  image-rendering: pixelated;
+  filter: drop-shadow(0 3px 0 rgba(26, 26, 26, 0.35));
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+body.pixel-hud .qb-hotbar .qb-gallery-slot:hover {
+  background-image: url("./assets/ui/slot_hover.png");
+}
+
+body.pixel-hud .qb-hotbar .qb-gallery-slot.active {
+  background-image: url("./assets/ui/slot_selected.png");
+  filter: drop-shadow(0 2px 0 rgba(26, 26, 26, 0.4)) drop-shadow(0 0 6px rgba(250, 204, 21, 0.85));
+}
+
+body.pixel-hud .qb-hotbar .qb-gallery-slot:active {
+  background-image: url("./assets/ui/slot_pressed.png");
+  transform: translateY(2px);
+}
+
+/* Crisp 16x16 pixel-art framed landscape icon */
+body.pixel-hud .qb-hotbar .qb-gallery-slot::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--slot-size) * 0.13) 0 0 calc(var(--slot-size) * 0.1);
+  margin: auto;
+  width: var(--slot-icon);
+  height: var(--slot-icon);
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='1' y='2' width='14' height='12' fill='%232c181e'/%3E%3Crect x='2' y='3' width='12' height='10' fill='%23d48c49'/%3E%3Crect x='3' y='4' width='10' height='8' fill='%237dd3fc'/%3E%3Crect x='10' y='5' width='2' height='2' fill='%23ffd166'/%3E%3Crect x='3' y='9' width='10' height='2' fill='%234cb549'/%3E%3Crect x='5' y='7' width='3' height='2' fill='%236cc95a'/%3E%3Crect x='3' y='11' width='10' height='1' fill='%23693e28'/%3E%3C/svg%3E");
+}
+
+body.pixel-hud .qb-hotbar .qb-gallery-slot.active::before {
+  transform: translateY(-2px) scale(1.06);
+}
+
+body.pixel-hud .qb-hotbar .qb-gallery-slot kbd {
+  display: block;
+  position: absolute;
+  top: calc(var(--slot-size) * 0.2);
+  left: calc(var(--slot-size) * 0.21);
+  margin: 0;
+  padding: 0;
+  font: clamp(12px, calc(var(--slot-size) * 0.22), 16px) / 1 var(--pixel-font);
+  color: var(--pixel-wood);
+  background: none;
+  border: 0;
+}
+
+/* Visible pixel caption underneath Option 6 so touch/new users spot it immediately */
+body.pixel-hud .qb-hotbar .qb-gallery-slot::after {
+  content: attr(data-label);
+  position: absolute;
+  left: 50%;
+  bottom: -17px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 400 17px/1 var(--pixel-font);
+  letter-spacing: 0.03em;
+  color: #ffffff;
+  text-shadow: 1px 0 #1a1a1a, -1px 0 #1a1a1a, 0 1px #1a1a1a, 0 -1px #1a1a1a;
+  pointer-events: none;
+}
+
+body.pixel-hud .qb-hotbar .qb-gallery-slot.active::after {
+  color: #ffd166;
+}
+
+/* Toast action button ("Deshacer") in Pixel HUD */
+body.pixel-hud .terrario-toast {
+  background: var(--paper-light, #f6e3bd);
+  color: var(--carved-ink, #2c181e);
+  border: 3px solid var(--wood-ink, #2c181e);
+  box-shadow: 3px 3px 0 rgba(44, 24, 30, 0.5);
+  border-radius: 0;
+}
+
+body.pixel-hud .terrario-toast.positive {
+  background: #fef08a;
+}
+
+body.pixel-hud .terrario-toast-action {
+  font: 400 18px/1 var(--pixel-font);
+  background: var(--raised, #e2a267);
+  color: var(--carved-ink, #2c181e);
+  border: 2px solid var(--wood-ink, #2c181e);
+  border-radius: 0;
+  box-shadow: 2px 2px 0 var(--wood-ink, #2c181e);
+  padding: 3px 9px;
+}
+
+body.pixel-hud .terrario-toast-action:hover {
+  background: #ffd166;
+}
+
+/* =========================================================================
+   Pixel HUD — Full Wood & Parchment Gallery Modal Redesign
+   ========================================================================= */
+body.pixel-hud .gallery-overlay {
+  background: rgba(24, 14, 18, 0.62);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+body.pixel-hud .gallery-modal {
+  color: var(--carved-ink);
+  background: var(--pxl-planks);
+  border: 14px solid transparent;
+  border-radius: 0;
+  border-image: url("./assets/ui/wood_panel.png") 6 / 14px stretch;
+  box-shadow: 0 10px 0 rgba(28, 16, 18, 0.55);
+  image-rendering: pixelated;
+}
+
+body.pixel-hud .gallery-header {
+  padding: 10px 14px;
+  border-bottom: 3px solid var(--wood-ink);
+  background: transparent;
+}
+
+body.pixel-hud .gallery-title {
+  font: 400 28px/1 var(--pixel-sign-font);
+  color: #fff3d6;
+  letter-spacing: 0.04em;
+  text-shadow:
+    -1px 0 var(--wood-ink), 1px 0 var(--wood-ink),
+    0 -1px var(--wood-ink), 0 1px var(--wood-ink),
+    2px 2px 0 var(--wood-ink);
+}
+
+body.pixel-hud .gallery-conn-badge {
+  font: 400 16px/1 var(--pixel-font);
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  padding: 3px 8px;
+  color: var(--carved-ink);
+}
+
+body.pixel-hud .gallery-conn-badge.online {
+  background: #b8e994;
+}
+
+body.pixel-hud .gallery-conn-badge.offline {
+  background: #ffd166;
+}
+
+body.pixel-hud .gallery-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 0;
+  border: 2px solid var(--wood-ink);
+  background-color: #ef6b6b;
+  box-shadow: 2px 2px 0 var(--wood-ink);
+}
+
+body.pixel-hud .gallery-tabs {
+  padding: 10px 14px 0;
+  gap: 8px;
+}
+
+body.pixel-hud .gallery-tab {
+  min-height: 40px;
+  padding: 0 14px;
+  color: var(--paper-ink);
+  background: none;
+  border-style: solid;
+  border-width: 12px 10px;
+  border-radius: 0;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 12px 10px stretch;
+  box-shadow: none;
+  font: 400 20px/1 var(--pixel-font);
+  image-rendering: pixelated;
+}
+
+body.pixel-hud .gallery-tab:hover {
+  border-image-source: url("./assets/ui/button_wide_hover.png");
+}
+
+body.pixel-hud .gallery-tab.active {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+  color: #fff3d6;
+  text-shadow: 1px 1px 0 var(--wood-ink);
+}
+
+body.pixel-hud .gallery-body {
+  margin: 8px 6px 4px;
+  padding: 14px;
+  background: var(--paper, #efd2a1);
+  border: 3px solid var(--wood-ink);
+  box-shadow: inset 3px 3px 0 rgba(105, 62, 40, 0.25);
+  scrollbar-color: var(--wood-dark) var(--paper);
+}
+
+body.pixel-hud .gallery-source-btn,
+body.pixel-hud .gallery-filter {
+  background: var(--paper-light);
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 0;
+  box-shadow: 2px 2px 0 var(--wood-ink);
+  padding: 5px 11px;
+  font: 400 19px/1 var(--pixel-body);
+}
+
+body.pixel-hud .gallery-source-btn:hover,
+body.pixel-hud .gallery-filter:hover {
+  background: #fff3d6;
+}
+
+body.pixel-hud .gallery-source-btn.active,
+body.pixel-hud .gallery-filter.active {
+  background: #ffd166;
+  border-color: var(--wood-ink);
+}
+
+/* Biome pixel sprites on gallery filter chips */
+body.pixel-hud .gallery-filter[data-biome="FOREST"]::before,
+body.pixel-hud .gallery-filter[data-biome="CORAL_REEF"]::before,
+body.pixel-hud .gallery-filter[data-biome="ARID_CAVE"]::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+body.pixel-hud .gallery-filter[data-biome="FOREST"]::before { background-image: url("./assets/icons/sp_forest_canopy.png"); }
+body.pixel-hud .gallery-filter[data-biome="CORAL_REEF"]::before { background-image: url("./assets/icons/sp_coral_fan.png"); }
+body.pixel-hud .gallery-filter[data-biome="ARID_CAVE"]::before { background-image: url("./assets/icons/sp_arid_cactus.png"); }
+
+body.pixel-hud .gallery-search,
+body.pixel-hud .gallery-sort,
+body.pixel-hud .gallery-modal .gallery-input {
+  background: var(--paper-light);
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 0;
+  box-shadow: 0 2px 0 var(--wood-dark);
+  padding: 6px 10px;
+  min-height: 38px;
+  font: 400 19px/1.15 var(--pixel-body);
+}
+
+body.pixel-hud .gallery-card,
+body.pixel-hud .gallery-share-card,
+body.pixel-hud .gallery-dropzone,
+body.pixel-hud .gallery-banner,
+body.pixel-hud .gallery-empty {
+  background: var(--paper-light);
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 rgba(44, 24, 30, 0.45);
+}
+
+body.pixel-hud .gallery-card {
+  transition: transform 0.08s steps(2, end);
+}
+
+body.pixel-hud .gallery-card:hover {
+  transform: translateY(-2px);
+}
+
+body.pixel-hud .gallery-thumb,
+body.pixel-hud .gallery-preview,
+body.pixel-hud .gallery-detail-preview {
+  border-color: var(--wood-ink);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+body.pixel-hud .gallery-card-title,
+body.pixel-hud .gallery-detail-title,
+body.pixel-hud .gallery-share-title {
+  font: 400 21px/1.1 var(--pixel-font);
+  color: var(--carved-ink);
+}
+
+body.pixel-hud .gallery-card-author,
+body.pixel-hud .gallery-card-date,
+body.pixel-hud .gallery-card-desc,
+body.pixel-hud .gallery-detail-desc,
+body.pixel-hud .gallery-share-desc,
+body.pixel-hud .gallery-state,
+body.pixel-hud .gallery-offline-hint,
+body.pixel-hud .gallery-empty-warn {
+  color: var(--carved-muted);
+  font-size: 18px;
+}
+
+body.pixel-hud .gallery-card-biome,
+body.pixel-hud .gallery-stat-pill {
+  border-radius: 0;
+  border-color: var(--wood-ink);
+  font: 400 15px/1 var(--pixel-font);
+}
+
+body.pixel-hud .gallery-modal .hud-btn {
+  min-height: 40px;
+  padding: 0 10px;
+  color: var(--paper-ink);
+  background: none;
+  border-style: solid;
+  border-width: 12px 10px;
+  border-radius: 0;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 12px 10px stretch;
+  box-shadow: none;
+  image-rendering: pixelated;
+  font: 400 20px/1 var(--pixel-body);
+}
+
+body.pixel-hud .gallery-modal .hud-btn:hover:not(:disabled) {
+  border-image-source: url("./assets/ui/button_wide_hover.png");
+}
+
+body.pixel-hud .gallery-modal .hud-btn:active:not(:disabled),
+body.pixel-hud .gallery-modal .hud-btn.active {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+  color: #fff3d6;
+  text-shadow: 1px 1px 0 var(--wood-ink);
+  transform: none;
+}
+
+body.pixel-hud .gallery-modal .hud-btn:disabled {
+  border-image-source: url("./assets/ui/button_wide_disabled.png");
+  color: #5b5550;
+  opacity: 1;
+}
+
+body.pixel-hud .gallery-modal .hud-btn.positive {
+  background: #8ee07a;
+  color: #183615;
+  border: 2px solid var(--wood-ink);
+  border-image: none;
+  box-shadow: 2px 2px 0 var(--wood-ink);
+}
+
+body.pixel-hud .gallery-modal .hud-btn.positive:hover:not(:disabled) {
+  background: #a7eb96;
+}
+
+body.pixel-hud .gallery-modal .hud-btn.positive:active:not(:disabled) {
+  background: #6cc95a;
+  color: #183615;
+  text-shadow: none;
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--wood-ink);
+}
+
+body.pixel-hud .gallery-modal .hud-btn.positive:disabled {
+  background: #d6d3cd;
+  color: #5b5550;
+  border-color: var(--wood-dark);
+  box-shadow: none;
+}
+
+body.pixel-hud .gallery-modal .hud-btn.danger {
+  background: #fda4af;
+  color: #450a0a;
+  border: 2px solid var(--wood-ink);
+  border-image: none;
+  box-shadow: 2px 2px 0 var(--wood-ink);
+}
+
+body.pixel-hud .gallery-modal .hud-btn.danger:hover:not(:disabled) {
+  background: #fb7185;
+}
+
+body.pixel-hud .gallery-published {
+  background: #d8f3c3;
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+}
+
+@media (max-width: 767.98px) {
+  body.pixel-hud .gallery-modal {
+    border-width: 10px;
+    border-image-width: 10px;
+    border-radius: 0;
+  }
+
+  body.pixel-hud .gallery-title {
+    font-size: 22px;
+  }
+
+  body.pixel-hud .gallery-tab {
+    font-size: 17px;
+    padding: 0 10px;
+  }
 }

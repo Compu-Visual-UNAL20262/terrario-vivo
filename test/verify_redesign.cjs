@@ -518,6 +518,13 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(ui.refs.importSceneInput.type === 'file' && /json/i.test(ui.refs.importSceneInput.accept),
     'importSceneInput accepts .json files cleanly', 'R5');
   assert(/\.gallery-import-btn/.test(css), 'style.css styles .gallery-import-btn cleanly', 'R5');
+  const sketchSrc = fs.readFileSync(path.join(ROOT, 'public', 'sketch.js'), 'utf8');
+  assert(/\.pxl-rock-drawer/.test(css) && /\[data-tool="OBSTACLE"\]\[data-rock-mode="erase"\]::after/.test(css) && /tool_rock_erase\.png/.test(sketchSrc),
+    'style.css and sketch.js wire .pxl-rock-drawer and OBSTACLE mode corner badge cleanly', 'R5');
+  for (const iconFile of ['tool_rock_erase.png', 'rock_size_s.png', 'rock_size_m.png', 'rock_size_l.png']) {
+    const fp = path.join(ROOT, 'public', 'assets', 'icons', iconFile);
+    assert(fs.existsSync(fp) && fs.statSync(fp).size > 0, `icon asset ${iconFile} exists`, 'R5');
+  }
   // Live grammar editor panel (Phase B4) is wired and exposes its launcher.
   assert(Boolean(ui._grammarEditor && ui._grammarEditor.refs.openBtn),
     'UIManager wires the live Grammar Editor launcher', 'R5');
@@ -541,7 +548,17 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
 
   // Verify keyboard shortcuts: 1-5 / P, Space, H, R, Esc
   ui.handleKeyDown({ key: '2', code: 'Digit2' });
-  assert(appState.activeTool === 'OBSTACLE', 'key [2] selects OBSTACLE brush', 'R5');
+  assert(appState.activeTool === 'OBSTACLE' && appState.rockMode === 'place',
+    'key [2] selects OBSTACLE brush in place mode', 'R5');
+  ui.handleKeyDown({ key: '2', code: 'Digit2' });
+  assert(appState.activeTool === 'OBSTACLE' && appState.rockMode === 'erase' &&
+    ui.refs.quickToolButtons['OBSTACLE'].dataset.rockMode === 'erase',
+    'pressing [2] again toggles OBSTACLE rockMode to erase and syncs button dataset', 'R5');
+  appState.rockRadius = 1;
+  assert(ui.refs.quickToolButtons['OBSTACLE'].dataset.rockRadius === '1',
+    'changing AppState.rockRadius syncs OBSTACLE quick button dataset', 'R5');
+  appState.rockMode = 'place';
+  appState.rockRadius = 2;
   ui.handleKeyDown({ key: '3', code: 'Digit3' });
   assert(appState.activeTool === 'FERTILIZER', 'key [3] selects FERTILIZER brush', 'R5');
   ui.handleKeyDown({ key: '4', code: 'Digit4' });
@@ -582,6 +599,27 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(appState.activeTool === 'SEED', 'shortcuts ignored when typing inside <input>', 'R5');
   ui.handleKeyDown({ key: 'h', code: 'KeyH', target: { tagName: 'TEXTAREA' } });
   assert(appState.showHeatmap === true, 'shortcuts ignored when typing inside <textarea>', 'R5');
+  ui.handleKeyDown({ key: 'g', code: 'KeyG', target: { tagName: 'INPUT' } });
+  assert(!ui._isGalleryOpen(), 'key [G] ignored when typing inside <input>', 'R5');
+
+  // Option 6 (separated Gallery slot) + [G]/[6] shortcut toggle without mutating activeTool
+  assert(Boolean(ui.refs.quickGalleryBtn) && Object.keys(ui.refs.quickToolButtons).length === 5,
+    'Option 6 quickGalleryBtn exists separately from the 5 brush tools', 'R5');
+  assert(ui._tabSections && Array.isArray(ui._tabSections.play) && ui._tabSections.play.length === 2,
+    'Jugar tab stays clean with only Retos ecológicos and Escenas de ejemplo (no redundant gallery card)', 'R5');
+  assert(/\.qb-gallery-slot/.test(css) && /\.qb-hotbar-divider/.test(css) && /aspect-ratio:\s*12\s*\/\s*5/.test(css),
+    'style.css styles separated Option 6 slot and 2.4:1 gallery thumbnails', 'R5');
+  appState.activeTool = 'VECTOR';
+  ui.handleKeyDown({ key: 'g', code: 'KeyG' });
+  assert(ui._isGalleryOpen() && appState.activeTool === 'VECTOR',
+    'key [G] opens Gallery modal without altering active brush tool', 'R5');
+  ui.handleKeyDown({ key: 'Escape', code: 'Escape' });
+  assert(!ui._isGalleryOpen(), 'key [Esc] closes Gallery modal', 'R5');
+  ui.handleKeyDown({ key: '6', code: 'Digit6' });
+  assert(ui._isGalleryOpen() && appState.activeTool === 'VECTOR',
+    'key [6] toggles Gallery modal without altering active brush tool', 'R5');
+  ui.handleKeyDown({ key: '6', code: 'Digit6' });
+  assert(!ui._isGalleryOpen(), 'pressing [6] again closes Gallery modal cleanly', 'R5');
 
   // Escape closes open AI, Gallery, and Grammar Editor modals
   ui._openAiModal();

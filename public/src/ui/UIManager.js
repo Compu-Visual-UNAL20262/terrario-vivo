@@ -5,7 +5,7 @@
 // Builds the sidebar HUD in three intent-based tabs:
 //   - Ambiente  (tab id 'control'): Sol, Clima, Viento / corriente, Crecimiento
 //   - Observar  (tab id 'grammar'): Métricas, Inspector (+ cell probe), Gramática
-//   - Jugar     (tab id 'play')   : Retos, Escenas de ejemplo, Guardar y compartir
+//   - Jugar     (tab id 'play')   : Retos, Escenas de ejemplo (Galería y exportación en Opción 6 [G])
 // Tab ids 'control' / 'grammar' are kept for API/test compatibility.
 // Biome / species / AI controls are still built (refs) but not rendered as a
 // card: the Pixel HUD exposes them as the biome sign arrows, the seed drawer
@@ -49,6 +49,13 @@
       this._lastEnvSyncKey = '';
       this._lastSpeciesSig = '';
       this._probeSize = null;
+      this._exploreSource = 'auto'; // 'auto' | 'community' | 'local' | 'examples'
+      this._exploreBiome = 'ALL';
+      this._exploreSearch = '';
+      this._exploreSort = 'recent';
+      this._galleryCache = new Map();
+      this._galleryDetailItem = null;
+      this._exploreState = { items: [], nextOffset: null, loading: false, error: '' };
       this._onKeyDown = (e) => this.handleKeyDown(e);
       // Live L-System grammar editor panel (Phase B4), decoupled module.
       this._grammarEditor = (typeof window !== 'undefined' && window.GrammarEditor)
@@ -100,7 +107,7 @@
       ], 'grammar');
       const secGrammar = this._section('Gramática', [this._grammarInspector()], 'grammar');
 
-      // Jugar — challenges, example scenes and sharing.
+      // Jugar — challenges and example scenes (Gallery & Export live in Option 6 [G]).
       const secChallenges = this._section('Retos ecológicos', [this._challengeStrip()], 'play');
       const secExperiments = this._section('Escenas de ejemplo', [this._experimentButtons()], 'play');
 
@@ -108,8 +115,10 @@
         .forEach((sec) => this.root.appendChild(sec));
 
       if (CONFIG.FEATURES.GALLERY_ENABLED) {
-        const secGallery = this._section('Guardar y compartir', [this._galleryPanel()], 'play');
-        this.root.appendChild(secGallery);
+        // Built off-DOM to preserve refs + hidden file input without cluttering Jugar;
+        // the user-facing Gallery & Export hub lives in Option 6 [G] of the lateral menu.
+        this._galleryPanel();
+        if (this.refs.importSceneInput) this.root.appendChild(this.refs.importSceneInput);
       }
 
       // Build horizontal quick-control bar directly beneath #canvas-root.
@@ -138,7 +147,7 @@
           this._refreshGrammar();
           this._syncScannerLegend();
         }
-        if (key === 'activeTool') this._syncToolButtons();
+        if (key === 'activeTool' || key === 'rockMode' || key === 'rockRadius') this._syncToolButtons();
         if (key === 'selectedPlantId' || key === 'inspectorEnabled') {
           this._lastInspectorKey = '';
           this._lastTelemetryKey = '';
@@ -287,7 +296,7 @@
       toolGrp.className = 'qb-group';
       const quickTools = [
         [CONFIG.TOOLS.SEED, 'Semilla', '1', 'Plantar semilla de la especie activa [1]', 'positive'],
-        [CONFIG.TOOLS.OBSTACLE, 'Roca', '2', 'Pintar rocas que bloquean luz y anclan líquenes/corales [2]', 'danger'],
+        [CONFIG.TOOLS.OBSTACLE, 'Roca', '2', 'Colocar o eliminar rocas [2] · Shift o clic derecho borran al instante', 'danger'],
         [CONFIG.TOOLS.FERTILIZER, 'Abono', '3', 'Enriquecer nutrientes del suelo, arena o agua [3]', ''],
         [CONFIG.TOOLS.VECTOR, 'Vector', '4', 'Arrastrar en el canvas para girar el sol o la corriente marina [4]', ''],
         [CONFIG.TOOLS.PRUNE, 'Podar', '5', 'Cortar ramas [5/P] · Shift, clic derecho o segundo corte en tocón para arrancar raíz', 'danger']
@@ -304,6 +313,28 @@
         this.refs.quickToolButtons[tool] = b;
         toolGrp.appendChild(b);
       });
+
+      // Option 6 (separated action slot): Community & Local Terrarium Gallery [G / 6]
+      if (CONFIG.FEATURES.GALLERY_ENABLED) {
+        const sep = document.createElement('span');
+        sep.className = 'qb-hotbar-divider';
+        sep.setAttribute('aria-hidden', 'true');
+        const gBtn = document.createElement('button');
+        gBtn.type = 'button';
+        gBtn.className = 'hud-btn qb-btn qb-gallery-slot';
+        gBtn.innerHTML = 'Galería <kbd>G</kbd>';
+        gBtn.dataset.action = 'gallery';
+        gBtn.dataset.label = 'Galería';
+        gBtn.title = 'Abrir Galería de terrarios: explorar, guardar y compartir [G / 6]';
+        gBtn.setAttribute('aria-label', 'Abrir Galería de terrarios [G]');
+        gBtn.setAttribute('aria-expanded', 'false');
+        gBtn.addEventListener('click', () => {
+          if (this._isGalleryOpen()) this._closeGalleryModal();
+          else this._openGalleryModal('explore');
+        });
+        this.refs.quickGalleryBtn = gBtn;
+        toolGrp.append(sep, gBtn);
+      }
 
       // 3. Ecological Scanner toggle [H]
       const hmBtn = document.createElement('button');
@@ -381,16 +412,37 @@
       return toast;
     }
 
-    /** Displays a non-intrusive Neo-Brutalist toast notification at bottom of canvas. */
-    showToast(message, variant = 'info') {
+    /** Displays a non-intrusive toast notification (optionally with an inline action button). */
+    showToast(message, variant = 'info', action = null) {
       const el = this._ensureToastHost();
       if (!el) return;
       const inspectorMessage = 'Modo inspección: haz clic en una planta';
       const inspectorActive = Boolean(this.appState.inspectorEnabled);
-      el.textContent = inspectorActive && !String(message).startsWith('Modo inspección')
+      const fullMsg = inspectorActive && !String(message).startsWith('Modo inspección')
         ? `${inspectorMessage} · ${message}`
-        : message;
-      el.className = 'terrario-toast visible ' + variant;
+        : String(message || '');
+      const hasAction = Boolean(action && typeof action.onClick === 'function' && action.label);
+      if (hasAction && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        el.innerHTML = '';
+        const span = document.createElement('span');
+        span.className = 'terrario-toast-msg';
+        span.textContent = fullMsg;
+        const actBtn = document.createElement('button');
+        actBtn.type = 'button';
+        actBtn.className = 'terrario-toast-action';
+        actBtn.textContent = action.label;
+        actBtn.addEventListener('click', () => {
+          if (this._toastTimer) { clearTimeout(this._toastTimer); this._toastTimer = null; }
+          el.classList.remove('visible', 'has-action');
+          el.style.display = 'none';
+          action.onClick();
+        });
+        el.append(span, actBtn);
+        el.className = 'terrario-toast visible has-action ' + variant;
+      } else {
+        el.textContent = fullMsg;
+        el.className = 'terrario-toast visible ' + variant;
+      }
       el.style.display = 'block';
       if (this._toastTimer) clearTimeout(this._toastTimer);
       this._toastTimer = setTimeout(() => {
@@ -401,9 +453,9 @@
           el.style.display = 'block';
           return;
         }
-        el.classList.remove('visible');
+        el.classList.remove('visible', 'has-action');
         el.style.display = 'none';
-      }, 3600);
+      }, hasAction ? 6500 : 3600);
       if (this._toastTimer && typeof this._toastTimer.unref === 'function') {
         this._toastTimer.unref();
       }
@@ -418,7 +470,7 @@
 
     /**
      * Global keyboard shortcut handler (ignored while typing inside form controls):
-     *   Space -> Play/Pause | 1-5 / P -> Brushes | H -> Heatmap | R -> Reset | Esc -> Close modals.
+     *   Space -> Play/Pause | 1-5 / P -> Brushes | G / 6 -> Gallery | H -> Heatmap | R -> Reset | Esc -> Close modals.
      */
     handleKeyDown(e) {
       if (!e) return;
@@ -451,13 +503,28 @@
       } else if (key === '1') {
         this.appState.activeTool = CONFIG.TOOLS.SEED;
       } else if (key === '2') {
-        this.appState.activeTool = CONFIG.TOOLS.OBSTACLE;
+        if (this.appState.activeTool !== CONFIG.TOOLS.OBSTACLE || this.appState.inspectorEnabled) {
+          this.appState.activeTool = CONFIG.TOOLS.OBSTACLE;
+        } else {
+          const nextMode = this.appState.rockMode === 'erase' ? 'place' : 'erase';
+          this.appState.rockMode = nextMode;
+          this.showToast(
+            nextMode === 'erase' ? 'Roca: modo eliminar (pico)' : 'Roca: modo colocar',
+            'info'
+          );
+        }
       } else if (key === '3') {
         this.appState.activeTool = CONFIG.TOOLS.FERTILIZER;
       } else if (key === '4') {
         this.appState.activeTool = CONFIG.TOOLS.VECTOR;
       } else if (key === '5' || key.toLowerCase() === 'p') {
         this.appState.activeTool = CONFIG.TOOLS.PRUNE;
+      } else if ((key === 'g' || key === 'G' || key === '6') && CONFIG.FEATURES.GALLERY_ENABLED) {
+        const aiOpen = Boolean(this.refs.aiModal && this.refs.aiModal.style.display !== 'none');
+        const geOpen = Boolean(this._grammarEditor && this._grammarEditor._modal && this._grammarEditor._modal.style.display !== 'none');
+        if (aiOpen || geOpen) return;
+        if (this._isGalleryOpen()) this._closeGalleryModal();
+        else this._openGalleryModal('explore');
       } else if (key === 'h' || key === 'H') {
         this.appState.showHeatmap = !this.appState.showHeatmap;
         this.showToast(
@@ -1945,7 +2012,7 @@
       wrap.className = 'hud-tools';
       const tools = [
         [CONFIG.TOOLS.SEED, 'Semilla', 'positive', 'Plantar semilla de la especie activa [1]'],
-        [CONFIG.TOOLS.OBSTACLE, 'Obstáculo', 'danger', 'Pintar rocas que proyectan sombra [2]'],
+        [CONFIG.TOOLS.OBSTACLE, 'Obstáculo', 'danger', 'Colocar o eliminar rocas que proyectan sombra [2]'],
         [CONFIG.TOOLS.FERTILIZER, 'Fertilizar', '', 'Añadir nutrientes al sustrato o agua [3]'],
         [CONFIG.TOOLS.VECTOR, 'Vector', '', 'Arrastrar para orientar el sol o la corriente [4]'],
         [CONFIG.TOOLS.PRUNE, 'Podar', 'danger', 'Cortar ramas del dosel [5/P] · Shift, clic derecho o segundo corte en tocón para arrancar raíz']
@@ -1966,12 +2033,22 @@
 
     _syncToolButtons() {
       const active = this.appState.activeTool;
-      Object.entries(this.refs.toolButtons || {}).forEach(([tool, btn]) => {
+      const rockMode = this.appState.rockMode === 'erase' ? 'erase' : 'place';
+      const rockRadius = Number(this.appState.rockRadius) || 2;
+      const px = (rockRadius * 2 + 1) * CONFIG.CELL_SIZE;
+      const rockTip = rockMode === 'erase'
+        ? `Eliminar rocas (${px} px) [2] · Pulsa [2] de nuevo para colocar`
+        : `Colocar rocas (${px} px) [2] · Pulsa [2] de nuevo, Shift o clic derecho para eliminar`;
+      const syncBtn = (tool, btn) => {
         btn.classList.toggle('active', tool === active);
-      });
-      Object.entries(this.refs.quickToolButtons || {}).forEach(([tool, btn]) => {
-        btn.classList.toggle('active', tool === active);
-      });
+        if (tool === CONFIG.TOOLS.OBSTACLE && btn.dataset) {
+          btn.dataset.rockMode = rockMode;
+          btn.dataset.rockRadius = String(rockRadius);
+          btn.title = rockTip;
+        }
+      };
+      Object.entries(this.refs.toolButtons || {}).forEach(([tool, btn]) => syncBtn(tool, btn));
+      Object.entries(this.refs.quickToolButtons || {}).forEach(([tool, btn]) => syncBtn(tool, btn));
     }
 
     _syncPlayButtons() {
@@ -2071,6 +2148,26 @@
       return pre;
     }
 
+    /** Exports the current live scene as a downloadable v1 JSON file. */
+    _exportSceneJson() {
+      const scene = this.simEngine.exportScene();
+      console.log('[Escena v1]', scene);
+      try {
+        const blob = new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `terrario_${scene.biomeId}_${Date.now()}.json`;
+        if (typeof a.click === 'function') a.click();
+        URL.revokeObjectURL(url);
+        this.showToast('Escena (.json) descargada', 'positive');
+      } catch (e) {
+        console.warn('Exportación no disponible:', e);
+        this.showToast('No se pudo exportar el archivo JSON', 'error');
+      }
+      return scene;
+    }
+
     _galleryPanel() {
       const wrap = document.createElement('div');
       wrap.className = 'hud-gallery';
@@ -2094,21 +2191,7 @@
       btn.dataset.share = 'scene';
       btn.textContent = 'Escena';
       btn.title = 'Descargar la escena (JSON) para abrirla después';
-      btn.addEventListener('click', () => {
-        const scene = this.simEngine.exportScene();
-        console.log('[Escena v1]', scene);
-        try {
-          const blob = new Blob([JSON.stringify(scene, null, 2)], { type: 'application/json' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `terrario_${scene.biomeId}_${Date.now()}.json`;
-          a.click();
-          URL.revokeObjectURL(url);
-        } catch (e) {
-          console.warn('Exportación no disponible:', e);
-        }
-      });
+      btn.addEventListener('click', () => this._exportSceneJson());
       this.refs.exportSceneBtn = btn;
 
       // URL sharing: prefers short backend link (?s=<id>) with offline binary fallback (#scene=...).
@@ -2166,7 +2249,11 @@
       fileInput.addEventListener('change', () => {
         const file = fileInput.files && fileInput.files[0];
         fileInput.value = '';
-        if (file) this._importSceneFile(file);
+        if (file) {
+          this._importSceneFile(file).then((ok) => {
+            if (ok && this._isGalleryOpen()) this._closeGalleryModal();
+          });
+        }
       });
       this.refs.importSceneInput = fileInput;
 
@@ -2322,23 +2409,27 @@
       }
     }
 
+    _isGalleryOnline() {
+      return Boolean(this.apiClient && this.apiClient.isAvailable && this.apiClient.dbConfigured);
+    }
+
     /** Enables or disables online Gallery buttons based on backend + DB status. */
     refreshGalleryAvailability() {
-      const online = Boolean(this.apiClient && this.apiClient.isAvailable && this.apiClient.dbConfigured);
-      const { exploreBtn, publishBtn, galleryOnlineNote, galleryStatus } = this.refs;
+      const online = this._isGalleryOnline();
+      const { exploreBtn, publishBtn, galleryOnlineNote, galleryStatus, galleryConnBadge } = this.refs;
       if (exploreBtn) {
         exploreBtn.disabled = !online;
         exploreBtn.classList.toggle('active', online);
         exploreBtn.title = online
           ? 'Explorar terrarios publicados por la comunidad'
-          : 'Galería no disponible: requiere backend + base de datos (Neon PostgreSQL en .env.local o Vercel)';
+          : 'Galería en línea no disponible: abre el Centro de Galería [G] para ver ejemplos y guardados locales';
       }
       if (publishBtn) {
         publishBtn.disabled = !online;
         publishBtn.classList.toggle('positive', online);
         publishBtn.title = online
           ? 'Publicar esta escena en la galería'
-          : 'Galería no disponible: requiere backend + base de datos (Neon PostgreSQL en .env.local o Vercel)';
+          : 'Publicar en línea requiere backend + base de datos; abre [G] para guardar localmente';
       }
       if (galleryOnlineNote) {
         galleryOnlineNote.style.display = 'none';
@@ -2346,7 +2437,11 @@
       if (galleryStatus) {
         galleryStatus.textContent = online
           ? 'Galería en línea conectada.'
-          : 'Galería sin conexión: guarda en tu equipo o comparte el enlace.';
+          : 'Modo local activo: guarda en tu navegador, usa ejemplos o comparte enlace.';
+      }
+      if (galleryConnBadge) {
+        galleryConnBadge.textContent = online ? 'Comunidad en línea' : 'Modo local';
+        galleryConnBadge.className = 'gallery-conn-badge ' + (online ? 'online' : 'offline');
       }
     }
 
@@ -2394,8 +2489,8 @@
      *   2) Offline / 503 / network error -> compact `#scene=b2.<...>` fallback.
      * Caches the last resolved URL by scene signature so repeated clicks stay instant.
      */
-    async _handleShareScene(btn) {
-      const defaultLabel = 'Copiar enlace de escena';
+    async _handleShareScene(btn, labelOverride = null) {
+      const defaultLabel = labelOverride || (btn && btn.textContent) || 'Copiar enlace de escena';
       const scene = this.simEngine.exportScene();
       const sig = UIManager.encodeScene(scene);
       const base = (window.location.origin || '') + (window.location.pathname || '');
@@ -2471,7 +2566,7 @@
     }
 
     // ================================================================
-    // Community Gallery Modal (Explore / Publish)
+    // Redesigned Terrarium Gallery Hub (Explore / Save & Publish / Share)
     // ================================================================
     _biomeLabel(biomeId) {
       return { FOREST: 'Bosque', CORAL_REEF: 'Arrecife', ARID_CAVE: 'Árido' }[biomeId] || biomeId;
@@ -2479,6 +2574,184 @@
 
     _biomePlaceholderColor(biomeId) {
       return { FOREST: '#dcfce7', CORAL_REEF: '#e0f2fe', ARID_CAVE: '#fef9c3' }[biomeId] || '#f1f5f9';
+    }
+
+    _biomeBadgeClass(biomeId) {
+      if (biomeId === 'FOREST') return 'biome-forest';
+      if (biomeId === 'CORAL_REEF') return 'biome-reef';
+      if (biomeId === 'ARID_CAVE') return 'biome-arid';
+      return '';
+    }
+
+    _safeStorageGet(key) {
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage.getItem) {
+          return localStorage.getItem(key);
+        }
+      } catch { /* storage disabled */ }
+      return null;
+    }
+
+    _safeStorageSet(key, value) {
+      try {
+        if (typeof localStorage !== 'undefined' && localStorage.setItem) {
+          localStorage.setItem(key, value);
+          return true;
+        }
+      } catch { /* quota exceeded or blocked */ }
+      return false;
+    }
+
+    _readLocalGallery() {
+      const raw = this._safeStorageGet('terrario.localGallery.v1');
+      if (!raw) return [];
+      try {
+        const list = JSON.parse(raw);
+        return Array.isArray(list) ? list.filter((it) => it && it.id && it.sceneData) : [];
+      } catch {
+        return [];
+      }
+    }
+
+    _writeLocalGallery(list) {
+      const bounded = Array.isArray(list) ? list.slice(0, 18) : [];
+      if (this._safeStorageSet('terrario.localGallery.v1', JSON.stringify(bounded))) return true;
+      // Quota fallback: strip older thumbnails and retry once.
+      const lean = bounded.map((it, idx) => (idx === 0 ? it : { ...it, thumbnail: undefined }));
+      return this._safeStorageSet('terrario.localGallery.v1', JSON.stringify(lean));
+    }
+
+    _saveToLocalGallery({ title, author, thumbnail }) {
+      const scene = this.simEngine.exportScene();
+      const summary = this._sceneSummaryStats();
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const fallbackTitle = `${this._biomeLabel(scene.biomeId)} · ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      const cleanTitle = (title || '').trim() || fallbackTitle;
+      const cleanAuthor = (author || '').trim() || 'Anónimo';
+      if (cleanAuthor !== 'Anónimo') this._safeStorageSet('terrario.lastAuthor', cleanAuthor);
+      const item = {
+        id: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        title: cleanTitle.slice(0, 60),
+        author: cleanAuthor.slice(0, 40),
+        biomeId: scene.biomeId,
+        plantCount: summary.plantCount,
+        speciesCount: summary.speciesCount,
+        tickCount: summary.tickCount,
+        createdAt: now.toISOString(),
+        sceneData: scene,
+        thumbnail: thumbnail || undefined
+      };
+      const next = [item, ...this._readLocalGallery()];
+      if (!this._writeLocalGallery(next)) return { ok: false, error: 'Espacio del navegador lleno. Borra algún terrario guardado o descárgalo en .json.' };
+      return { ok: true, item };
+    }
+
+    _deleteFromLocalGallery(id) {
+      const list = this._readLocalGallery();
+      const removed = list.find((it) => it.id === id);
+      const next = list.filter((it) => it.id !== id);
+      this._writeLocalGallery(next);
+      return removed || null;
+    }
+
+    _sceneSummaryStats() {
+      const m = (this.simEngine && typeof this.simEngine.getMetrics === 'function')
+        ? this.simEngine.getMetrics()
+        : { plantCount: 0, tickCount: 0 };
+      const plants = (this.simEngine && Array.isArray(this.simEngine.plants)) ? this.simEngine.plants : [];
+      const species = new Set(plants.map((p) => p && p.speciesId).filter(Boolean));
+      return {
+        biomeId: this.appState.activeBiomeId,
+        plantCount: m.plantCount || plants.length || 0,
+        speciesCount: species.size,
+        tickCount: m.tickCount || 0
+      };
+    }
+
+    _curatedThumbUri(expId) {
+      const svgMap = {
+        canopy_competition:
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 35" shape-rendering="crispEdges">` +
+          `<rect width="84" height="27" fill="#bfe8ff"/><rect x="0" y="27" width="84" height="2" fill="#4e9a3c"/>` +
+          `<rect x="0" y="29" width="84" height="6" fill="#693e28"/><circle cx="70" cy="7" r="4" fill="#ffd166"/>` +
+          `<rect x="16" y="13" width="3" height="14" fill="#5c351f"/><rect x="10" y="6" width="15" height="9" fill="#2f6b2f"/>` +
+          `<rect x="12" y="4" width="11" height="4" fill="#4cb549"/><rect x="52" y="12" width="3" height="15" fill="#5c351f"/>` +
+          `<rect x="45" y="5" width="17" height="9" fill="#2f6b2f"/><rect x="48" y="3" width="11" height="4" fill="#4cb549"/>` +
+          `<rect x="27" y="22" width="5" height="5" fill="#86efac"/><rect x="37" y="21" width="6" height="6" fill="#6cc95a"/>` +
+          `<rect x="65" y="22" width="5" height="5" fill="#86efac"/></svg>`,
+        reef_current:
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 35" shape-rendering="crispEdges">` +
+          `<rect width="84" height="27" fill="#0e7490"/><rect x="0" y="27" width="84" height="8" fill="#e2c799"/>` +
+          `<rect x="6" y="6" width="18" height="2" fill="#7dd3fc"/><rect x="44" y="10" width="22" height="2" fill="#7dd3fc"/>` +
+          `<rect x="18" y="16" width="14" height="11" fill="#f43f5e"/><rect x="20" y="14" width="10" height="3" fill="#fda4af"/>` +
+          `<rect x="46" y="15" width="3" height="12" fill="#fb923c"/><rect x="42" y="18" width="11" height="3" fill="#fb923c"/>` +
+          `<rect x="62" y="19" width="8" height="8" fill="#a855f7"/><rect x="64" y="17" width="4" height="3" fill="#e9d5ff"/></svg>`,
+        arid_oasis:
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 35" shape-rendering="crispEdges">` +
+          `<rect width="84" height="27" fill="#fef3c7"/><rect x="0" y="0" width="28" height="5" fill="#785233"/>` +
+          `<rect x="52" y="0" width="32" height="6" fill="#785233"/><rect x="0" y="27" width="84" height="8" fill="#d97706"/>` +
+          `<rect x="48" y="29" width="20" height="4" fill="#38bdf8"/><rect x="22" y="12" width="4" height="15" fill="#22c55e"/>` +
+          `<rect x="18" y="16" width="4" height="3" fill="#22c55e"/><rect x="26" y="15" width="4" height="3" fill="#22c55e"/>` +
+          `<rect x="23" y="10" width="2" height="2" fill="#facc15"/><rect x="56" y="20" width="10" height="7" fill="#785233"/>` +
+          `<rect x="58" y="17" width="6" height="3" fill="#34d399"/></svg>`
+      };
+      const svg = svgMap[expId];
+      return svg ? 'data:image/svg+xml;utf8,' + encodeURIComponent(svg) : null;
+    }
+
+    _curatedGalleryItems() {
+      const list = (global.SimulationEngine && global.SimulationEngine.EXPERIMENTS) || [];
+      const descriptions = {
+        canopy_competition: 'Dos árboles altos proyectan sombra sobre helechos de sotobosque: prueba girar el sol con Vector [4] o podar con [5].',
+        reef_current: 'Corales abanico se orientan perpendiculares a la corriente marina junto a corales ramificados.',
+        arid_oasis: 'Cactus y líquenes en roca aprovechan bolsas de nutrientes subterráneos visibles con Escáner [H].'
+      };
+      const titles = {
+        canopy_competition: 'Dosel en Competencia',
+        reef_current: 'Corriente en el Arrecife',
+        arid_oasis: 'Oasis Subterráneo'
+      };
+      return list.map((exp) => ({
+        id: exp.id,
+        title: titles[exp.id] || exp.label,
+        author: 'Curado · Terrario Vivo',
+        biomeId: exp.biomeId,
+        description: descriptions[exp.id] || exp.label,
+        thumbnail: this._curatedThumbUri(exp.id),
+        experiment: exp
+      }));
+    }
+
+    _formatRelativeDate(isoStr) {
+      if (!isoStr) return '';
+      const ms = Date.parse(isoStr);
+      if (!Number.isFinite(ms)) return '';
+      const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+      if (diffSec < 60) return 'Ahora';
+      const diffMin = Math.floor(diffSec / 60);
+      if (diffMin < 60) return `Hace ${diffMin} min`;
+      const diffH = Math.floor(diffMin / 60);
+      if (diffH < 24) return `Hace ${diffH} h`;
+      const diffD = Math.floor(diffH / 24);
+      if (diffD === 1) return 'Ayer';
+      if (diffD < 7) return `Hace ${diffD} d`;
+      try {
+        return new Date(ms).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+      } catch {
+        return '';
+      }
+    }
+
+    _isGalleryOpen() {
+      return Boolean(this.refs.galleryModal && this.refs.galleryModal.style.display !== 'none');
+    }
+
+    _syncGalleryLauncherState(isOpen) {
+      const btn = this.refs.quickGalleryBtn;
+      if (!btn) return;
+      btn.classList.toggle('active', Boolean(isOpen));
+      btn.setAttribute('aria-expanded', String(Boolean(isOpen)));
     }
 
     /** Builds the gallery modal DOM once (hidden by default). */
@@ -2497,34 +2770,50 @@
       modal.className = 'gallery-modal';
       modal.setAttribute('role', 'dialog');
       modal.setAttribute('aria-modal', 'true');
-      modal.setAttribute('aria-label', 'Galería comunitaria');
+      modal.setAttribute('aria-label', 'Galería de terrarios');
       modal.tabIndex = -1;
 
       const header = document.createElement('div');
       header.className = 'gallery-header';
+      const titleGroup = document.createElement('div');
+      titleGroup.className = 'gallery-header-title-group';
       const title = document.createElement('h2');
       title.className = 'gallery-title';
-      title.textContent = 'Galería Comunitaria';
+      title.textContent = 'Galería de Terrarios';
+      const connBadge = document.createElement('span');
+      connBadge.className = 'gallery-conn-badge';
+      this.refs.galleryConnBadge = connBadge;
+      titleGroup.append(title, connBadge);
+
       const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
       closeBtn.className = 'gallery-close modal-close-x';
       closeBtn.textContent = '';
-      closeBtn.setAttribute('aria-label', 'Cerrar');
+      closeBtn.setAttribute('aria-label', 'Cerrar galería [Esc]');
+      closeBtn.title = 'Cerrar galería [Esc]';
       closeBtn.addEventListener('click', () => this._closeGalleryModal());
-      header.append(title, closeBtn);
+      header.append(titleGroup, closeBtn);
 
-      // Explore / Publish tabs.
+      // Unified 3-tab switcher: Explore / Save & Publish / Share & Export.
       const tabs = document.createElement('div');
       tabs.className = 'gallery-tabs';
       const exploreTab = document.createElement('button');
+      exploreTab.type = 'button';
       exploreTab.className = 'gallery-tab';
       exploreTab.textContent = 'Explorar';
       exploreTab.addEventListener('click', () => this._switchGalleryView('explore'));
       const publishTab = document.createElement('button');
+      publishTab.type = 'button';
       publishTab.className = 'gallery-tab';
-      publishTab.textContent = 'Publicar';
+      publishTab.textContent = 'Guardar y Publicar';
       publishTab.addEventListener('click', () => this._switchGalleryView('publish'));
-      tabs.append(exploreTab, publishTab);
-      this.refs.galleryTabs = { explore: exploreTab, publish: publishTab };
+      const shareTab = document.createElement('button');
+      shareTab.type = 'button';
+      shareTab.className = 'gallery-tab';
+      shareTab.textContent = 'Compartir y Exportar';
+      shareTab.addEventListener('click', () => this._switchGalleryView('share'));
+      tabs.append(exploreTab, publishTab, shareTab);
+      this.refs.galleryTabs = { explore: exploreTab, publish: publishTab, share: shareTab };
 
       const bodyEl = document.createElement('div');
       bodyEl.className = 'gallery-body';
@@ -2534,29 +2823,42 @@
       overlay.appendChild(modal);
       document.body.appendChild(overlay);
       this.refs.galleryModal = overlay;
+      this.refreshGalleryAvailability();
       return overlay;
     }
 
     _openGalleryModal(view = 'explore') {
-      if (!this.apiClient || !this.apiClient.isAvailable || !this.apiClient.dbConfigured) {
-        // Graceful degradation: do not open without backend + database.
-        return;
-      }
-      this._ensureGalleryModal().style.display = 'flex';
-      const galleryModal = this.refs.galleryModal?.querySelector?.('.gallery-modal');
-      if (galleryModal?.focus) galleryModal.focus();
+      if (!CONFIG.FEATURES.GALLERY_ENABLED) return;
+      this._galleryDetailItem = null;
+      const overlay = this._ensureGalleryModal();
+      overlay.style.display = 'flex';
+      this._syncGalleryLauncherState(true);
+      this.refreshGalleryAvailability();
+      const galleryModal = overlay.querySelector ? overlay.querySelector('.gallery-modal') : null;
+      if (galleryModal && galleryModal.focus) galleryModal.focus();
       this._switchGalleryView(view);
     }
 
     _closeGalleryModal() {
+      this._galleryDetailItem = null;
       if (this.refs.galleryModal) this.refs.galleryModal.style.display = 'none';
+      this._syncGalleryLauncherState(false);
     }
 
     _switchGalleryView(view) {
+      this._galleryDetailItem = null;
       const tabs = this.refs.galleryTabs || {};
       Object.entries(tabs).forEach(([k, el]) => el.classList.toggle('active', k === view));
       if (view === 'publish') this._renderPublishView();
+      else if (view === 'share') this._renderShareView();
       else this._renderExploreView();
+    }
+
+    _resolveExploreSource() {
+      const online = this._isGalleryOnline();
+      if (this._exploreSource && this._exploreSource !== 'auto') return this._exploreSource;
+      if (online) return 'community';
+      return this._readLocalGallery().length > 0 ? 'local' : 'examples';
     }
 
     // --- Explore View ---
@@ -2565,47 +2867,283 @@
       if (!host) return;
       host.innerHTML = '';
 
+      if (this._galleryDetailItem) {
+        this._renderGalleryDetail(host, this._galleryDetailItem.item, this._galleryDetailItem.source);
+        return;
+      }
+
+      const online = this._isGalleryOnline();
+      const source = this._resolveExploreSource();
+      const localItems = this._readLocalGallery();
+      const exampleItems = this._curatedGalleryItems();
+
+      // Source selector pills: Comunidad | Mis guardados | Ejemplos
+      const sourcesBar = document.createElement('div');
+      sourcesBar.className = 'gallery-sources';
+      const sourceDefs = [
+        ['community', 'Comunidad' + (online ? '' : ' (sin red)')],
+        ['local', `Mis guardados (${localItems.length})`],
+        ['examples', `Ejemplos (${exampleItems.length})`]
+      ];
+      sourceDefs.forEach(([id, label]) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'gallery-source-btn' + (id === source ? ' active' : '');
+        b.dataset.source = id;
+        b.textContent = label;
+        b.addEventListener('click', () => {
+          this._exploreSource = id;
+          this._renderExploreView();
+        });
+        sourcesBar.appendChild(b);
+      });
+
+      // Toolbar: biome filters + search + sort + refresh
+      const toolbar = document.createElement('div');
+      toolbar.className = 'gallery-toolbar';
+
       const filters = document.createElement('div');
       filters.className = 'gallery-filters';
       const biomes = [['ALL', 'Todos'], ['FOREST', 'Bosque'], ['CORAL_REEF', 'Arrecife'], ['ARID_CAVE', 'Árido']];
       this._exploreBiome = this._exploreBiome || 'ALL';
       biomes.forEach(([id, label]) => {
         const f = document.createElement('button');
+        f.type = 'button';
         f.className = 'gallery-filter' + (id === this._exploreBiome ? ' active' : '');
+        f.dataset.biome = id;
         f.textContent = label;
-        f.addEventListener('click', () => { this._exploreBiome = id; this._renderExploreView(); });
+        f.addEventListener('click', () => {
+          this._exploreBiome = id;
+          this._renderExploreView();
+        });
         filters.appendChild(f);
       });
 
-      const grid = document.createElement('div');
-      grid.className = 'gallery-grid';
-      const statusEl = document.createElement('p');
-      statusEl.className = 'gallery-state';
-      statusEl.textContent = 'Cargando…';
+      const controls = document.createElement('div');
+      controls.className = 'gallery-controls';
 
-      host.append(filters, statusEl, grid);
+      const searchInput = document.createElement('input');
+      searchInput.type = 'search';
+      searchInput.className = 'gallery-search';
+      searchInput.placeholder = 'Buscar título o autor…';
+      searchInput.setAttribute('aria-label', 'Buscar terrarios por título o autor');
+      searchInput.value = this._exploreSearch || '';
+      searchInput.addEventListener('input', () => {
+        this._exploreSearch = searchInput.value || '';
+        this._renderExploreResults(resultsWrap, source);
+      });
 
-      this.apiClient.listTerrariums(this._exploreBiome).then((res) => {
+      const sortSel = document.createElement('select');
+      sortSel.className = 'gallery-sort';
+      sortSel.setAttribute('aria-label', 'Ordenar terrarios');
+      [['recent', 'Más recientes'], ['title', 'Título A–Z']].forEach(([val, txt]) => {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = txt;
+        sortSel.appendChild(opt);
+      });
+      sortSel.value = this._exploreSort || 'recent';
+      sortSel.addEventListener('change', () => {
+        this._exploreSort = sortSel.value || 'recent';
+        this._renderExploreResults(resultsWrap, source);
+      });
+
+      controls.append(searchInput, sortSel);
+      if (source === 'community') {
+        const refreshBtn = document.createElement('button');
+        refreshBtn.type = 'button';
+        refreshBtn.className = 'hud-btn gallery-refresh-btn';
+        refreshBtn.textContent = '↻';
+        refreshBtn.title = 'Actualizar galería desde el servidor';
+        refreshBtn.setAttribute('aria-label', 'Actualizar galería');
+        refreshBtn.addEventListener('click', () => {
+          this._galleryCache.delete(this._exploreBiome);
+          this._fetchCommunityPage(resultsWrap, 0, false);
+        });
+        controls.appendChild(refreshBtn);
+      }
+
+      toolbar.append(filters, controls);
+
+      const resultsWrap = document.createElement('div');
+      resultsWrap.className = 'gallery-results';
+
+      host.append(sourcesBar, toolbar, resultsWrap);
+
+      if (source === 'local') {
+        this._exploreState = { items: localItems, nextOffset: null, loading: false, error: '' };
+        this._renderExploreResults(resultsWrap, 'local');
+      } else if (source === 'examples') {
+        this._exploreState = { items: exampleItems, nextOffset: null, loading: false, error: '' };
+        this._renderExploreResults(resultsWrap, 'examples');
+      } else {
+        if (!online) {
+          this._exploreState = { items: [], nextOffset: null, loading: false, error: 'offline' };
+          this._renderExploreResults(resultsWrap, 'community');
+          return;
+        }
+        const cached = this._galleryCache.get(this._exploreBiome);
+        if (cached && (Date.now() - cached.ts) < 20_000) {
+          this._exploreState = {
+            items: cached.items.slice(),
+            nextOffset: cached.nextOffset,
+            loading: false,
+            error: ''
+          };
+          this._renderExploreResults(resultsWrap, 'community');
+        } else {
+          this._fetchCommunityPage(resultsWrap, 0, false);
+        }
+      }
+    }
+
+    _fetchCommunityPage(resultsWrap, offset = 0, append = false) {
+      const biome = this._exploreBiome || 'ALL';
+      if (!append) {
+        this._exploreState = { items: [], nextOffset: null, loading: true, error: '' };
+      } else {
+        this._exploreState.loading = true;
+      }
+      this._renderExploreResults(resultsWrap, 'community');
+
+      this.apiClient.listTerrariums(biome, { limit: 12, offset }).then((res) => {
+        // Guard against stale async responses after user switches tabs/sources/biomes.
+        if (this._exploreBiome !== biome) return;
+        this._exploreState.loading = false;
         if (!res || res.ok === false) {
-          statusEl.textContent = (res && res.error) || 'No se pudo cargar la galería.';
+          this._exploreState.error = (res && res.error) || 'No se pudo cargar la galería.';
+          this._renderExploreResults(resultsWrap, 'community');
           return;
         }
-        const items = res.items || [];
-        if (!items.length) {
-          statusEl.textContent = 'Aún no hay terrarios publicados en este bioma.';
-          return;
-        }
-        statusEl.style.display = 'none';
-        items.forEach((it) => grid.appendChild(this._galleryCard(it)));
+        const batch = res.items || [];
+        this._exploreState.items = append ? this._exploreState.items.concat(batch) : batch;
+        this._exploreState.nextOffset = Number.isFinite(res.nextOffset) ? res.nextOffset : null;
+        this._exploreState.error = '';
+        this._galleryCache.set(biome, {
+          ts: Date.now(),
+          items: this._exploreState.items.slice(),
+          nextOffset: this._exploreState.nextOffset
+        });
+        this._renderExploreResults(resultsWrap, 'community');
       });
     }
 
-    _galleryCard(item) {
+    _filterAndSortItems(items, source) {
+      const biome = this._exploreBiome || 'ALL';
+      const query = (this._exploreSearch || '').trim().toLowerCase();
+      let list = (items || []).filter((it) => {
+        if (source !== 'community' && biome !== 'ALL' && it.biomeId !== biome) return false;
+        if (!query) return true;
+        const hay = `${it.title || ''} ${it.author || ''} ${it.description || ''}`.toLowerCase();
+        return hay.includes(query);
+      });
+      if (this._exploreSort === 'title') {
+        list = list.slice().sort((a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'es'));
+      }
+      return list;
+    }
+
+    _renderExploreResults(container, source) {
+      if (!container) return;
+      container.innerHTML = '';
+      const state = this._exploreState || {};
+
+      if (source === 'community' && state.error === 'offline') {
+        const banner = document.createElement('div');
+        banner.className = 'gallery-banner';
+        const p = document.createElement('p');
+        p.textContent = 'La galería comunitaria en línea no está conectada ahora (requiere servidor + Neon PostgreSQL). Mientras tanto puedes cargar los ejemplos curados o tus guardados locales.';
+        const row = document.createElement('div');
+        row.className = 'gallery-banner-actions';
+        const exBtn = document.createElement('button');
+        exBtn.type = 'button';
+        exBtn.className = 'hud-btn positive';
+        exBtn.textContent = 'Ver ejemplos';
+        exBtn.addEventListener('click', () => { this._exploreSource = 'examples'; this._renderExploreView(); });
+        const locBtn = document.createElement('button');
+        locBtn.type = 'button';
+        locBtn.className = 'hud-btn';
+        locBtn.textContent = 'Mis guardados';
+        locBtn.addEventListener('click', () => { this._exploreSource = 'local'; this._renderExploreView(); });
+        row.append(exBtn, locBtn);
+        banner.append(p, row);
+        container.appendChild(banner);
+        return;
+      }
+
+      if (state.loading && !(state.items && state.items.length)) {
+        const statusEl = document.createElement('p');
+        statusEl.className = 'gallery-state';
+        statusEl.textContent = 'Cargando terrarios…';
+        container.appendChild(statusEl);
+        return;
+      }
+
+      if (state.error && !(state.items && state.items.length)) {
+        const statusEl = document.createElement('p');
+        statusEl.className = 'gallery-state';
+        statusEl.textContent = state.error;
+        container.appendChild(statusEl);
+        return;
+      }
+
+      const items = this._filterAndSortItems(state.items || [], source);
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'gallery-empty';
+        const msg = document.createElement('p');
+        msg.className = 'gallery-state';
+        if ((this._exploreSearch || '').trim()) {
+          msg.textContent = 'No hay terrarios que coincidan con tu búsqueda.';
+        } else if (source === 'local') {
+          msg.textContent = 'Aún no tienes terrarios guardados en este navegador.';
+        } else {
+          msg.textContent = 'Aún no hay terrarios publicados en este bioma.';
+        }
+        empty.appendChild(msg);
+        if (!(this._exploreSearch || '').trim() && (source === 'local' || source === 'community')) {
+          const cta = document.createElement('button');
+          cta.type = 'button';
+          cta.className = 'hud-btn positive';
+          cta.textContent = source === 'local' ? 'Guardar mi terrario actual →' : 'Publicar el primero →';
+          cta.addEventListener('click', () => this._switchGalleryView('publish'));
+          empty.appendChild(cta);
+        }
+        container.appendChild(empty);
+        return;
+      }
+
+      const grid = document.createElement('div');
+      grid.className = 'gallery-grid';
+      items.forEach((it) => grid.appendChild(this._galleryCard(it, source)));
+      container.appendChild(grid);
+
+      if (source === 'community' && Number.isFinite(state.nextOffset)) {
+        const moreWrap = document.createElement('div');
+        moreWrap.className = 'gallery-load-more-wrap';
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'hud-btn gallery-load-more';
+        moreBtn.disabled = Boolean(state.loading);
+        moreBtn.textContent = state.loading ? 'Cargando más…' : 'Cargar más terrarios';
+        moreBtn.addEventListener('click', () => this._fetchCommunityPage(container, state.nextOffset, true));
+        moreWrap.appendChild(moreBtn);
+        container.appendChild(moreWrap);
+      }
+    }
+
+    _galleryCard(item, source = 'community') {
       const card = document.createElement('div');
       card.className = 'gallery-card';
 
-      const thumb = document.createElement('div');
+      const thumb = document.createElement('button');
+      thumb.type = 'button';
       thumb.className = 'gallery-thumb';
+      thumb.title = 'Ver detalles de este terrario';
+      thumb.addEventListener('click', () => {
+        this._galleryDetailItem = { item, source };
+        this._renderExploreView();
+      });
       if (item.thumbnail) {
         const img = document.createElement('img');
         img.src = item.thumbnail;
@@ -2616,59 +3154,258 @@
         thumb.textContent = this._biomeLabel(item.biomeId);
         thumb.classList.add('placeholder');
       }
+      const tag = document.createElement('span');
+      tag.className = 'gallery-card-biome ' + this._biomeBadgeClass(item.biomeId);
+      tag.textContent = this._biomeLabel(item.biomeId);
+      thumb.appendChild(tag);
 
       const meta = document.createElement('div');
       meta.className = 'gallery-meta';
       const h = document.createElement('div');
       h.className = 'gallery-card-title';
       h.textContent = item.title;
-      const author = document.createElement('div');
+      h.title = item.title;
+
+      const sub = document.createElement('div');
+      sub.className = 'gallery-card-sub';
+      const author = document.createElement('span');
       author.className = 'gallery-card-author';
       author.textContent = `por ${item.author || 'Anónimo'}`;
-      const tag = document.createElement('span');
-      tag.className = 'gallery-card-biome';
-      tag.textContent = this._biomeLabel(item.biomeId);
-      meta.append(h, author, tag);
+      sub.appendChild(author);
+      const dateStr = this._formatRelativeDate(item.createdAt);
+      if (dateStr) {
+        const dateEl = document.createElement('span');
+        dateEl.className = 'gallery-card-date';
+        dateEl.textContent = dateStr;
+        sub.appendChild(dateEl);
+      }
+      meta.append(h, sub);
+
+      if (item.description) {
+        const desc = document.createElement('p');
+        desc.className = 'gallery-card-desc';
+        desc.textContent = item.description;
+        meta.appendChild(desc);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'gallery-card-actions';
 
       const loadBtn = document.createElement('button');
+      loadBtn.type = 'button';
       loadBtn.className = 'hud-btn positive gallery-load';
       loadBtn.textContent = '▶ Cargar';
-      loadBtn.addEventListener('click', () => this._loadFromGallery(item.id, loadBtn));
+      loadBtn.addEventListener('click', () => {
+        if (source === 'local') this._loadLocalTerrarium(item);
+        else if (source === 'examples') this._loadExampleTerrarium(item);
+        else this._loadFromGallery(item.id, loadBtn, item.title);
+      });
+      actions.appendChild(loadBtn);
 
-      card.append(thumb, meta, loadBtn);
+      if (source === 'community' && item.id) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'hud-btn gallery-card-icon-btn';
+        copyBtn.textContent = '🔗';
+        copyBtn.title = 'Copiar enlace directo a este terrario';
+        copyBtn.setAttribute('aria-label', `Copiar enlace de ${item.title}`);
+        copyBtn.addEventListener('click', () => {
+          const base = (window.location.origin || '') + (window.location.pathname || '');
+          this._copyToClipboard(`${base}?id=${item.id}`, copyBtn, '🔗');
+        });
+        actions.appendChild(copyBtn);
+      } else if (source === 'local' && item.id) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'hud-btn danger gallery-card-icon-btn';
+        delBtn.textContent = '🗑';
+        delBtn.title = 'Eliminar de mis guardados';
+        delBtn.setAttribute('aria-label', `Eliminar ${item.title}`);
+        delBtn.addEventListener('click', () => {
+          const removed = this._deleteFromLocalGallery(item.id);
+          this._renderExploreView();
+          if (removed) {
+            this.showToast(`«${removed.title}» eliminado`, 'info', {
+              label: 'Deshacer',
+              onClick: () => {
+                this._writeLocalGallery([removed, ...this._readLocalGallery()]);
+                if (this._isGalleryOpen()) this._renderExploreView();
+              }
+            });
+          }
+        });
+        actions.appendChild(delBtn);
+      }
+
+      card.append(thumb, meta, actions);
       return card;
     }
 
-    _loadFromGallery(id, btn) {
+    _renderGalleryDetail(host, item, source) {
+      const box = document.createElement('div');
+      box.className = 'gallery-detail';
+
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'hud-btn gallery-back-btn';
+      backBtn.textContent = '← Volver a la galería';
+      backBtn.addEventListener('click', () => {
+        this._galleryDetailItem = null;
+        this._renderExploreView();
+      });
+
+      const preview = document.createElement('div');
+      preview.className = 'gallery-detail-preview';
+      if (item.thumbnail) {
+        const img = document.createElement('img');
+        img.src = item.thumbnail;
+        img.alt = item.title;
+        preview.appendChild(img);
+      } else {
+        preview.style.background = this._biomePlaceholderColor(item.biomeId);
+        preview.textContent = this._biomeLabel(item.biomeId);
+        preview.classList.add('placeholder');
+      }
+
+      const info = document.createElement('div');
+      info.className = 'gallery-detail-info';
+      const titleRow = document.createElement('div');
+      titleRow.className = 'gallery-detail-title-row';
+      const title = document.createElement('h3');
+      title.className = 'gallery-detail-title';
+      title.textContent = item.title;
+      const badge = document.createElement('span');
+      badge.className = 'gallery-card-biome ' + this._biomeBadgeClass(item.biomeId);
+      badge.textContent = this._biomeLabel(item.biomeId);
+      titleRow.append(title, badge);
+
+      const by = document.createElement('div');
+      by.className = 'gallery-card-author';
+      const dateStr = this._formatRelativeDate(item.createdAt);
+      by.textContent = `por ${item.author || 'Anónimo'}` + (dateStr ? ` · ${dateStr}` : '');
+      info.append(titleRow, by);
+
+      if (item.description) {
+        const desc = document.createElement('p');
+        desc.className = 'gallery-detail-desc';
+        desc.textContent = item.description;
+        info.appendChild(desc);
+      } else if (Number.isFinite(item.plantCount)) {
+        const stats = document.createElement('p');
+        stats.className = 'gallery-detail-desc';
+        stats.textContent = `${item.plantCount} plantas · ${item.speciesCount || 1} especies · ${item.tickCount || 0} ticks`;
+        info.appendChild(stats);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'gallery-detail-actions';
+      const loadBtn = document.createElement('button');
+      loadBtn.type = 'button';
+      loadBtn.className = 'hud-btn positive';
+      loadBtn.textContent = '▶ Cargar en el terrario';
+      loadBtn.addEventListener('click', () => {
+        if (source === 'local') this._loadLocalTerrarium(item);
+        else if (source === 'examples') this._loadExampleTerrarium(item);
+        else this._loadFromGallery(item.id, loadBtn, item.title);
+      });
+      actions.appendChild(loadBtn);
+
+      if (source === 'community' && item.id) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'hud-btn';
+        copyBtn.textContent = 'Copiar enlace directo';
+        copyBtn.addEventListener('click', () => {
+          const base = (window.location.origin || '') + (window.location.pathname || '');
+          this._copyToClipboard(`${base}?id=${item.id}`, copyBtn);
+        });
+        actions.appendChild(copyBtn);
+      }
+
+      box.append(backBtn, preview, info, actions);
+      host.appendChild(box);
+    }
+
+    _applyGallerySceneLoad(sceneData, title, { communityId = null, customToast = null } = {}) {
+      let prevScene = null;
+      try { prevScene = this.simEngine.exportScene(); } catch { prevScene = null; }
+      if (!sceneData || !this.simEngine.importScene(sceneData)) return false;
+      this._syncAfterSceneImport();
+      try {
+        const url = new URL(window.location.href);
+        if (communityId) url.searchParams.set('id', communityId);
+        else url.searchParams.delete('id');
+        url.searchParams.delete('s');
+        url.hash = '';
+        window.history.replaceState(null, '', url.toString());
+      } catch { /* ignore in headless environments without History API */ }
+      this._closeGalleryModal();
+      const label = customToast || `Terrario «${title || 'sin título'}» cargado`;
+      const undoAction = prevScene ? {
+        label: 'Deshacer',
+        onClick: () => {
+          if (this.simEngine.importScene(prevScene)) {
+            this._syncAfterSceneImport();
+            this.showToast('Se restauró tu escena anterior', 'info');
+          }
+        }
+      } : null;
+      this.showToast(label, 'positive', undoAction);
+      return true;
+    }
+
+    _loadLocalTerrarium(item) {
+      if (!item || !item.sceneData) return;
+      this._applyGallerySceneLoad(item.sceneData, item.title);
+    }
+
+    _loadExampleTerrarium(item) {
+      if (!item || !item.experiment) return;
+      let prevScene = null;
+      try { prevScene = this.simEngine.exportScene(); } catch { prevScene = null; }
+      this._activateExperiment(item.experiment);
+      this._closeGalleryModal();
+      if (prevScene) {
+        this.showToast(`Ejemplo «${item.title}» cargado`, 'positive', {
+          label: 'Deshacer',
+          onClick: () => {
+            if (this.simEngine.importScene(prevScene)) {
+              this._syncAfterSceneImport();
+              this.showToast('Se restauró tu escena anterior', 'info');
+            }
+          }
+        });
+      }
+    }
+
+    _loadFromGallery(id, btn, title = '') {
       const original = btn ? btn.textContent : '';
       if (btn) { btn.textContent = 'Cargando…'; btn.disabled = true; }
       this.apiClient.getTerrarium(id).then((data) => {
-        if (data && data.ok && data.sceneData && this.simEngine.importScene(data.sceneData)) {
-          this._syncAfterSceneImport();
-          // Update browser URL with ?id=<id> without reloading the page.
-          try {
-            const url = new URL(window.location.href);
-            url.searchParams.set('id', id);
-            url.hash = '';
-            window.history.replaceState(null, '', url.toString());
-          } catch { /* ignore in headless environments without History API */ }
-          this._closeGalleryModal();
-        } else if (btn) {
+        if (data && data.ok && data.sceneData &&
+            this._applyGallerySceneLoad(data.sceneData, data.title || title, { communityId: id })) {
+          return;
+        }
+        if (btn) {
           btn.textContent = (data && data.error) || 'Error';
           setTimeout(() => { btn.textContent = original; btn.disabled = false; }, 1600);
         }
       });
     }
 
-    // --- Publish View ---
+    // --- Save & Publish View ---
     _renderPublishView() {
       const host = this.refs.galleryBody;
       if (!host) return;
       host.innerHTML = '';
 
-      const form = document.createElement('div');
-      form.className = 'gallery-publish';
+      const online = this._isGalleryOnline();
+      const summary = this._sceneSummaryStats();
+      const layout = document.createElement('div');
+      layout.className = 'gallery-publish-layout';
 
+      const previewCol = document.createElement('div');
+      previewCol.className = 'gallery-publish-preview-col';
       const preview = document.createElement('div');
       preview.className = 'gallery-preview';
       const thumbData = this.simEngine.captureThumbnail ? this.simEngine.captureThumbnail() : null;
@@ -2682,20 +3419,63 @@
         preview.textContent = 'Sin vista previa disponible';
       }
 
-      const titleField = this._textField('Título (obligatorio)', 60, 'Ej: Bosque de la mañana');
+      const statsBox = document.createElement('div');
+      statsBox.className = 'gallery-scene-summary';
+      [
+        ['Bioma', this._biomeLabel(summary.biomeId)],
+        ['Plantas', String(summary.plantCount)],
+        ['Especies', String(summary.speciesCount)],
+        ['Ticks', String(summary.tickCount)]
+      ].forEach(([k, v]) => {
+        const pill = document.createElement('span');
+        pill.className = 'gallery-stat-pill';
+        pill.textContent = `${k}: ${v}`;
+        statsBox.appendChild(pill);
+      });
+      previewCol.append(preview, statsBox);
+
+      if (summary.plantCount === 0) {
+        const warn = document.createElement('p');
+        warn.className = 'gallery-empty-warn';
+        warn.textContent = 'Tu terrario no tiene plantas aún. Puedes guardarlo igual o sembrar algo con [1].';
+        previewCol.appendChild(warn);
+      }
+
+      const form = document.createElement('div');
+      form.className = 'gallery-publish';
+
+      const titleField = this._textField('Título', 60, 'Ej: Bosque de la mañana');
       const authorField = this._textField('Autor (opcional)', 40, 'Anónimo');
+      const savedAuthor = this._safeStorageGet('terrario.lastAuthor');
+      if (savedAuthor) authorField.input.value = savedAuthor;
+
+      const actions = document.createElement('div');
+      actions.className = 'gallery-publish-actions';
 
       const publishBtn = document.createElement('button');
+      publishBtn.type = 'button';
       publishBtn.className = 'hud-btn positive';
-      publishBtn.textContent = 'Publicar ahora';
+      publishBtn.textContent = 'Publicar en la comunidad';
+      publishBtn.disabled = !online;
+      if (!online) publishBtn.title = 'Requiere conexión al servidor con base de datos';
 
-      const msg = document.createElement('p');
+      const localBtn = document.createElement('button');
+      localBtn.type = 'button';
+      localBtn.className = 'hud-btn';
+      localBtn.textContent = 'Guardar en mi navegador';
+
+      const msg = document.createElement('div');
       msg.className = 'gallery-state';
 
       publishBtn.addEventListener('click', () => {
         const title = titleField.input.value.trim();
-        if (!title) { msg.textContent = 'El título es obligatorio.'; return; }
+        if (!title) {
+          msg.textContent = 'Escribe un título para publicar en la comunidad.';
+          if (titleField.input.focus) titleField.input.focus();
+          return;
+        }
         const author = authorField.input.value.trim();
+        if (author) this._safeStorageSet('terrario.lastAuthor', author);
         publishBtn.disabled = true;
         publishBtn.textContent = 'Publicando…';
         msg.textContent = '';
@@ -2707,11 +3487,13 @@
           sceneData: scene,
           thumbnail: thumbData || undefined
         }).then((res) => {
-          publishBtn.disabled = false;
-          publishBtn.textContent = 'Publicar ahora';
+          publishBtn.disabled = !this._isGalleryOnline();
+          publishBtn.textContent = 'Publicar en la comunidad';
           if (res && res.ok && res.id) {
+            this._galleryCache.clear();
             msg.innerHTML = '';
             msg.appendChild(this._publishedLink(res.id));
+            this.showToast('¡Terrario publicado en la comunidad!', 'positive');
           } else {
             const detail = res && res.details ? ` (${[].concat(res.details).join('; ')})` : '';
             msg.textContent = ((res && res.error) || 'No se pudo publicar.') + detail;
@@ -2719,8 +3501,47 @@
         });
       });
 
-      form.append(preview, titleField.wrap, authorField.wrap, publishBtn, msg);
-      host.appendChild(form);
+      localBtn.addEventListener('click', () => {
+        const res = this._saveToLocalGallery({
+          title: titleField.input.value,
+          author: authorField.input.value,
+          thumbnail: thumbData
+        });
+        msg.innerHTML = '';
+        if (!res.ok) {
+          msg.textContent = res.error;
+          return;
+        }
+        const doneBox = document.createElement('div');
+        doneBox.className = 'gallery-published';
+        const txt = document.createElement('div');
+        txt.className = 'gallery-card-author';
+        txt.textContent = `¡Guardado como «${res.item.title}» en este navegador!`;
+        const goBtn = document.createElement('button');
+        goBtn.type = 'button';
+        goBtn.className = 'hud-btn positive';
+        goBtn.textContent = 'Ver en Mis guardados →';
+        goBtn.addEventListener('click', () => {
+          this._exploreSource = 'local';
+          this._switchGalleryView('explore');
+        });
+        doneBox.append(txt, goBtn);
+        msg.appendChild(doneBox);
+        this.showToast('Terrario guardado localmente', 'positive');
+      });
+
+      actions.append(publishBtn, localBtn);
+      form.append(titleField.wrap, authorField.wrap, actions);
+      if (!online) {
+        const offlineHint = document.createElement('p');
+        offlineHint.className = 'gallery-offline-hint';
+        offlineHint.textContent = 'Sin conexión a base de datos: puedes guardarlo localmente en este navegador o ir a Compartir y Exportar.';
+        form.appendChild(offlineHint);
+      }
+      form.appendChild(msg);
+
+      layout.append(previewCol, form);
+      host.appendChild(layout);
     }
 
     _publishedLink(id) {
@@ -2728,15 +3549,129 @@
       box.className = 'gallery-published';
       const label = document.createElement('div');
       label.className = 'gallery-card-author';
-      label.textContent = '¡Publicado! Enlace directo:';
+      label.textContent = '¡Publicado! Comparte el enlace directo o míralo en Explorar:';
       const base = (window.location.origin || '') + (window.location.pathname || '');
       const link = `${base}?id=${id}`;
+      const row = document.createElement('div');
+      row.className = 'gallery-published-row';
       const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
       copyBtn.className = 'hud-btn';
-      copyBtn.textContent = `${link}`;
-      copyBtn.addEventListener('click', () => this._copyToClipboard(link, copyBtn));
-      box.append(label, copyBtn);
+      copyBtn.textContent = 'Copiar enlace';
+      copyBtn.title = link;
+      copyBtn.addEventListener('click', () => this._copyToClipboard(link, copyBtn, 'Copiar enlace'));
+      const viewBtn = document.createElement('button');
+      viewBtn.type = 'button';
+      viewBtn.className = 'hud-btn positive';
+      viewBtn.textContent = 'Ver en Explorar →';
+      viewBtn.addEventListener('click', () => {
+        this._exploreSource = 'community';
+        this._exploreBiome = 'ALL';
+        this._switchGalleryView('explore');
+      });
+      row.append(copyBtn, viewBtn);
+      box.append(label, row);
       return box;
+    }
+
+    // --- Share & Export View ---
+    _renderShareView() {
+      const host = this.refs.galleryBody;
+      if (!host) return;
+      host.innerHTML = '';
+
+      const grid = document.createElement('div');
+      grid.className = 'gallery-share-grid';
+
+      const mkCard = (titleTxt, descTxt, btnLabel, variant, onClick) => {
+        const c = document.createElement('div');
+        c.className = 'gallery-share-card';
+        const h = document.createElement('h3');
+        h.className = 'gallery-share-title';
+        h.textContent = titleTxt;
+        const p = document.createElement('p');
+        p.className = 'gallery-share-desc';
+        p.textContent = descTxt;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'hud-btn' + (variant ? ' ' + variant : '');
+        b.textContent = btnLabel;
+        b.addEventListener('click', () => onClick(b));
+        c.append(h, p, b);
+        return c;
+      };
+
+      grid.append(
+        mkCard(
+          'Enlace compartible',
+          'Genera una URL corta (o enlace compacto sin conexión) con tu ecosistema completo.',
+          'Copiar enlace',
+          'positive',
+          (btn) => this._handleShareScene(btn, 'Copiar enlace')
+        ),
+        mkCard(
+          'Imagen PNG (1440×600)',
+          'Descarga una captura nítida del terrario lista para presentaciones o redes.',
+          'Descargar PNG',
+          '',
+          () => {
+            if (this._exportPng()) this.showToast('Captura PNG descargada', 'positive');
+          }
+        ),
+        mkCard(
+          'Vector SVG por capas',
+          'Exporta raíces, tallos, follaje y flores en capas vectoriales editables.',
+          'Descargar SVG',
+          '',
+          () => this._exportSvg()
+        ),
+        mkCard(
+          'Archivo de escena (.json)',
+          'Guarda una copia portátil en tu equipo para abrirla en cualquier momento.',
+          'Descargar .json',
+          '',
+          () => this._exportSceneJson()
+        )
+      );
+
+      // Drag & drop / click JSON import zone
+      const drop = document.createElement('div');
+      drop.className = 'gallery-dropzone';
+      const dh = document.createElement('div');
+      dh.className = 'gallery-share-title';
+      dh.textContent = 'Importar escena (.json)';
+      const dp = document.createElement('p');
+      dp.className = 'gallery-share-desc';
+      dp.textContent = 'Arrastra aquí un archivo .json de Terrario Vivo o selecciónalo desde tu equipo.';
+      const impBtn = document.createElement('button');
+      impBtn.type = 'button';
+      impBtn.className = 'hud-btn gallery-import-btn';
+      impBtn.textContent = 'Elegir archivo .json';
+      impBtn.addEventListener('click', () => {
+        const inp = this.refs.importSceneInput;
+        if (inp) {
+          inp.value = '';
+          if (typeof inp.click === 'function') inp.click();
+        }
+      });
+      drop.addEventListener('dragover', (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        drop.classList.add('dragover');
+      });
+      drop.addEventListener('dragleave', () => drop.classList.remove('dragover'));
+      drop.addEventListener('drop', (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        drop.classList.remove('dragover');
+        const file = e && e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) {
+          this._importSceneFile(file).then((ok) => {
+            if (ok) this._closeGalleryModal();
+          });
+        }
+      });
+      drop.append(dh, dp, impBtn);
+
+      host.append(grid, drop);
     }
 
     _textField(labelText, maxLen, placeholder) {

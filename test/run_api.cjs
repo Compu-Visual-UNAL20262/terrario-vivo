@@ -359,18 +359,79 @@ function validScene(biomeId) {
     try {
       const overlay = ui._ensureGalleryModal();
       mark('R5', assert(overlay && overlay.id === 'gallery-modal', 'el modal tiene id gallery-modal'));
+      mark('R5', assert(Boolean(ui.refs.galleryTabs && ui.refs.galleryTabs.explore && ui.refs.galleryTabs.publish && ui.refs.galleryTabs.share),
+        'modal de galería expone las 3 pestañas unificadas'));
       ui.apiClient.isAvailable = true;
       ui.apiClient.dbConfigured = true;
       ui._switchGalleryView('publish'); // exercises captureThumbnail + publish form
+      ui._switchGalleryView('share');   // exercises consolidated Share & Export hub
       ui._switchGalleryView('explore'); // exercises listTerrariums + empty state
     } catch (e) { modalOk = false; console.error('  modal error:', e); }
     mark('R5', assert(modalOk, 'construir/alternar vistas del modal no lanza'));
 
-    // refreshGalleryAvailability disables gallery buttons when offline.
+    // refreshGalleryAvailability disables legacy online tiles when offline,
+    // while Option 6 launcher + modal always open cleanly with local/curated modes.
     api.isAvailable = false; api.dbConfigured = false;
     ui.refreshGalleryAvailability();
     mark('R5', assert(ui.refs.exploreBtn.disabled === true && ui.refs.publishBtn.disabled === true,
-      'botones de galería deshabilitados sin backend'));
+      'botones de galería en línea deshabilitados sin backend'));
+    mark('R5', assert(Boolean(ui.refs.quickGalleryBtn) && !ui.refs.quickGalleryBtn.disabled,
+      'opción 6 de galería en barra lateral permanece habilitada sin conexión'));
+
+    ui._openGalleryModal('explore');
+    mark('R5', assert(ui._isGalleryOpen(), 'el modal de galería se abre también en modo local/offline'));
+    mark('R5', assert(ui._curatedGalleryItems().length === 3, 'expone los 3 ejemplos curados en galería offline'));
+
+    // LocalStorage gallery save / filter / load with undo / delete
+    const store = new Map();
+    w.localStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); }
+    };
+    sim.spawnPlant(360, 560, 'forest_pioneer');
+    const savedLocal = ui._saveToLocalGallery({ title: 'Bosque Local', author: 'Tester', thumbnail: null });
+    mark('R5', assert(savedLocal.ok && ui._readLocalGallery().length === 1, 'guardado local en localStorage funciona'));
+    ui._exploreSearch = 'Bosque';
+    const filteredLocal = ui._filterAndSortItems(ui._readLocalGallery(), 'local');
+    mark('R5', assert(filteredLocal.length === 1, 'búsqueda filtra guardados locales por título'));
+    ui._exploreSearch = '';
+
+    // Load curated scene + undo restores prior plant count
+    const beforeUndoCount = sim.plants.length;
+    const curated = ui._curatedGalleryItems()[1]; // reef_current (CORAL_REEF)
+    ui._loadExampleTerrarium(curated);
+    mark('R5', assert(appState.activeBiomeId === 'CORAL_REEF' && !ui._isGalleryOpen(),
+      'cargar ejemplo desde galería cambia bioma y cierra modal'));
+    const toastAct = ui.refs.toastEl.children && ui.refs.toastEl.children[1];
+    mark('R5', assert(Boolean(toastAct && toastAct.textContent === 'Deshacer'),
+      'toast ofrece acción Deshacer tras cargar escena'));
+    const deletedLocal = ui._deleteFromLocalGallery(savedLocal.item.id);
+    mark('R5', assert(Boolean(deletedLocal) && ui._readLocalGallery().length === 0,
+      'eliminar guardado local limpia el registro'));
+
+    // 2.4:1 captureThumbnail aspect check using a mock canvas
+    let capturedDims = null;
+    w.document.querySelector = () => ({ width: 1440, height: 600 });
+    const origCreateEl = w.document.createElement;
+    w.document.createElement = (tag) => {
+      if (tag === 'canvas') {
+        const c = {
+          width: 0, height: 0,
+          getContext: () => ({ imageSmoothingEnabled: true, drawImage: () => {} }),
+          toDataURL: (mime) => {
+            capturedDims = { w: c.width, h: c.height };
+            return mime === 'image/webp' ? 'data:image/webp;base64,AA==' : 'data:image/jpeg;base64,AA==';
+          }
+        };
+        return c;
+      }
+      return origCreateEl(tag);
+    };
+    const thumb24 = sim.captureThumbnail();
+    w.document.createElement = origCreateEl;
+    w.document.querySelector = () => null;
+    mark('R5', assert(Boolean(thumb24) && capturedDims && capturedDims.w === 336 && capturedDims.h === 140,
+      'captureThumbnail usa proporción 2.4:1 exacta (336x140)'));
   }
 
   // ---------------------------------------------------------------

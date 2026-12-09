@@ -80,24 +80,29 @@
     /**
      * Emits brush feedback particles for FERTILIZER and OBSTACLE tools.
      * @param {number} x @param {number} y @param {string} tool CONFIG.TOOLS.*
+     * @param {{ erase?: boolean }} [opts]
      */
-    emitBrushEffect(x, y, tool) {
+    emitBrushEffect(x, y, tool, opts = null) {
       const Tl = T();
-      let col = [250, 204, 21];
-      let shape = 'pixel';
-      if (tool === Tl.FERTILIZER) col = Math.random() < 0.5 ? [74, 222, 128] : [250, 204, 21];
-      else if (tool === Tl.OBSTACLE) { col = [120, 116, 110]; shape = 'shard'; }
-      else return; // SEED/VECTOR do not emit brush shards
+      const isRockErase = tool === Tl.OBSTACLE && Boolean(opts && opts.erase);
+      const isFert = tool === Tl.FERTILIZER;
+      if (!isFert && tool !== Tl.OBSTACLE) return; // SEED/VECTOR do not emit brush shards
 
-      const n = 8;
+      const shape = isFert ? 'pixel' : 'shard';
+      const n = isRockErase ? 10 : 8;
       for (let i = 0; i < n; i++) {
         const ang = Math.random() * Math.PI * 2;
-        const spd = 15 + Math.random() * 35;
+        const spd = (isRockErase ? 20 : 15) + Math.random() * 35;
+        const col = isFert
+          ? (Math.random() < 0.5 ? [74, 222, 128] : [250, 204, 21])
+          : (isRockErase
+            ? (Math.random() < 0.3 ? [225, 29, 72] : [214, 211, 209])
+            : [120, 116, 110]);
         this._push({
-          x: x + (Math.random() - 0.5) * 6,
-          y: y + (Math.random() - 0.5) * 6,
+          x: x + (Math.random() - 0.5) * 8,
+          y: y + (Math.random() - 0.5) * 8,
           vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - 10,
+          vy: Math.sin(ang) * spd - (isRockErase ? 18 : 10),
           life: 1.0,
           decay: 1.0 + Math.random() * 0.8,
           size: shape === 'shard' ? 2 + Math.random() * 2 : 2 + Math.random() * 2.5,

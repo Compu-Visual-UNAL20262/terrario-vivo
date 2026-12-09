@@ -38,9 +38,25 @@
       this.lastPruneResult = null;
     }
 
-    /** True when the current gesture should erase rocks instead of painting them. */
-    _isErase(opts) {
-      return this.eraseMode === true || Boolean(opts && opts.erase === true);
+    /**
+     * True when the current gesture should erase:
+     * - `opts.erase === true` (Shift / right click) applies to OBSTACLE and PRUNE;
+     * - persistent erase mode (`appState.rockMode === 'erase'` or `this.eraseMode`) applies only to OBSTACLE.
+     */
+    _isErase(opts, tool = this.appState?.activeTool) {
+      if (opts && opts.erase === true) return true;
+      if (tool === CONFIG.TOOLS.OBSTACLE) {
+        return this.eraseMode === true || this.appState?.rockMode === 'erase';
+      }
+      return false;
+    }
+
+    /** Active rock brush radius in grid cells (1..3). */
+    _rockRadius() {
+      const r = this.appState && typeof this.appState.rockRadius === 'number'
+        ? this.appState.rockRadius
+        : this.radius;
+      return Math.max(1, Math.min(3, Math.round(r)));
     }
 
     onPointerDown(x, y, opts = {}) {
@@ -110,22 +126,25 @@
         }
 
         case CONFIG.TOOLS.OBSTACLE: {
-          const paint = !this._isErase(opts);
+          const paint = !this._isErase(opts, tool);
+          const r = this._rockRadius();
           this.simEngine.prepareEnvAction?.();
           const changed = typeof this.envGrid.paintObstacleCircle === 'function'
-            ? this.envGrid.paintObstacleCircle(cx, cy, paint, this.radius)
+            ? this.envGrid.paintObstacleCircle(cx, cy, paint, r)
             : (() => {
               let n = 0;
-              this._forEachInRadius(cx, cy, (ix, iy) => { if (this.envGrid.paintObstacle(ix, iy, paint)) n++; });
+              this._forEachInRadius(cx, cy, (ix, iy) => { if (this.envGrid.paintObstacle(ix, iy, paint)) n++; }, r);
               if (paint || n > 0) this.envGrid.recomputeLight();
               return n;
             })();
           if (paint && changed > 0) {
-            this.simEngine.applyRockImpact?.(cx, cy, this.radius);
+            this.simEngine.applyRockImpact?.(cx, cy, r);
+          } else if (!paint && changed > 0) {
+            this.simEngine.applyRockEraseImpact?.(cx, cy, r);
           }
           if (paint || changed > 0) {
-            this.simEngine.recordEnvAction?.('o', cx, cy, paint ? 1 : 0, this.radius);
-            if (this.particles) this.particles.emitBrushEffect(x, y, tool);
+            this.simEngine.recordEnvAction?.('o', cx, cy, paint ? 1 : 0, r);
+            if (this.particles) this.particles.emitBrushEffect(x, y, tool, { erase: !paint });
           }
           break;
         }
@@ -211,8 +230,8 @@
       return c.substrateType === S.SOIL || c.substrateType === S.SAND || c.substrateType === S.WATER;
     }
 
-    _forEachInRadius(cx, cy, fn) {
-      const r = this.radius;
+    _forEachInRadius(cx, cy, fn, radius = this.radius) {
+      const r = radius;
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (dx * dx + dy * dy <= r * r + 1) fn(cx + dx, cy + dy);
@@ -247,16 +266,18 @@
           break;
 
         case CONFIG.TOOLS.OBSTACLE: {
-          const d = cell * (this.radius * 2 + 1);
+          const r = this._rockRadius();
+          const d = cell * (r * 2 + 1);
+          const erasing = this._isErase(opts, tool) || (this.isDown && this._dragErase);
           stroke(26, 26, 26);
           strokeWeight(2);
-          if (this._isErase(opts) || (this.isDown && this._dragErase)) {
-            // Eraser preview: pale fill + red diagonal slash.
-            fill(255, 255, 255, 110);
+          if (erasing) {
+            // Eraser preview: pale rose fill + crimson diagonal slash.
+            fill(254, 226, 226, 120);
             circle(x, y, d);
             stroke(225, 29, 72);
             strokeWeight(3);
-            const h = d * 0.32;
+            const h = d * 0.3;
             line(x - h, y + h, x + h, y - h);
           } else {
             fill(120, 116, 110, 120); // translucent rock preview
@@ -266,7 +287,7 @@
         }
 
         case CONFIG.TOOLS.PRUNE:
-          this._drawPruneReticle(x, y, this._isErase(opts) || (this.isDown && this._dragErase));
+          this._drawPruneReticle(x, y, this._isErase(opts, tool) || (this.isDown && this._dragErase));
           break;
 
         case CONFIG.TOOLS.FERTILIZER: {

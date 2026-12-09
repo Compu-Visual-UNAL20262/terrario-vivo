@@ -420,8 +420,8 @@ function _setupPixelHud() {
     if (refs.quickHeatmapBtn) refs.quickHeatmapBtn.classList.add('qb-heatmap');
 
     // 2. Fullscreen joins Pausar / Paso / Resetear at the top. The quick-bar
-    //    experiments and PNG groups stay hidden in pixel mode (CSS): they live in
-    //    the panel's "Jugar" tab (Escenas de ejemplo, Guardar y compartir).
+    //    experiments and PNG groups stay hidden in pixel mode (CSS): experiments
+    //    live in the "Jugar" tab while Gallery / Export live in Option 6 [G].
     const fsBtn = theater.els && theater.els.enterBtn;
     if (playGrp && fsBtn) {
       fsBtn.classList.add('pxl-fullscreen');
@@ -458,8 +458,9 @@ function _setupPixelHud() {
     // 7. Grow the canvas with a visual sky band so it fills the screen.
     _applySkyExtension();
 
-    // 8. Species drawer that slides out of slot 1 (Semilla).
+    // 8. Tool drawers that slide out of slot 1 (Semilla) and slot 2 (Roca).
     _setupSeedDrawer();
+    _setupRockDrawer();
 
     // 9. Plant inspection and hotbar tools exclude each other.
     _setupInspectorHotbar();
@@ -810,32 +811,101 @@ function windowResized() {
   _skyResizeTimer = setTimeout(_applySkyExtension, 120);
 }
 
-// --- Seed drawer (Farid) --------------------------------------------------------
-// Selecting slot 1 (Semilla) slides a wooden drawer out to the right of the slot
-// with every species of the active biome (mirrors the species <select>, so AI
-// species appear too) plus a "+" slot that opens "Crear especie con IA".
-// Behaviour agreed with the team:
-//   - opens when the seed tool becomes active, or when slot 1 is clicked again;
-//   - picking a species keeps it open;
-//   - closes when the user clicks anywhere outside it (which includes planting
-//     on the terrarium), switches tool or presses Esc.
-// Slot 1 also shows a small badge with the active species icon.
+// --- Tool drawers (Semilla [1] & Roca [2]) --------------------------------------
+// Selecting slot 1 (Semilla) or slot 2 (Roca) slides a wooden drawer out to the
+// right of the slot. Both drawers share the same interaction contract:
+//   - opens when its tool becomes active, or toggles when its slot is re-clicked;
+//   - picking an option keeps it open so you can inspect/adjust before acting;
+//   - closes when clicking anywhere outside (including directly on the canvas,
+//     which applies the brush on that same click), switching tool, opening
+//     Gallery [G/6], enabling the Inspector, or pressing Esc.
+// Both slots also show a corner badge reflecting the active species or rock mode.
 const seedDrawer = { el: null, row: null, open: false, justOpened: false };
+const rockDrawer = { el: null, row: null, open: false, justOpened: false };
 
 function _speciesIconUrl(id) {
   const file = PIXEL_SPECIES_ICONS.includes(id) ? `sp_${id}.png` : 'sp_custom.png';
   return `url("./assets/icons/${file}")`;
 }
 
-function _seedSlot() {
+function _toolSlot(tool) {
   const refs = (uiManager && uiManager.refs) || {};
-  return (refs.quickToolButtons || {})[CONFIG.TOOLS.SEED] || null;
+  return (refs.quickToolButtons || {})[tool] || null;
+}
+
+function _seedSlot() {
+  return _toolSlot(CONFIG.TOOLS.SEED);
+}
+
+function _rockSlot() {
+  return _toolSlot(CONFIG.TOOLS.OBSTACLE);
+}
+
+/** Shared positioning, open/close latch, outside-click, resize and keyboard lifecycle for hotbar drawers. */
+function _bindToolDrawer(drawer, { tool, slot, bodyClass, onSync }) {
+  const place = () => {
+    if (!slot || !drawer.el) return;
+    const r = slot.getBoundingClientRect();
+    drawer.el.style.left = `${Math.round(r.right + 6)}px`;
+    drawer.el.style.top = `${Math.round(r.top + r.height / 2)}px`;
+  };
+
+  const setOpen = (open) => {
+    const want = Boolean(open) && appState.activeTool === tool && !appState.inspectorEnabled;
+    if (!drawer.el) return;
+    if (want && !drawer.open) {
+      drawer.justOpened = true;
+      setTimeout(() => { drawer.justOpened = false; }, 0);
+    }
+    drawer.open = want;
+    drawer.el.hidden = !want;
+    document.body.classList.toggle(bodyClass, want);
+    if (slot) slot.setAttribute('aria-expanded', String(want));
+    if (want) place();
+  };
+
+  drawer.place = place;
+  drawer.setOpen = setOpen;
+
+  // Re-click on the active slot toggles the drawer.
+  slot.addEventListener('click', () => {
+    if (drawer.justOpened) return; // this same click just activated the tool
+    setOpen(!drawer.open);
+  });
+
+  // Click outside (including applying on the canvas) closes it.
+  document.addEventListener('pointerdown', (e) => {
+    if (!drawer.open) return;
+    const t = e.target;
+    if (drawer.el.contains(t) || slot.contains(t)) return;
+    setOpen(false);
+  }, true);
+
+  window.addEventListener('keydown', (e) => {
+    if (!drawer.open) return;
+    if (e.key === 'Escape' || e.code === 'Escape') { setOpen(false); return; }
+    const t = e.target;
+    const tag = t && t.tagName ? String(t.tagName).toUpperCase() : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'g' || e.key === 'G' || e.key === '6')) {
+      setOpen(false);
+    }
+  });
+  window.addEventListener('resize', () => { if (drawer.open) place(); });
+
+  appState.subscribe((_s, key) => {
+    if (key === 'activeTool') setOpen(appState.activeTool === tool);
+    if (key === 'inspectorEnabled' && appState.inspectorEnabled) setOpen(false);
+    if (typeof onSync === 'function') onSync(key);
+  });
+
+  return { place, setOpen };
 }
 
 /**
  * Plant inspection and the hotbar tools are mutually exclusive. While the
  * inspector is on, no hotbar slot looks selected (body.pixel-inspecting) and
- * the seed drawer closes; picking any slot (click, Enter, or keys 1-5 / P)
+ * open tool drawers close; picking any slot (click, Enter, or keys 1-5 / P)
  * turns the inspector off so that tool works right away, even when it is the
  * tool that was already active (that case fires no activeTool change).
  */
@@ -846,7 +916,10 @@ function _setupInspectorHotbar() {
   const syncInspecting = () => {
     const on = Boolean(appState.inspectorEnabled);
     document.body.classList.toggle('pixel-inspecting', on);
-    if (on && seedDrawer.open) _setSeedDrawer(false);
+    if (on) {
+      if (seedDrawer.open) _setSeedDrawer(false);
+      if (rockDrawer.open) _setRockDrawer(false);
+    }
   };
 
   // Capture phase: runs before the slot's own click handler sets the tool.
@@ -878,12 +951,12 @@ function _setupSeedDrawer() {
   if (!sel || !slot) return;
 
   const el = document.createElement('div');
-  el.className = 'pxl-seed-drawer';
+  el.className = 'pxl-tool-drawer pxl-seed-drawer';
   el.setAttribute('role', 'listbox');
   el.setAttribute('aria-label', 'Especies del bioma');
   el.hidden = true;
   const row = document.createElement('div');
-  row.className = 'pxl-seed-drawer-row';
+  row.className = 'pxl-tool-drawer-row pxl-seed-drawer-row';
   el.appendChild(row);
   document.body.appendChild(el);
   seedDrawer.el = el;
@@ -896,28 +969,11 @@ function _setupSeedDrawer() {
   }
   _buildSeedDrawer();
 
-  // Re-click on slot 1 while the seed tool is already active toggles the drawer.
-  slot.addEventListener('click', () => {
-    if (seedDrawer.justOpened) return; // this same click just activated the tool
-    _setSeedDrawer(!seedDrawer.open);
-  });
-
-  // Click outside (including planting on the canvas) closes it.
-  document.addEventListener('pointerdown', (e) => {
-    if (!seedDrawer.open) return;
-    const t = e.target;
-    if (seedDrawer.el.contains(t) || slot.contains(t)) return;
-    _setSeedDrawer(false);
-  }, true);
-
-  window.addEventListener('keydown', (e) => {
-    if (seedDrawer.open && (e.key === 'Escape' || e.code === 'Escape')) _setSeedDrawer(false);
-  });
-  window.addEventListener('resize', () => { if (seedDrawer.open) _placeSeedDrawer(); });
-
-  appState.subscribe((_s, key) => {
-    if (key === 'activeTool') _setSeedDrawer(appState.activeTool === CONFIG.TOOLS.SEED);
-    if (key === 'activeSpeciesId') _syncSeedDrawer();
+  _bindToolDrawer(seedDrawer, {
+    tool: CONFIG.TOOLS.SEED,
+    slot,
+    bodyClass: 'seed-drawer-open',
+    onSync: (key) => { if (key === 'activeSpeciesId') _syncSeedDrawer(); }
   });
   _syncSeedDrawer();
 }
@@ -984,28 +1040,111 @@ function _syncSeedDrawer() {
 }
 
 function _setSeedDrawer(open) {
-  const want = Boolean(open) && appState.activeTool === CONFIG.TOOLS.SEED;
-  if (!seedDrawer.el) return;
-  if (want && !seedDrawer.open) {
-    seedDrawer.justOpened = true;
-    setTimeout(() => { seedDrawer.justOpened = false; }, 0);
-  }
-  seedDrawer.open = want;
-  seedDrawer.el.hidden = !want;
-  document.body.classList.toggle('seed-drawer-open', want);
-  const slot = _seedSlot();
-  if (slot) slot.setAttribute('aria-expanded', String(want));
-  if (want) _placeSeedDrawer();
+  if (typeof seedDrawer.setOpen === 'function') seedDrawer.setOpen(open);
 }
 
 /** Anchors the drawer to the right edge of slot 1, vertically centred on it. */
 function _placeSeedDrawer() {
-  const slot = _seedSlot();
-  if (!slot || !seedDrawer.el) return;
-  const r = slot.getBoundingClientRect();
-  const el = seedDrawer.el;
-  el.style.left = `${Math.round(r.right + 6)}px`;
-  el.style.top = `${Math.round(r.top + r.height / 2)}px`;
+  if (typeof seedDrawer.place === 'function') seedDrawer.place();
+}
+
+function _setupRockDrawer() {
+  const slot = _rockSlot();
+  if (!slot) return;
+
+  const el = document.createElement('div');
+  el.className = 'pxl-tool-drawer pxl-rock-drawer';
+  el.setAttribute('role', 'toolbar');
+  el.setAttribute('aria-label', 'Opciones de roca');
+  el.hidden = true;
+  const row = document.createElement('div');
+  row.className = 'pxl-tool-drawer-row pxl-rock-drawer-row';
+  el.appendChild(row);
+  document.body.appendChild(el);
+  rockDrawer.el = el;
+  rockDrawer.row = row;
+
+  const modes = [
+    ['place', 'Colocar roca', './assets/icons/tool_rock.png', ''],
+    ['erase', 'Eliminar roca', './assets/icons/tool_rock_erase.png', 'pxl-drawer-erase']
+  ];
+  modes.forEach(([mode, label, icon, extraCls], i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pxl-drawer-slot' + (extraCls ? ' ' + extraCls : '');
+    b.dataset.rockMode = mode;
+    b.dataset.name = label;
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.style.setProperty('--icon', `url("${icon}")`);
+    b.style.setProperty('--i', String(i));
+    b.addEventListener('click', () => { appState.rockMode = mode; });
+    row.appendChild(b);
+  });
+
+  const sep = document.createElement('span');
+  sep.className = 'pxl-drawer-sep';
+  sep.setAttribute('aria-hidden', 'true');
+  row.appendChild(sep);
+
+  const sizes = [
+    [1, 'Brocha chica (30 px)', './assets/icons/rock_size_s.png'],
+    [2, 'Brocha media (50 px)', './assets/icons/rock_size_m.png'],
+    [3, 'Brocha grande (70 px)', './assets/icons/rock_size_l.png']
+  ];
+  sizes.forEach(([radius, label, icon], idx) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pxl-drawer-slot pxl-drawer-size';
+    b.dataset.rockRadius = String(radius);
+    b.dataset.name = label;
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.style.setProperty('--icon', `url("${icon}")`);
+    b.style.setProperty('--i', String(modes.length + idx));
+    b.addEventListener('click', () => { appState.rockRadius = radius; });
+    row.appendChild(b);
+  });
+
+  _bindToolDrawer(rockDrawer, {
+    tool: CONFIG.TOOLS.OBSTACLE,
+    slot,
+    bodyClass: 'rock-drawer-open',
+    onSync: (key) => {
+      if (key === 'rockMode' || key === 'rockRadius') _syncRockDrawer();
+    }
+  });
+  _syncRockDrawer();
+}
+
+function _syncRockDrawer() {
+  const mode = appState.rockMode === 'erase' ? 'erase' : 'place';
+  const radius = Number(appState.rockRadius) || 2;
+  if (rockDrawer.row) {
+    [...rockDrawer.row.querySelectorAll('[data-rock-mode]')].forEach((b) => {
+      const on = b.dataset.rockMode === mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    [...rockDrawer.row.querySelectorAll('[data-rock-radius]')].forEach((b) => {
+      const on = Number(b.dataset.rockRadius) === radius;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+  const slot = _rockSlot();
+  if (slot) {
+    const icon = mode === 'erase'
+      ? 'url("./assets/icons/tool_rock_erase.png")'
+      : 'url("./assets/icons/tool_rock.png")';
+    slot.style.setProperty('--rock-mode-icon', icon);
+    slot.dataset.rockMode = mode;
+    slot.dataset.rockRadius = String(radius);
+  }
+}
+
+function _setRockDrawer(open) {
+  if (typeof rockDrawer.setOpen === 'function') rockDrawer.setOpen(open);
 }
 
 // --- Responsive pointer mapping (display CSS box -> logical canvas pixels) ---
