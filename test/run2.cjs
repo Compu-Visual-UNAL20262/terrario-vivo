@@ -526,6 +526,95 @@ section('R5', 'Render de Dormancia');
   mark('R2', assert(urlFallback.includes('#scene=b2.') || urlFallback.includes('#scene=z2.'),
     `flujo híbrido ante 503 hace fallback a binario compacto (${urlFallback})`));
 
+  // --- JSON Scene Import UI flow (exportScene JSON -> importSceneJson / _importSceneFile) ---
+  {
+    const { w: iw, appState: iState, sim: iSim } = makeEngine('CORAL_REEF');
+    iState.growthSpeed = 1.5;
+    iSim.spawnPlant(360, 520, 'coral_fan');
+    for (let t = 0; t < 15; t++) iSim.stepOnce();
+    const exportedJson = JSON.stringify(iSim.exportScene());
+
+    // Switch to FOREST with an active custom species before importing CORAL_REEF JSON.
+    const { w: tw, appState: tState, sim: tSim } = makeEngine('FOREST');
+    tw.Ecosystems.registerCustomSpecies('FOREST', {
+      id: 'custom_temp_only',
+      label: 'Temporal',
+      biomeId: 'FOREST',
+      axiom: 'X',
+      rules: { X: 'F[+X][-X]', F: 'FF' }
+    });
+    tState.activeSpeciesId = 'custom_temp_only';
+    tSim.spawnPlant(420, 520, 'forest_pioneer');
+    const tUi = new tw.UIManager({ appState: tState, simEngine: tSim, apiClient: null });
+    tUi.build();
+
+    const okCross = tUi.importSceneJson(exportedJson);
+    mark('R2', assert(
+      okCross === true &&
+      tState.activeBiomeId === 'CORAL_REEF' &&
+      tSim.plants.length === 1 &&
+      tSim.getMetrics().tickCount === 15 &&
+      Math.abs(tState.growthSpeed - 1.5) < 1e-6 &&
+      /Escena importada/.test(tUi.refs.toastEl.textContent),
+      'importSceneJson reconstruye escena JSON cross-bioma y sincroniza UI'
+    ));
+
+    // Re-importing a FOREST scene when already in FOREST clears stale custom activeSpeciesId.
+    const { sim: fSim } = makeEngine('FOREST');
+    fSim.spawnPlant(300, 520, 'forest_pioneer');
+    const forestJson = JSON.stringify(fSim.exportScene());
+    tUi.importSceneJson(forestJson);
+    tw.Ecosystems.registerCustomSpecies('FOREST', {
+      id: 'custom_orphan',
+      label: 'Huérfana',
+      biomeId: 'FOREST',
+      axiom: 'X',
+      rules: { X: 'FX', F: 'F' }
+    });
+    tState.activeSpeciesId = 'custom_orphan';
+    const okSame = tUi.importSceneJson(forestJson);
+    const forestList = tw.Ecosystems.getSpeciesByBiome('FOREST');
+    mark('R2', assert(
+      okSame === true &&
+      tState.activeBiomeId === 'FOREST' &&
+      forestList.some((sp) => sp.id === tState.activeSpeciesId) &&
+      tState.activeSpeciesId !== 'custom_orphan',
+      'importSceneJson en el mismo bioma limpia especie custom huérfana'
+    ));
+
+    // Invalid payloads must fail cleanly without resetting the current terrarium.
+    const plantsBeforeInvalid = tSim.plants.length;
+    const badJsonOk = tUi.importSceneJson('{not json');
+    mark('R2', assert(
+      badJsonOk === false && tSim.plants.length === plantsBeforeInvalid,
+      'importSceneJson rechaza JSON malformado sin borrar el terrario actual'
+    ));
+    const speciesOnlyOk = tUi.importSceneJson(JSON.stringify({
+      id: 'sp_only', biomeId: 'FOREST', axiom: 'X', rules: { X: 'FX' }
+    }));
+    mark('R2', assert(
+      speciesOnlyOk === false && /especie individual/i.test(tUi.refs.toastEl.textContent),
+      'importSceneJson distingue JSON de especie individual y no altera la escena'
+    ));
+    const wrongVerOk = tUi.importSceneJson(JSON.stringify({ version: 99, biomeId: 'FOREST', seeds: [] }));
+    mark('R2', assert(
+      wrongVerOk === false && tSim.plants.length === plantsBeforeInvalid,
+      'importSceneJson rechaza versión no soportada'
+    ));
+
+    // Async File-like import + oversized file rejection.
+    const fileTooBigOk = await tUi._importSceneFile({ size: 3 * 1024 * 1024, text: async () => forestJson });
+    mark('R2', assert(
+      fileTooBigOk === false && /2 MB/.test(tUi.refs.toastEl.textContent),
+      '_importSceneFile rechaza archivos > 2 MB'
+    ));
+    const fileOk = await tUi._importSceneFile({ size: exportedJson.length, text: async () => exportedJson });
+    mark('R2', assert(
+      fileOk === true && tState.activeBiomeId === 'CORAL_REEF',
+      '_importSceneFile lee archivo JSON asíncrono y carga la escena'
+    ));
+  }
+
   console.log('\n============================');
   console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
   console.log('Rúbrica (sesión 2):');

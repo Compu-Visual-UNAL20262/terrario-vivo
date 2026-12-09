@@ -1897,7 +1897,6 @@
       const wrap = document.createElement('div');
       wrap.className = 'hud-gallery';
       const status = document.createElement('p');
-      status.className = 'hud-note';
       status.className = 'hud-note gallery-status';
       status.textContent = 'Galería sin conexión: guarda en tu equipo o comparte el enlace.';
       this.refs.galleryStatus = status;
@@ -1913,6 +1912,7 @@
 
       const btn = document.createElement('button');
       btn.className = 'hud-btn hud-tile';
+      btn.type = 'button';
       btn.dataset.share = 'scene';
       btn.textContent = 'Escena';
       btn.title = 'Descargar la escena (JSON) para abrirla después';
@@ -1931,10 +1931,12 @@
           console.warn('Exportación no disponible:', e);
         }
       });
+      this.refs.exportSceneBtn = btn;
 
       // URL sharing: prefers short backend link (?s=<id>) with offline binary fallback (#scene=...).
       const shareBtn = document.createElement('button');
       shareBtn.className = 'hud-btn hud-tile';
+      shareBtn.type = 'button';
       shareBtn.dataset.share = 'link';
       shareBtn.textContent = 'Enlace';
       shareBtn.title = 'Copiar un enlace para compartir esta escena';
@@ -1944,6 +1946,7 @@
       // --- Community Gallery (Option A) ---
       const exploreBtn = document.createElement('button');
       exploreBtn.className = 'hud-btn hud-tile';
+      exploreBtn.type = 'button';
       exploreBtn.dataset.share = 'explore';
       exploreBtn.textContent = 'Explorar';
       exploreBtn.addEventListener('click', () => this._openGalleryModal('explore'));
@@ -1951,6 +1954,7 @@
 
       const publishBtn = document.createElement('button');
       publishBtn.className = 'hud-btn hud-tile';
+      publishBtn.type = 'button';
       publishBtn.dataset.share = 'publish';
       publishBtn.textContent = 'Publicar';
       publishBtn.addEventListener('click', () => this._openGalleryModal('publish'));
@@ -1975,13 +1979,165 @@
       svgBtn.addEventListener('click', () => this._exportSvg());
       this.refs.saveSvgBtn = svgBtn;
 
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.accept = '.json,application/json';
+      fileInput.style.display = 'none';
+      fileInput.tabIndex = -1;
+      fileInput.setAttribute('aria-hidden', 'true');
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files && fileInput.files[0];
+        fileInput.value = '';
+        if (file) this._importSceneFile(file);
+      });
+      this.refs.importSceneInput = fileInput;
+
+      const importBtn = document.createElement('button');
+      importBtn.className = 'hud-btn gallery-import-btn';
+      importBtn.type = 'button';
+      importBtn.textContent = 'Importar escena (.json)';
+      importBtn.title = 'Abrir una escena guardada (.json) desde tu equipo';
+      importBtn.setAttribute('aria-label', 'Importar escena desde un archivo JSON');
+      importBtn.addEventListener('click', () => {
+        fileInput.value = '';
+        if (typeof fileInput.click === 'function') fileInput.click();
+      });
+      this.refs.importSceneBtn = importBtn;
+
       const grid = document.createElement('div');
       grid.className = 'hud-tiles';
       grid.append(pngBtn, svgBtn, btn, shareBtn, exploreBtn, publishBtn);
-      wrap.append(grid, status, onlineNote);
+      wrap.append(grid, importBtn, fileInput, status, onlineNote);
       // Initial button state (re-evaluated after apiClient.checkHealth()).
       this.refreshGalleryAvailability();
       return wrap;
+    }
+
+    /** Synchronizes all HUD controls, selectors, and telemetry after scene import. */
+    _syncAfterSceneImport() {
+      this._clearChallengeObjective();
+      if (this.appState.selectedPlantId != null) this.appState.selectedPlantId = null;
+      const list = global.Ecosystems?.getSpeciesByBiome?.(this.appState.activeBiomeId) || [];
+      if (list.length && !list.some((sp) => sp.id === this.appState.activeSpeciesId)) {
+        this.appState.activeSpeciesId = list[0].id;
+      }
+      this._refreshSpeciesOptions();
+      this._refreshGrammar();
+      this._refreshAiModalBiome();
+      this._rebuildClimatePresets();
+      this._syncEnvironmentalControls();
+      this._syncScannerLegend();
+      this._refreshPlantInspector();
+      this._refreshTelemetry();
+      this._syncPlayButtons();
+      this._syncHeatmapControls();
+      Object.values(this.refs.sliders || {}).forEach((sl) => {
+        if (sl && typeof sl._syncVal === 'function') sl._syncVal();
+      });
+      if (this._built) this.sync();
+      this._shareCache = null;
+    }
+
+    /** Validates a parsed v1 scene JSON object before mutating the active terrarium. */
+    _validateScenePayload(payload) {
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return { ok: false, error: 'El JSON no representa una escena válida' };
+      }
+      if (!('version' in payload) && payload.axiom && payload.rules) {
+        return { ok: false, error: 'Este JSON es una especie individual, no una escena completa' };
+      }
+      if (payload.version !== 1) {
+        return { ok: false, error: 'Versión de escena no soportada' };
+      }
+      const validBiomes = Object.values(CONFIG.BIOMES || {});
+      if (payload.biomeId !== undefined && !validBiomes.includes(payload.biomeId)) {
+        return { ok: false, error: 'Bioma de escena no reconocido' };
+      }
+      if (!('seeds' in payload) && !('environment' in payload)) {
+        return { ok: false, error: 'El JSON no contiene datos de escena' };
+      }
+      if (payload.environment !== undefined &&
+          (!payload.environment || typeof payload.environment !== 'object' || Array.isArray(payload.environment))) {
+        return { ok: false, error: 'Entorno de escena inválido' };
+      }
+      if (payload.seeds !== undefined) {
+        if (!Array.isArray(payload.seeds) ||
+            payload.seeds.some((s) => !s || typeof s !== 'object' || !Number.isFinite(s.x) || !Number.isFinite(s.y) || typeof s.speciesId !== 'string' || !s.speciesId)) {
+          return { ok: false, error: 'Lista de semillas inválida en la escena' };
+        }
+      }
+      if (payload.customSpecies !== undefined && !Array.isArray(payload.customSpecies)) {
+        return { ok: false, error: 'Lista de especies personalizadas inválida' };
+      }
+      if (payload.events !== undefined && !Array.isArray(payload.events)) {
+        return { ok: false, error: 'Línea temporal inválida en la escena' };
+      }
+      return { ok: true };
+    }
+
+    /** Parses, validates, and imports a v1 scene JSON string into the live simulation. */
+    importSceneJson(rawText) {
+      if (typeof rawText !== 'string' || !rawText.trim()) {
+        this.showToast('El archivo JSON está vacío', 'error');
+        return false;
+      }
+      let payload;
+      try {
+        payload = JSON.parse(rawText);
+      } catch {
+        this.showToast('El archivo no contiene un JSON válido', 'error');
+        return false;
+      }
+      const check = this._validateScenePayload(payload);
+      if (!check.ok) {
+        this.showToast(check.error, 'error');
+        return false;
+      }
+      let ok = false;
+      try {
+        ok = Boolean(this.simEngine.importScene(payload));
+      } catch (e) {
+        console.warn('[UIManager] error al importar escena:', e);
+        ok = false;
+      }
+      if (!ok) {
+        this.showToast('No se pudo cargar la escena JSON', 'error');
+        return false;
+      }
+      this._syncAfterSceneImport();
+      const biomeLabel = this._biomeLongLabel(this.appState.activeBiomeId);
+      this.showToast(`Escena importada (${biomeLabel})`, 'positive');
+      return true;
+    }
+
+    async _importSceneFile(file) {
+      if (!file) return false;
+      const MAX_SCENE_FILE_BYTES = 2 * 1024 * 1024;
+      if (typeof file.size === 'number' && file.size > MAX_SCENE_FILE_BYTES) {
+        this.showToast('El archivo JSON supera el límite de 2 MB', 'error');
+        return false;
+      }
+      try {
+        let text = '';
+        if (typeof file.text === 'function') {
+          text = await file.text();
+        } else if (typeof FileReader !== 'undefined') {
+          text = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(reader.error || new Error('Error de lectura'));
+            reader.readAsText(file);
+          });
+        } else {
+          this.showToast('Lectura de archivos no disponible en este navegador', 'error');
+          return false;
+        }
+        return this.importSceneJson(text);
+      } catch (e) {
+        console.warn('[UIManager] no se pudo leer el archivo JSON:', e);
+        this.showToast('No se pudo leer el archivo seleccionado', 'error');
+        return false;
+      }
     }
 
     /** Enables or disables online Gallery buttons based on backend + DB status. */
@@ -2305,10 +2461,8 @@
       const original = btn ? btn.textContent : '';
       if (btn) { btn.textContent = 'Cargando…'; btn.disabled = true; }
       this.apiClient.getTerrarium(id).then((data) => {
-        if (data && data.ok && data.sceneData) {
-          this.simEngine.importScene(data.sceneData);
-          this._refreshSpeciesOptions();
-          this._refreshGrammar();
+        if (data && data.ok && data.sceneData && this.simEngine.importScene(data.sceneData)) {
+          this._syncAfterSceneImport();
           // Update browser URL with ?id=<id> without reloading the page.
           try {
             const url = new URL(window.location.href);

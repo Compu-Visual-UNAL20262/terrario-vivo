@@ -511,8 +511,13 @@ console.log('\n[R5] Balanced Layout, Quick Bar, Shortcuts, Tooltips & Toasts');
   assert(Boolean(ui.refs.hudTabs && ui.refs.hudTabs.control && ui.refs.hudTabs.grammar),
     'UIManager builds compact Control / Gramática & Info tabs', 'R5');
 
-  // SVG vector export button + working export over the live scene.
+  // SVG vector export & JSON scene import buttons + working export over the live scene.
   assert(Boolean(ui.refs.saveSvgBtn), 'UIManager builds the SVG vector export button', 'R5');
+  assert(Boolean(ui.refs.exportSceneBtn && ui.refs.importSceneBtn && ui.refs.importSceneInput),
+    'UIManager builds JSON scene export and import controls in Guardar y compartir', 'R5');
+  assert(ui.refs.importSceneInput.type === 'file' && /json/i.test(ui.refs.importSceneInput.accept),
+    'importSceneInput accepts .json files cleanly', 'R5');
+  assert(/\.gallery-import-btn/.test(css), 'style.css styles .gallery-import-btn cleanly', 'R5');
   // Live grammar editor panel (Phase B4) is wired and exposes its launcher.
   assert(Boolean(ui._grammarEditor && ui._grammarEditor.refs.openBtn),
     'UIManager wires the live Grammar Editor launcher', 'R5');
