@@ -14,6 +14,7 @@ let envGrid;
 let lsystemEngine;
 let turtleRenderer;
 let particleSystem;
+let faunaSystem = null; // ambient pixel-art fauna (FaunaSystem.js), decorative only
 let simEngine;
 let brushTool;
 let uiManager;
@@ -37,6 +38,7 @@ function setup() {
   lsystemEngine = new LSystemEngine();
   turtleRenderer = new TurtleRenderer();
   particleSystem = new ParticleSystem();
+  if (typeof FaunaSystem === 'function') faunaSystem = new FaunaSystem();
 
   simEngine = new SimulationEngine({
     envGrid,
@@ -156,6 +158,7 @@ function draw() {
   // Simulation logic
   simEngine.update(dt);
   particleSystem.update(dt);
+  if (faunaSystem) faunaSystem.update(dt, _faunaWorld());
 
   // Strict render order
   background(230, 244, 252); // light sky backdrop matching theme (~#e6f4fc)
@@ -172,6 +175,7 @@ function draw() {
   }
   simEngine.draw();                            // 3. plants (cached buffer)
   particleSystem.draw();                       // 4. particles
+  if (faunaSystem) faunaSystem.draw();         // 4b. ambient fauna
 
   // 5. brush cursor or inspection reticle (only while the pointer is inside the canvas)
   const pt = _toLogicalCoords(lastPointer, mouseX, mouseY);
@@ -1091,10 +1095,26 @@ function _insideCanvas(pt) {
   );
 }
 
+/** Read-only snapshot of the simulation for the ambient fauna. */
+function _faunaWorld() {
+  const solar = typeof simEngine.getSolarState === 'function' ? simEngine.getSolarState() : null;
+  const wind = typeof envGrid.getWindVector === 'function' ? envGrid.getWindVector() : null;
+  return {
+    biomeId: appState.activeBiomeId,
+    plants: simEngine.plants,
+    climate: appState.activeClimate || 'normal',
+    windX: wind ? wind.windX || 0 : 0,
+    windY: wind ? wind.windY || 0 : 0,
+    isNight: Boolean(solar && solar.isNight),
+    surfaceY: envGrid._surfaceRow() * CONFIG.CELL_SIZE
+  };
+}
+
 function mousePressed(event) {
   if (!_eventOnCanvas(event)) return;
   const pt = _toLogicalCoords(event, mouseX, mouseY);
   if (!_insideCanvas(pt)) return;
+  if (faunaSystem) faunaSystem.scareAt(pt.x, pt.y); // planting/pruning startles nearby fauna
   if (appState && appState.inspectorEnabled && uiManager) {
     uiManager._selectPlantAt(pt.x, pt.y);
     return;
