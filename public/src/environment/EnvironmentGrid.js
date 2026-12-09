@@ -140,6 +140,35 @@
     { petal: [253, 224, 71], center: [234, 88, 12] }      // buttercup
   ];
 
+  // --- Boulder styles (reef / cave) and cave vault size -------------------
+  const REEF_BOULDER_STYLE = {
+    // blue-grey basalt / warmer limestone: [highlight, light, mid, shade, deep, outline]
+    tones: [
+      [[186, 198, 214], [150, 166, 186], [120, 137, 160], [94, 109, 133], [72, 85, 108], [38, 46, 64]],
+      [[196, 190, 178], [160, 156, 146], [128, 126, 120], [100, 98, 96], [78, 76, 78], [42, 42, 50]]
+    ],
+    cap: [[94, 186, 140], [56, 150, 112], [32, 112, 86]],          // algae
+    life: [[244, 114, 182], [192, 132, 252], [251, 146, 60]],       // coralline / anemones
+    barnacle: [226, 232, 240],
+    anemones: true,
+    pebbles: null
+  };
+  const CAVE_BOULDER_STYLE = {
+    // pale limestone / warm sandstone
+    tones: [
+      [[238, 230, 216], [214, 204, 188], [188, 176, 158], [158, 144, 126], [126, 112, 96], [70, 58, 48]],
+      [[242, 210, 166], [222, 184, 134], [196, 156, 110], [166, 126, 88], [134, 98, 66], [74, 52, 36]]
+    ],
+    cap: [[240, 206, 140], [224, 186, 112], [206, 162, 90]],       // wind-blown sand dust
+    life: [[230, 138, 58], [158, 166, 84]],                         // orange and olive lichen
+    barnacle: null,
+    anemones: false,
+    pebbles: [[176, 150, 120], [120, 96, 72]]
+  };
+  const CAVE_VAULT_H = 180;
+  const CAVE_ROCK = [[150, 116, 86], [128, 98, 72], [110, 84, 62], [92, 70, 52], [74, 56, 42]];
+  const CAVE_ROCK_OUTLINE = [52, 38, 28];         // ceiling shoulders (<= 96 px) + stalactites
+
   class EnvironmentGrid {
     constructor() {
       this.cols = CONFIG.GRID_COLS;   // 96
@@ -1495,6 +1524,12 @@
       }
       if (this.biomeId === B.ARID_CAVE) {
         stepped([255, 251, 235], [254, 243, 199]);
+        // Pixel-art rock walls matching the ceiling texture (flat quads as fallback).
+        const walls = b && typeof b.blit === 'function' ? this._caveWallTexture(E) : null;
+        if (walls) {
+          b.blit(walls, 0, -walls.height);
+          return;
+        }
         // Rock walls rising from the vault shoulders, funnelling the skylight.
         const spread = E * 0.35;
         b.noStroke();
@@ -2324,25 +2359,11 @@
     }
 
     _reefRockTexture() {
-      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
-      const rocks = this._reefRockLayout();
-      // + room for anemones on top; a whole number of virtual pixels so the
-      // boulders' bottom row lands exactly on the sand.
-      const maxH = Math.ceil((Math.max(...rocks.map((r) => r.h)) + 16) / SKY_PX) * SKY_PX;
-      const key = `${CONFIG.CANVAS_WIDTH}|${maxH}`;
-      if (this._rockTex && this._rockTexKey === key) return this._rockTex;
-      const canvas = document.createElement('canvas');
-      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
-      if (!ctx || typeof ctx.fillRect !== 'function') return null;
-      canvas.width = CONFIG.CANVAS_WIDTH;
-      canvas.height = maxH;
-      this._paintReefRocks(ctx, rocks, canvas.width, maxH);
-      this._rockTex = canvas;
-      this._rockTexKey = key;
-      return canvas;
+      return this._boulderTexture('reef', this._reefRockLayout(), REEF_BOULDER_STYLE);
     }
 
-    _paintReefRocks(ctx, rocks, widthPx, heightPx) {
+    /** Pixel-art boulders: silhouette, light, cracks, outline, cap and life from `style`. */
+    _paintBoulders(ctx, rocks, widthPx, heightPx, style) {
       const P = SKY_PX;
       const GW = Math.floor(widthPx / P);
       const GH = Math.floor(heightPx / P);
@@ -2350,13 +2371,9 @@
       const grid = new Array(GW * GH).fill(null);
       const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
       const get = (gx, gy) => (gx >= 0 && gx < GW && gy >= 0 && gy < GH ? grid[gy * GW + gx] : null);
-      const TONES = [
-        // blue-grey basalt / warmer limestone: [highlight, light, mid, shade, deep, outline]
-        [[186, 198, 214], [150, 166, 186], [120, 137, 160], [94, 109, 133], [72, 85, 108], [38, 46, 64]],
-        [[196, 190, 178], [160, 156, 146], [128, 126, 120], [100, 98, 96], [78, 76, 78], [42, 42, 50]]
-      ];
-      const ALGAE = [[94, 186, 140], [56, 150, 112], [32, 112, 86]];
-      const LIFE = [[244, 114, 182], [192, 132, 252], [251, 146, 60]];
+      const TONES = style.tones;
+      const ALGAE = style.cap;
+      const LIFE = style.life;
 
       rocks.forEach((r, ri) => {
         const tones = TONES[r.tint];
@@ -2407,7 +2424,7 @@
           }
         }
         for (const [gx, gy] of outlined) set(gx, gy, tones[5]);
-        // Algae cap on the top surface, dripping down a little.
+        // Cap (algae / sand dust) on the top surface, dripping down a little.
         for (let i = 1; i < w - 1; i++) {
           if (hash(i >> 1, ri, 108) < 0.3) continue;
           const gx = x0 + i;
@@ -2428,12 +2445,21 @@
             set(gx, gy, col);
             if ((gx + gy) % 2 === 0 && get(gx + 1, gy)) set(gx + 1, gy, col);
             if (get(gx, gy + 1)) set(gx, gy + 1, col);
-          } else {
-            set(gx, gy, [226, 232, 240]);                       // barnacle
+          } else if (style.barnacle) {
+            set(gx, gy, style.barnacle);
+          }
+        }
+        // Pebbles at the foot of the boulder.
+        if (style.pebbles) {
+          for (const side of [-1, 1]) {
+            const px = side < 0 ? x0 - 2 : x0 + w + 1;
+            set(px, base - 1, style.pebbles[0]);
+            set(px + side, base - 1, style.pebbles[1]);
+            if (hash(ri, side, 116) > 0.5) set(px, base - 2, style.pebbles[0]);
           }
         }
         // A couple of anemones on top: short swaying-looking tentacle tufts.
-        for (let a = 0; a < (w > 50 ? 2 : 1); a++) {
+        for (let a = 0; style.anemones && a < (w > 50 ? 2 : 1); a++) {
           const i = 3 + Math.floor(hash(a, ri, 114) * (w - 6));
           const gx = x0 + i;
           const top = base - topOf[i];
@@ -2445,6 +2471,196 @@
         }
       });
 
+      this._emitRuns(ctx, grid, GW, GH);
+    }
+
+    // ------------------------------------------------------------------
+    // Cave (pixel art, cached): boulders on the floor and the ceiling
+    // shoulders with tapered, ringed stalactites.
+    // ------------------------------------------------------------------
+
+    _caveRockLayout() {
+      const k = this._decorScaleX();
+      return [
+        { x: 150, w: 78, h: 32, tint: 0 },
+        { x: 435, w: 102, h: 42, tint: 1 },
+        { x: 705, w: 72, h: 28, tint: 0 }
+      ].map((r) => ({ x: Math.round(r.x * k), w: Math.round(r.w * 1.3), h: Math.round(r.h * 1.15), tint: r.tint }));
+    }
+
+    _caveRockTexture() {
+      return this._boulderTexture('cave', this._caveRockLayout(), CAVE_BOULDER_STYLE);
+    }
+
+    /** Shared cached boulder texture (reef / cave), bottom row on the ground. */
+    _boulderTexture(kind, rocks, style) {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      this._boulderTex = this._boulderTex || {};
+      const maxH = Math.ceil((Math.max(...rocks.map((r) => r.h)) + 16) / SKY_PX) * SKY_PX;
+      const key = `${CONFIG.CANVAS_WIDTH}|${maxH}`;
+      const hit = this._boulderTex[kind];
+      if (hit && hit.key === key) return hit.canvas;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = maxH;
+      this._paintBoulders(ctx, rocks, canvas.width, maxH, style);
+      this._boulderTex[kind] = { key, canvas };
+      return canvas;
+    }
+
+    _caveVaultTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const key = `${CONFIG.CANVAS_WIDTH}`;
+      if (this._vaultTex && this._vaultTexKey === key) return this._vaultTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = CAVE_VAULT_H;
+      this._paintCaveVault(ctx, canvas.width, canvas.height);
+      this._vaultTex = canvas;
+      this._vaultTexKey = key;
+      return canvas;
+    }
+
+    /** Ceiling shoulders (strata + outline) and stalactites hanging from their edge. */
+    _paintCaveVault(ctx, widthPx, heightPx) {
+      const P = SKY_PX;
+      const W = widthPx;
+      const GW = Math.floor(widthPx / P);
+      const GH = Math.floor(heightPx / P);
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const get = (gx, gy) => (gx >= 0 && gx < GW && gy >= 0 && gy < GH ? grid[gy * GW + gx] : null);
+      const ROCK = CAVE_ROCK;
+      const OUTLINE = CAVE_ROCK_OUTLINE;
+      const bright = new Set();   // wet tips and drops: never outlined
+      const cones = new Set();    // stalactite pixels (their undersides are not outlined)
+      const isCone = (gx, gy) => cones.has(gy * GW + gx);
+      // Underside edge of each shoulder (same silhouette as before), in px.
+      const edge = (x) => (x <= 150 ? 92 - 50 * (x / 150) : (x <= 290 ? 42 * (1 - (x - 150) / 140) : -1));
+      const inner = (x) => (x <= 105 ? 64 - 38 * (x / 105) : (x <= 220 ? 26 * (1 - (x - 105) / 115) : -1));
+
+      for (const side of [0, 1]) {
+        const mx = (x) => (side === 0 ? x : W - 1 - x);
+        // Shoulder body with dithered strata, darker towards the inner core.
+        for (let gx = 0; gx < Math.ceil(300 / P); gx++) {
+          const x = gx * P + 1;
+          const bottom = edge(x);
+          if (bottom <= 0) continue;
+          for (let gy = 0; gy * P < bottom; gy++) {
+            const y = gy * P + 1;
+            const core = y < inner(x);
+            let t = core ? 3 : 1;
+            if (gy % 5 === 2 && (gx + gy) % 2 === 0) t += 1;                 // strata
+            if (hash(gx >> 1, gy >> 1, 201) > 0.86) t = Math.max(0, t - 1);    // lighter flecks
+            else if (hash(gx, gy, 202) < 0.08) t = Math.min(4, t + 1);
+            set(Math.floor(mx(x) / P), gy, ROCK[t]);
+          }
+        }
+        // Stalactites along the underside edge.
+        let x = 6;
+        let i = 0;
+        while (x < 286) {
+          const h1 = hash(i, side, 203);
+          const h2 = hash(i, side, 204);
+          const top = edge(x);
+          const lenV = Math.round((7 + h1 * 18) * (1.2 - x / 380));    // longer near the walls
+          const w0 = 3 + Math.floor(h2 * 4);                              // 3..6 virtual px wide
+          const cx = Math.floor(mx(x) / P);
+          const gy0 = Math.floor(top / P) - 1;
+          for (let d = 0; d < lenV; d++) {
+            const wd = Math.max(1, Math.round(w0 * (1 - d / lenV)));     // straight cone
+            const left = cx - (wd >> 1);
+            for (let k = 0; k < wd; k++) {
+              let t = wd === 1 ? 1 : (k === 0 ? 0 : (k === wd - 1 ? 3 : 1));    // lit left, shaded right
+              if (side === 1 && wd > 1) t = k === 0 ? 3 : (k === wd - 1 ? 0 : 1); // mirrored light
+              if ((d + i) % 5 === 4) t = Math.min(4, t + 1);                       // growth rings
+              set(left + k, gy0 + d, ROCK[t]);
+              cones.add((gy0 + d) * GW + left + k);
+            }
+          }
+          // Wet tip and, on some, a hanging water drop.
+          set(cx, gy0 + lenV, [214, 196, 170]);
+          bright.add((gy0 + lenV) * GW + cx);
+          if (h1 > 0.55) {
+            set(cx, gy0 + lenV + 2, [186, 230, 253]);
+            bright.add((gy0 + lenV + 2) * GW + cx);
+          }
+          // A short stub next to the bigger ones.
+          if (h2 > 0.6) {
+            const sx = cx + (side === 0 ? 2 : -2) + (w0 >> 1);
+            const sTop = Math.floor(edge(x + w0 * P) / P) - 1;
+            for (let d = 0; d < 3 + Math.floor(h1 * 4); d++) set(sx, sTop + d, ROCK[2]);
+          }
+          x += 10 + Math.floor(hash(i, side, 205) * 14);
+          i++;
+        }
+      }
+      // Dark outline on the underside and on the sides of anything at least 2 px
+      // wide; 1-px stalactite tips keep their colour, drops and wet tips stay bright.
+      const out = [];
+      for (let gy = 1; gy < GH; gy++) {
+        for (let gx = 0; gx < GW; gx++) {
+          const c = get(gx, gy);
+          if (!c || bright.has(gy * GW + gx)) continue;
+          const l = get(gx - 1, gy);
+          const r = get(gx + 1, gy);
+          // Only rows at least 3 px wide get side outlines, so thin cone ends keep their colour.
+          const wide = (l && r) || (r && get(gx + 2, gy)) || (l && get(gx - 2, gy));
+          if (!get(gx, gy + 1) && wide && get(gx, gy - 1) && !isCone(gx, gy)) out.push([gx, gy]);
+          else if (wide && !(l && r)) out.push([gx, gy]);
+        }
+      }
+      for (const [gx, gy] of out) set(gx, gy, OUTLINE);
+      this._emitRuns(ctx, grid, GW, GH);
+    }
+
+    /** Rock walls of the cave in the visual sky band (height E above the world). */
+    _caveWallTexture(E) {
+      if (E <= 0 || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const key = `${CONFIG.CANVAS_WIDTH}|${E}`;
+      if (this._wallTex && this._wallTexKey === key) return this._wallTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = Math.ceil(E / SKY_PX) * SKY_PX;
+      const P = SKY_PX;
+      const W = canvas.width;
+      const GW = Math.floor(W / P);
+      const GH = canvas.height / P;
+      const grid = new Array(GW * GH).fill(null);
+      const off = canvas.height - E;                 // texture rows above the band top
+      for (let gy = 0; gy < GH; gy++) {
+        const y = gy * P + 1 - off - E;               // world y (negative inside the band)
+        const up = Math.max(0, Math.min(1, -y / E));  // 0 at the world top, 1 at the band top
+        const outerX = 290 + E * 0.35 * up;
+        const innerX = 220 + E * 0.28 * up;
+        const worldRow = Math.floor(y / P);
+        for (let gx = 0; gx < GW; gx++) {
+          const xl = gx * P + 1;
+          const x = Math.min(xl, W - xl);             // mirror: both walls
+          if (x > outerX) continue;
+          let t = x <= innerX ? 3 : 1;
+          if (((worldRow % 5) + 5) % 5 === 2 && (gx + gy) % 2 === 0) t += 1;
+          if (this._cellHash(gx >> 1, worldRow >> 1, 201) > 0.86) t = Math.max(0, t - 1);
+          else if (this._cellHash(gx, worldRow, 202) < 0.08) t = Math.min(4, t + 1);
+          grid[gy * GW + gx] = x > outerX - P * 1.5 ? CAVE_ROCK_OUTLINE : CAVE_ROCK[t];
+        }
+      }
+      this._emitRuns(ctx, grid, GW, GH);
+      this._wallTex = canvas;
+      this._wallTexKey = key;
+      return canvas;
+    }
+
+    /** Draws a colour grid as merged horizontal runs. */
+    _emitRuns(ctx, grid, GW, GH) {
+      const P = SKY_PX;
       for (let gy = 0; gy < GH; gy++) {
         let gx = 0;
         while (gx < GW) {
@@ -2672,7 +2888,13 @@
       b.ellipse(520 * k, surfaceY, 440 * k, 52);
       b.ellipse(830 * k, surfaceY, 340 * k, 68);
 
-      // Decorative limestone boulders resting on the surface.
+      // Decorative limestone / sandstone boulders resting on the surface
+      // (pixel-art cached texture; plain blocks as headless fallback).
+      const boulders = b && typeof b.blit === 'function' ? this._caveRockTexture() : null;
+      if (boulders) {
+        b.blit(boulders, 0, surfaceY - boulders.height);
+        return;
+      }
       const rocks = [
         { x: 150, w: 78, h: 32 },
         { x: 435, w: 102, h: 42 },
@@ -2686,6 +2908,12 @@
 
     /** Draws atmospheric cave ceiling arches & stalactites on upper left/right corners. */
     _drawCaveVault(b = this._p5Backend()) {
+      // Pixel-art ceiling shoulders and stalactites (cached); flat shapes as fallback.
+      const vault = b && typeof b.blit === 'function' ? this._caveVaultTexture() : null;
+      if (vault) {
+        b.blit(vault, 0, 0);
+        return;
+      }
       const W = CONFIG.CANVAS_WIDTH;
       b.noStroke();
       // Dark warm sandstone ceiling shoulders leaving central skylight wide open.

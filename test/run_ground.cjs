@@ -5,6 +5,7 @@
 //   [G4] per-frame drawing: grid, skips rocks, darker at night, zero Math.random
 //   [G5] headless fallback and weather invalidation
 //   [G6] reef boulders: pixel-art texture sitting on the sand, no seagrass through them
+//   [G7] cave: sandstone boulders, ceiling with stalactites and drops, textured sky-band walls
 'use strict';
 
 const { bootSimWorld } = require('./harness.cjs');
@@ -149,6 +150,34 @@ console.log('\n[G6] Reef boulders');
   const rooted = ctx.rects.filter(([, y, , h]) => y + h === rootY);
   check(rooted.length > 0 && !rooted.some(([x]) => rocks.some((r) => x >= r.x && x < r.x + r.w)),
     'seagrass never grows through a boulder');
+}
+
+console.log('\n[G7] Cave rocks, ceiling and walls');
+{
+  const env = makeEnv('ARID_CAVE');
+  const rocks = env._caveRockLayout();
+  const tex = env._caveRockTexture();
+  check(rocks.length === 3 && Boolean(tex) && onGrid(tex._ctx.rects), `three cave boulders on the grid (${tex && tex._ctx.rects.length} runs)`);
+  const bottomRow = tex.height - 2;
+  check(rocks.every((r) => tex._ctx.rects.some(([x, y, wd]) => y === bottomRow && x <= r.x + r.w / 2 && x + wd >= r.x + r.w / 2)),
+    'every cave boulder sits on the sand');
+  const fills = [...tex._ctx.fills];
+  check(fills.includes('rgb(240, 206, 140)') && !fills.includes('rgb(94, 186, 140)'), 'sand dust on top, no reef algae');
+  check(env._caveRockTexture() === tex && makeEnv('CORAL_REEF')._reefRockTexture() !== tex, 'reef and cave boulders are cached separately');
+
+  const vault = env._caveVaultTexture();
+  check(Boolean(vault) && onGrid(vault._ctx.rects), `ceiling painted on the grid (${vault && vault._ctx.rects.length} runs)`);
+  // Stalactites hang below the shoulder edge (92 px at the wall, 0 px at x = 290).
+  const hanging = vault._ctx.rects.filter(([x, y]) => x > 20 && x < 280 && y > (x <= 150 ? 92 - 50 * (x / 150) : 42 * (1 - (x - 150) / 140)) + 4);
+  check(hanging.length > 20, `stalactites hang from the ceiling (${hanging.length} runs below the edge)`);
+  const right = vault._ctx.rects.filter(([x]) => x > CONFIG.CANVAS_WIDTH - 290);
+  check(right.length > 50, 'the right shoulder mirrors the left one');
+  check([...vault._ctx.fills].includes('rgb(186, 230, 253)'), 'some stalactites carry a water drop');
+
+  check(env._caveWallTexture(0) === null, 'no sky band: no wall texture');
+  const walls = env._caveWallTexture(150);
+  check(Boolean(walls) && walls.height >= 150 && onGrid(walls._ctx.rects), 'sky-band rock walls painted on the grid');
+  check(env._caveWallTexture(150) === walls && env._caveWallTexture(200) !== walls, 'walls are cached per band height');
 }
 
 console.log('\n[G5] Fallback & invalidation');
