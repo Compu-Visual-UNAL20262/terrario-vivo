@@ -389,6 +389,12 @@ input[type="range"] {
   overflow-x: auto;
 }
 
+#grammar-telemetry-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .grammar-badges {
   display: flex;
   flex-wrap: wrap;

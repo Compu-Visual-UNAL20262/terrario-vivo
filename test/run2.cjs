@@ -222,6 +222,25 @@ section('R3', 'Inspector de Gramática y Telemetría');
   mark('R3', assert(specHTML.includes(String(sp.angle)), 'muestra el ángulo base θ'));
   mark('R3', assert(specHTML.includes(sp.axiom), 'muestra el axioma'));
   mark('R3', assert(/Tallo \/ Raíz/.test(specHTML), 'muestra profundidad Tallo / Raíz'));
+  mark('R3', assert(!specHTML.includes('<span>Especie</span>'), 'no duplica la fila Especie debajo del selector'));
+
+  // Telemetry panel starts collapsed behind its accessible toggle button.
+  const findInTree = (node, pred) => {
+    if (!node) return null;
+    if (pred(node)) return node;
+    for (const c of (node.children || [])) {
+      const hit = findInTree(c, pred);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const teleToggle = findInTree(uiManager.root, (n) => String(n.className || '').includes('grammar-telemetry-toggle'));
+  const telePanel = findInTree(uiManager.root, (n) => n.id === 'grammar-telemetry-panel');
+  mark('R3', assert(Boolean(teleToggle) && Boolean(telePanel) &&
+    telePanel.hidden === true &&
+    teleToggle.getAttribute('aria-expanded') === 'false' &&
+    teleToggle.getAttribute('aria-controls') === 'grammar-telemetry-panel',
+    'telemetría inicia colapsada con botón accesible'));
 
   let toastExpiry;
   const originalSetTimeout = w.setTimeout;
