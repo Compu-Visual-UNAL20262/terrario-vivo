@@ -378,7 +378,7 @@ function isMultipleOfPx(v) {
     check(ssHead.includes('@owner Nicolas'), 'SegmentStyle.js preserves @owner Nicolas');
     const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
     const scripts = [...html.matchAll(/<script\s+defer\s+src="([^"]+)"/g)].map((m) => m[1]);
-    check(scripts.length === 17 && scripts.includes('./src/lsystem/TurtleRenderer.js'), 'index.html preserves 17 deferred scripts');
+    check(scripts.length === 18 && scripts.includes('./src/lsystem/TurtleRenderer.js'), 'index.html preserves 18 deferred scripts (incl. FaunaSystem.js)');
   }
 
   console.log(`\n============================\nPASS checks: ${passed}  FAIL checks: ${failed}`);

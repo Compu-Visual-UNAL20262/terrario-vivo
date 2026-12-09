@@ -30,6 +30,74 @@
 (function (global) {
   'use strict';
 
+  // --- Pixel-art sky bodies (forest sun / moon), precomputed once --------
+  const SKY_PX = 2;                 // same virtual pixel as plants and fauna
+  const SUN_R = 12;                 // disc radius in virtual pixels (48 px wide)
+  // Lowest sun centre above the ground: far hills (92 px) + disc and rays (46 px).
+  const SUN_LOW_ABOVE_GROUND = 150;
+
+  function ringCells(r0, r1) {
+    const out = [];
+    for (let y = -r1; y <= r1; y++) {
+      for (let x = -r1; x <= r1; x++) {
+        const d = Math.sqrt(x * x + y * y);
+        if (d > r0 && d <= r1) out.push([x, y]);
+      }
+    }
+    return out;
+  }
+
+  /** Shaded disc split by tone: light from the top-left. */
+  const SUN_DISC = (() => {
+    const out = { hi: [], mid: [], shade: [], rim: [] };
+    const r = SUN_R;
+    for (let y = -r; y <= r; y++) {
+      for (let x = -r; x <= r; x++) {
+        const d2 = x * x + y * y;
+        if (d2 > r * r + r * 0.6) continue;
+        const d = Math.sqrt(d2);
+        const diag = (x + y) / (r * 1.4);
+        if (d > r - 1.2) out.rim.push([x, y]);
+        else if (diag < -0.45 && d < r * 0.8) out.hi.push([x, y]);
+        else if (diag > 0.55) out.shade.push([x, y]);
+        else out.mid.push([x, y]);
+      }
+    }
+    return out;
+  })();
+  const SUN_HALO_1 = ringCells(SUN_R + 0.3, SUN_R + 1.3);
+  const SUN_HALO_2 = ringCells(SUN_R + 1.3, SUN_R + 2.3);
+
+  /** Crescent moon (r = 11) with a soft dithered glow around the lit part only. */
+  const MOON = (() => {
+    const r = 11;
+    const lit = new Set();
+    for (let y = -r; y <= r; y++) {
+      for (let x = -r; x <= r; x++) {
+        if (x * x + y * y > r * r + r * 0.6) continue;
+        if ((x - 6) * (x - 6) + (y - 3) * (y - 3) < (r - 1) * (r - 1)) continue; // crescent cut
+        lit.add(`${x},${y}`);
+      }
+    }
+    const has = (x, y) => lit.has(`${x},${y}`);
+    const out = { lit: [], edge: [], glow: [], craters: [[-6, -3], [-5, 4], [-8, 1]] };
+    const glow = new Set();
+    for (const key of lit) {
+      const [x, y] = key.split(',').map(Number);
+      const border = !has(x + 1, y) || !has(x - 1, y) || !has(x, y + 1) || !has(x, y - 1);
+      (border && x > -r + 2 ? out.edge : out.lit).push([x, y]);
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          const gx = x + dx;
+          const gy = y + dy;
+          if (dx * dx + dy * dy <= 9 && !has(gx, gy) && (gx + gy) % 2 === 0) glow.add(`${gx},${gy}`);
+        }
+      }
+    }
+    out.glow = [...glow].map((k) => k.split(',').map(Number));
+    return out;
+  })();
+
   class EnvironmentGrid {
     constructor() {
       this.cols = CONFIG.GRID_COLS;   // 96
@@ -1244,6 +1312,7 @@
         : this._p5Backend();
       const surfaceY = this._surfaceRow() * this.cell;
       if (this.biomeId === B.FOREST) {
+        this._drawSkyBodies(overlayB);
         this._drawClouds(overlayB);
       } else if (this.biomeId === B.CORAL_REEF) {
         this._drawCurrentStreaks(surfaceY, overlayB);
@@ -1651,14 +1720,8 @@
       // Soft atmospheric sky gradient: sky blue -> pale cyan -> warm mist horizon.
       this._drawGradientBands(0, surfaceY, [147, 213, 253], [198, 236, 255], [222, 247, 232], 18, b);
 
-      // Soft sun disc tracking `-lightDirX` near the upper sky.
-      const sunX = CONFIG.CANVAS_WIDTH * 0.5 - this.lightDirX * 320;
-      const sunY = 68 - (this.skyExtra || 0) * 0.55; // rises into the sky band
-      b.noStroke();
-      b.fill(254, 249, 195, 130);
-      b.circle(sunX, sunY, 92);
-      b.fill(253, 224, 71, 150);
-      b.circle(sunX, sunY, 54);
+      // The sun, moon and stars are drawn per frame (_drawSkyBodies) so the
+      // rays can turn and the stars twinkle.
 
       this._drawForestHorizon(surfaceY, b);
       this._drawSunBeams(surfaceY, 28, b);
@@ -1767,6 +1830,168 @@
     }
 
     /** Decorative slow-drifting pixel-art clouds modulated by wind & weather. */
+    // ------------------------------------------------------------------
+    // Sky bodies (forest): pixel-art sun with rotating rays, moon and stars.
+    // Drawn per frame (rays turn, stars twinkle), behind clouds and plants.
+    // Deterministic: positions come from the sun angle, time from frameCount.
+    // ------------------------------------------------------------------
+
+    /**
+     * Pure state of the sun / moon / stars for the current light angle and
+     * incident light: the sun follows an arc (low and warm near sunrise and
+     * sunset, high and yellow at noon); at night it fades out and a crescent
+     * moon (mirrored path) and stars fade in.
+     */
+    _skyBodies() {
+      const W = CONFIG.CANVAS_WIDTH;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const theta = (this.getLightAngleDeg() * Math.PI) / 180; // 0 = East (right)
+      const top = 70 - (this.skyExtra || 0) * 0.55;            // zenith height
+      const low = surfaceY - SUN_LOW_ABOVE_GROUND;             // stays above the hills
+      const lift = Math.sin(theta);
+      const x = W * 0.5 + Math.cos(theta) * W * 0.42;
+      const y = low - lift * (low - top);
+
+      const floor = CONFIG.DIURNAL?.NIGHT_LIGHT_FLOOR ?? 0.35;
+      const night = Math.max(0, Math.min(1, (1 - this.incidentLight) / Math.max(0.01, 1 - floor)));
+      const rainy = (this.weatherProfile || 'normal') === 'rain';
+      const warm = Math.max(Math.pow(1 - lift, 1.6), night * 0.8);
+      // Solid and orange through most of the twilight, fading only at the end.
+      const sunAlpha = Math.max(0, Math.min(1, 1 - (night - 0.5) / 0.5)) * (rainy ? 0.45 : 1);
+      const nightAlpha = Math.max(0, Math.min(1, (night - 0.35) / 0.65));
+      return {
+        sun: { x, y, alpha: sunAlpha, warm },
+        moon: { x: W - x, y, alpha: nightAlpha * (rainy ? 0.5 : 1) },
+        stars: { alpha: nightAlpha * (rainy ? 0.25 : 1), bottom: surfaceY - 130 }
+      };
+    }
+
+    _drawSkyBodies(b = this._p5Backend()) {
+      const s = this._skyBodies();
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      if (s.stars.alpha > 0.02) {
+        this._drawNightSky(s.stars.alpha, b);
+        this._drawStars(s.stars, t, b);
+      }
+      if (s.moon.alpha > 0.02) this._drawPixelMoon(s.moon, b);
+      if (s.sun.alpha > 0.02) this._drawPixelSun(s.sun, t, b);
+    }
+
+    _drawPixelSun(sun, t, b = this._p5Backend()) {
+      const P = SKY_PX;
+      const k = sun.warm;
+      const lerp = (a, c) => [0, 1, 2].map((i) => Math.round(a[i] + (c[i] - a[i]) * k));
+      const pal = {
+        hi: lerp([255, 251, 230], [255, 241, 201]),
+        mid: lerp([253, 224, 71], [253, 186, 116]),
+        shade: lerp([249, 191, 59], [244, 136, 70]),
+        rim: lerp([245, 158, 11], [234, 88, 12]),
+        ray: lerp([254, 240, 138], [254, 215, 170]),
+        halo: lerp([254, 249, 195], [254, 215, 170])
+      };
+      const a = Math.round(255 * sun.alpha);
+      const gx = Math.round(sun.x / P);
+      const gy = Math.round(sun.y / P);
+      const dot = (x, y) => b.fillRect((gx + x) * P, (gy + y) * P, P, P);
+      b.noStroke();
+
+      // 12 rays alternating long / short, turning slowly, long ones breathing.
+      const rot = t * 0.12;
+      const breathe = Math.round(Math.sin(t * 1.6));
+      b.fill(pal.ray[0], pal.ray[1], pal.ray[2], a);
+      for (let i = 0; i < 12; i++) {
+        const ang = rot + (i * Math.PI * 2) / 12;
+        const len = i % 2 === 0 ? 9 + breathe : 5;
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        for (let step = 0; step < len; step++) {
+          const rr = SUN_R + 2 + step;
+          // 2-pixel-wide ray (perpendicular offset -0.6 / 0 / +0.6 rounds to 2 cells)
+          for (const w of [-0.6, 0, 0.6]) {
+            dot(Math.round(ca * rr - sa * w), Math.round(sa * rr + ca * w));
+          }
+        }
+      }
+      // Soft halo rings hugging the disc.
+      b.fill(pal.halo[0], pal.halo[1], pal.halo[2], Math.round(a * 0.6));
+      for (const [x, y] of SUN_HALO_1) dot(x, y);
+      b.fill(pal.halo[0], pal.halo[1], pal.halo[2], Math.round(a * 0.35));
+      for (const [x, y] of SUN_HALO_2) dot(x, y);
+      // Shaded disc: highlight top-left, shade bottom-right, darker rim.
+      for (const key of ['mid', 'shade', 'hi', 'rim']) {
+        const c = pal[key];
+        b.fill(c[0], c[1], c[2], a);
+        for (const [x, y] of SUN_DISC[key]) dot(x, y);
+      }
+    }
+
+    _drawPixelMoon(moon, b = this._p5Backend()) {
+      const P = SKY_PX;
+      const a = Math.round(255 * moon.alpha);
+      const gx = Math.round(moon.x / P);
+      const gy = Math.round(moon.y / P);
+      const dot = (x, y) => b.fillRect((gx + x) * P, (gy + y) * P, P, P);
+      b.noStroke();
+      b.fill(203, 213, 225, Math.round(a * 0.12));
+      for (const [x, y] of MOON.glow) dot(x, y);
+      b.fill(248, 250, 252, a);
+      for (const [x, y] of MOON.lit) dot(x, y);
+      b.fill(203, 213, 225, a);
+      for (const [x, y] of MOON.edge) dot(x, y);
+      for (const [x, y] of MOON.craters) dot(x, y);
+    }
+
+    /**
+     * Darkens the sky at night (strong at the top, light at the horizon) so the
+     * moon and stars read clearly; the static night veil alone keeps it pale.
+     */
+    _drawNightSky(alpha, b = this._p5Backend()) {
+      const top = -(this.skyExtra || 0);
+      const bottom = this._surfaceRow() * this.cell;
+      const bands = 12;
+      const h = (bottom - top) / bands;
+      b.noStroke();
+      for (let i = 0; i < bands; i++) {
+        const u = i / (bands - 1);
+        // Integer, non-overlapping band edges: overlaps would show as dark seams.
+        const y0 = Math.round(top + i * h);
+        const y1 = Math.round(top + (i + 1) * h);
+        b.fill(12, 18, 48, Math.round(alpha * (150 - 115 * u)));
+        b.fillRect(0, y0, CONFIG.CANVAS_WIDTH, y1 - y0);
+      }
+    }
+
+    /** Deterministic star field over the sky (incl. the sky band), twinkling. */
+    _drawStars(stars, t, b = this._p5Backend()) {
+      const P = SKY_PX;
+      const W = CONFIG.CANVAS_WIDTH;
+      const top = -(this.skyExtra || 0);
+      const span = Math.max(40, stars.bottom - top);
+      const count = Math.round(70 * Math.max(1, span / 380));
+      b.noStroke();
+      for (let i = 0; i < count; i++) {
+        const hx = this._cellHash(i, 91, 7);
+        const hy = this._cellHash(i, 92, 11);
+        const hp = this._cellHash(i, 93, 13);
+        const x = Math.floor((hx * W) / P) * P;
+        const y = Math.floor((top + hy * span) / P) * P;
+        const tw = 0.55 + 0.45 * Math.sin(t * (1.2 + hp * 2.2) + hp * 6.28);
+        const base = i % 9 === 0 ? 1 : (0.35 + hp * 0.5);
+        const al = Math.round(255 * stars.alpha * base * tw);
+        if (al < 6) continue;
+        b.fill(255, 250, 230, al);
+        b.fillRect(x, y, P, P);
+        if (i % 9 === 0) {          // a few bright 'plus' stars
+          b.fill(255, 250, 230, Math.round(al * 0.5));
+          b.fillRect(x - P, y, P, P);
+          b.fillRect(x + P, y, P, P);
+          b.fillRect(x, y - P, P, P);
+          b.fillRect(x, y + P, P, P);
+        }
+      }
+    }
+
     _drawClouds(b = this._p5Backend()) {
       const weather = this.weatherProfile || 'normal';
       const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
