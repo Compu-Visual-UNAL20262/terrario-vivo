@@ -341,6 +341,7 @@
       this._targetClock = 0;
       this._popClock = 0;
       this._world = null;
+      this.enabled = true;
       this._spriteCache = new Map();
       this._haloCache = new Map();
       this._palIds = new WeakMap();
@@ -354,11 +355,18 @@
       this._biome = null;
     }
 
+    setEnabled(enabled) {
+      const next = Boolean(enabled);
+      if (next === this.enabled) return;
+      this.enabled = next;
+      if (!next) this.reset();
+    }
+
     // -------------------------------------------------------------------------
     // Update
     // -------------------------------------------------------------------------
     update(dt, world) {
-      if (!world) return;
+      if (!this.enabled || !world) return;
       this._world = world;
       if (world.biomeId !== this._biome) {
         this.reset();
@@ -1228,7 +1236,7 @@
     }
 
     draw() {
-      if (!this.creatures.length) return;
+      if (!this.enabled || !this.creatures.length) return;
       const ctx = (typeof drawingContext !== 'undefined' && drawingContext &&
         typeof drawingContext.fillRect === 'function') ? drawingContext : null;
       const canBlit = Boolean(ctx && typeof ctx.drawImage === 'function' && this._canOffscreen());

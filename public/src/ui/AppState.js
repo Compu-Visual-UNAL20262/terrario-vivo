@@ -17,6 +17,8 @@
 //     solarTime            number  [0.0 .. 1.0)   default 0.25 (wraps; 0 sunrise,
 //                                  0.25 noon, 0.5 sunset, 0.75 midnight)
 //     diurnalSpeed         number  [0.25 .. 4.0]  default 1.0 (x CONFIG.DIURNAL.DAY_SECONDS)
+//     nightMode            boolean                default false (visual-only night sky)
+//     ambientFaunaEnabled  boolean                default true
 //   Subscription:
 //     subscribe(fn) -> unsubscribe()   fn(state, changedKey)
 //   Changing activeBiomeId automatically resets activeSpeciesId to the biome's
@@ -45,6 +47,8 @@
       this._diurnalEnabled = false;
       this._solarTime = 0.25;
       this._diurnalSpeed = 1.0;
+      this._nightMode = false;
+      this._ambientFaunaEnabled = true;
       // Ariadna: dedicated biological inspection and environmental lab state.
       this._selectedPlantId = null;
       this._inspectorEnabled = false;
@@ -186,6 +190,22 @@
       if (next === this._diurnalSpeed) return;
       this._diurnalSpeed = next;
       this._notify('diurnalSpeed');
+    }
+
+    get nightMode() { return this._nightMode; }
+    set nightMode(v) {
+      const next = Boolean(v);
+      if (next === this._nightMode) return;
+      this._nightMode = next;
+      this._notify('nightMode');
+    }
+
+    get ambientFaunaEnabled() { return this._ambientFaunaEnabled; }
+    set ambientFaunaEnabled(v) {
+      const next = Boolean(v);
+      if (next === this._ambientFaunaEnabled) return;
+      this._ambientFaunaEnabled = next;
+      this._notify('ambientFaunaEnabled');
     }
 
     get selectedPlantId() { return this._selectedPlantId; }

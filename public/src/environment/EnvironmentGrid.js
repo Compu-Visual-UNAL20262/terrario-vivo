@@ -236,6 +236,8 @@
       this._lightAngleDeg = 90;
       // Incident sun intensity entering through the top edge (diurnal night < 1).
       this.incidentLight = 1.0;
+      // Visual-only night override; does not affect incident light or ecology.
+      this._nightMode = false;
       // Uniform atmospheric wind (felt by AIR cells in FOREST / ARID_CAVE).
       this.windX = 0.0;
       this.windY = 0.0;
@@ -431,7 +433,7 @@
         ];
       };
 
-      const dim = 1 - this.incidentLight;
+      const dim = 1 - this._visualIncidentLight();
       if (dim > 0.01) {
         const na = Math.min(72, Math.floor(dim * 110));
         sky = blend(sky, 30, 27, 75, na);
@@ -441,12 +443,13 @@
       if (this.rows > 1 && this.cells.length > this.cols) {
         let lightSum = 0;
         let count = 0;
+        const visualLightScale = this._visualLightScale();
         const start = Math.floor(this.cols * 0.35);
         const end = Math.floor(this.cols * 0.65);
         for (let x = start; x < end; x++) {
           const c = this.cells[this.cols + x];
           if (c && !c.isObstacle) {
-            lightSum += c.light;
+            lightSum += c.light * visualLightScale;
             count++;
           }
         }
@@ -872,6 +875,25 @@
     /** @returns {number} Incident sun intensity in [0, 1]. */
     getIncidentLight() {
       return this.incidentLight;
+    }
+
+    get nightMode() { return this._nightMode; }
+    set nightMode(enabled) {
+      const next = Boolean(enabled);
+      if (next === this._nightMode) return;
+      this._nightMode = next;
+      this._dirtyTerrain = true;
+    }
+
+    _visualIncidentLight() {
+      return this.nightMode
+        ? (CONFIG.DIURNAL?.NIGHT_LIGHT_FLOOR ?? 0.35)
+        : this.incidentLight;
+    }
+
+    _visualLightScale() {
+      if (!this.nightMode || this.incidentLight <= 0) return 1;
+      return this._visualIncidentLight() / this.incidentLight;
     }
 
     /**
@@ -1536,7 +1558,10 @@
         case B.FOREST:
         default: this._drawForest(b); break;
       }
-      this._drawNightVeil(b);
+      this._drawNightVeil(
+        b,
+        this.nightMode ? (CONFIG.DIURNAL?.NIGHT_LIGHT_FLOOR ?? 0.35) : this.incidentLight
+      );
       this._drawObstacles(b);
       // Subtle atmospheric shadow veil + organic fertilizer pockets visible even
       // without enabling the Heatmap (deterministic, flicker-free, cheap).
@@ -1604,8 +1629,8 @@
      * Twilight/night tint over the backdrop, proportional to `1 - incidentLight`
      * and capped at alpha 72 so terrain stays readable. No-op at full daylight.
      */
-    _drawNightVeil(b = this._p5Backend()) {
-      const dim = 1 - this.incidentLight;
+    _drawNightVeil(b = this._p5Backend(), incidentLight = this.incidentLight) {
+      const dim = 1 - incidentLight;
       if (dim <= 0.01) return;
       b.noStroke();
       b.fill(30, 27, 75, Math.min(72, Math.floor(dim * 110)));
@@ -1625,12 +1650,13 @@
       const maxRow = Math.min(this.rows, surfRow + 2);
       const cols = this.cols;
       const cells = this.cells;
+      const visualLightScale = this._visualLightScale();
       b.noStroke();
 
       const shadeAlphaAt = (x, y, thresh) => {
         const c = cells[y * cols + x];
         if (!c || c.isObstacle) return 0;
-        const shade = thresh - c.light;
+        const shade = thresh - c.light * visualLightScale;
         return shade > 0.04 ? Math.min(48, Math.floor(shade * 72)) : 0;
       };
 
@@ -2224,7 +2250,7 @@
       const y = low - lift * (low - top);
 
       const floor = CONFIG.DIURNAL?.NIGHT_LIGHT_FLOOR ?? 0.35;
-      const night = Math.max(0, Math.min(1, (1 - this.incidentLight) / Math.max(0.01, 1 - floor)));
+      const night = Math.max(0, Math.min(1, (1 - this._visualIncidentLight()) / Math.max(0.01, 1 - floor)));
       const rainy = (this.weatherProfile || 'normal') === 'rain';
       const warm = Math.max(Math.pow(1 - lift, 1.6), night * 0.8);
       // Solid and orange through most of the twilight, fading only at the end.

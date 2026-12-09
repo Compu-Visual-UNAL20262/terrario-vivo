@@ -42,6 +42,7 @@ function setup() {
   turtleRenderer = new TurtleRenderer();
   particleSystem = new ParticleSystem();
   if (typeof FaunaSystem === 'function') faunaSystem = new FaunaSystem();
+  if (faunaSystem) faunaSystem.setEnabled(appState.ambientFaunaEnabled);
 
   simEngine = new SimulationEngine({
     envGrid,
@@ -53,6 +54,11 @@ function setup() {
 
   brushTool = new BrushTool({ envGrid, appState, simEngine, particleSystem });
   uiManager = new UIManager({ appState, simEngine, apiClient });
+  appState.subscribe((_state, key) => {
+    if (key === 'ambientFaunaEnabled' && faunaSystem) {
+      faunaSystem.setEnabled(appState.ambientFaunaEnabled);
+    }
+  });
 
   // --- 960x600 canvas mounted inside #canvas-root ---
   const cnv = createCanvas(CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT);
@@ -456,7 +462,7 @@ function _setupPixelHud() {
     // 4. Keep the play/pause icon and the page "sky" in sync with the state.
     appState.subscribe((_s, key) => {
       if (key === 'isPaused') _syncPixelPlay();
-      if (key === 'activeBiomeId') _schedulePixelSky();
+      if (key === 'activeBiomeId' || key === 'nightMode') _schedulePixelSky();
     });
     if (document.addEventListener) document.addEventListener('fullscreenchange', _syncPixelFullscreenBtn);
     _syncPixelPlay();
@@ -1704,7 +1710,7 @@ function _faunaWorld() {
     climate: appState.activeClimate || 'normal',
     windX: wind ? wind.windX || 0 : 0,
     windY: wind ? wind.windY || 0 : 0,
-    isNight: Boolean(solar && solar.isNight),
+    isNight: Boolean(appState.nightMode || (solar && solar.isNight)),
     surfaceY: envGrid._surfaceRow() * CONFIG.CELL_SIZE,
     groundAt: _faunaGroundAt,
     flowX: flow ? flow.flowX || 0 : 0,
