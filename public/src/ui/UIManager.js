@@ -1851,9 +1851,20 @@
       legend.className = 'grammar-legend';
       legend.textContent = 'F trazo · X brote · +/- giro θ · [ ] rama · & caída';
 
-      const teleTitle = document.createElement('div');
-      teleTitle.className = 'grammar-subtitle';
-      teleTitle.textContent = 'Telemetría del último tick';
+      const teleToggle = document.createElement('button');
+      teleToggle.type = 'button';
+      teleToggle.className = 'hud-btn grammar-telemetry-toggle';
+      teleToggle.textContent = 'Telemetría del último tick';
+      teleToggle.setAttribute('aria-expanded', 'false');
+      teleToggle.setAttribute('aria-controls', 'grammar-telemetry-panel');
+
+      const telePanel = document.createElement('div');
+      telePanel.id = 'grammar-telemetry-panel';
+      telePanel.hidden = true;
+      teleToggle.addEventListener('click', () => {
+        telePanel.hidden = !telePanel.hidden;
+        teleToggle.setAttribute('aria-expanded', String(!telePanel.hidden));
+      });
 
       const teleScope = document.createElement('div');
       teleScope.className = 'grammar-tele-scope';
@@ -1863,7 +1874,8 @@
       badges.className = 'grammar-badges';
       this.refs.grammarBadges = badges;
 
-      wrap.append(speciesField, specs, rulesTitle, rules, legend, teleTitle, teleScope, badges);
+      telePanel.append(teleScope, badges);
+      wrap.append(speciesField, specs, rulesTitle, rules, legend, teleToggle, telePanel);
       // Live grammar editor launcher (decoupled GrammarEditor module).
       if (this._grammarEditor) {
         wrap.append(this._grammarEditor.buildButton());
@@ -1905,7 +1917,6 @@
       if (key !== this._lastGrammarKey) {
         this._lastGrammarKey = key;
         specs.innerHTML =
-          row('Especie', this._escapeHtml(label)) +
           row('Axioma', `<code>${this._escapeHtml(sp.axiom)}</code>`) +
           row('Ángulo θ', `${sp.angle}°`) +
           row('Prof. máx. (Tallo / Raíz)', `${maxDepth} / ${sp.rootDepth ?? 0}`) +
