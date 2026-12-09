@@ -1710,7 +1710,9 @@ function _faunaWorld() {
     climate: appState.activeClimate || 'normal',
     windX: wind ? wind.windX || 0 : 0,
     windY: wind ? wind.windY || 0 : 0,
-    isNight: Boolean(appState.nightMode || (solar && solar.isNight)),
+    isNight: Boolean(appState.diurnalEnabled
+      ? solar && solar.isNight
+      : appState.nightMode),
     surfaceY: envGrid._surfaceRow() * CONFIG.CELL_SIZE,
     groundAt: _faunaGroundAt,
     flowX: flow ? flow.flowX || 0 : 0,

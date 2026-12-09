@@ -223,6 +223,16 @@ section('R3', 'Inspector de Gramática y Telemetría');
     sim.envGrid.nightMode && uiManager.refs.nightModeCheckbox.checked && !appState.diurnalEnabled,
     'Modo Noche oscurece el cielo sin activar el ciclo día / noche'
   ));
+  appState.diurnalEnabled = true;
+  mark('R3', assert(
+    appState.nightMode && !sim.envGrid.nightMode && uiManager.refs.nightModeCheckbox.checked,
+    'el ciclo controla la escena aunque Modo Noche manual siga marcado'
+  ));
+  appState.diurnalEnabled = false;
+  mark('R3', assert(
+    sim.envGrid.nightMode,
+    'Modo Noche manual vuelve a aplicarse al apagar el ciclo'
+  ));
   appState.nightMode = false;
   appState.ambientFaunaEnabled = true;
   mark('R3', assert(

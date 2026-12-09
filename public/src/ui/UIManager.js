@@ -159,7 +159,9 @@
           this._syncEnvironmentalControls();
           this._syncScannerLegend();
         }
-        if (key === 'nightMode' || key === 'ambientFaunaEnabled') this._syncAmbientControls();
+        if (key === 'nightMode' || key === 'ambientFaunaEnabled' || key === 'diurnalEnabled') {
+          this._syncAmbientControls();
+        }
         if (key === 'showHeatmap' || key === 'heatmapLayer') this._syncHeatmapControls();
         if (key === 'isPaused') this._syncPlayButtons();
         if (this.refs.sliders && this.refs.sliders[key] && typeof this.refs.sliders[key]._syncVal === 'function') {
@@ -201,7 +203,7 @@
 
       const nightToggle = makeToggle(
         'Modo Noche',
-        'Muestra un cielo nocturno sin activar el ciclo día / noche',
+        'Fija la noche cuando el ciclo está apagado; al activar el ciclo, este controla la escena',
         this.appState.nightMode,
         (enabled) => { this.appState.nightMode = enabled; }
       );
@@ -225,7 +227,7 @@
         this.refs.ambientFaunaCheckbox.checked = Boolean(this.appState.ambientFaunaEnabled);
       }
       const env = this.simEngine.envGrid;
-      if (env) env.nightMode = Boolean(this.appState.nightMode);
+      if (env) env.nightMode = Boolean(this.appState.nightMode && !this.appState.diurnalEnabled);
     }
 
     // --- DOM Builders ---
