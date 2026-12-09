@@ -5479,8 +5479,9 @@ body.pixel-hud .gallery-modal .pxl-select-trigger:focus-visible {
   box-shadow: 0 0 0 2px var(--paper-light, #f6e3bd);
 }
 
-/* ---------- Pixel HUD: Gallery modal parchment dropdown ---------- */
-body.pixel-hud .gallery-modal .pxl-select-trigger {
+/* ---------- Pixel HUD: Gallery & Grammar Editor parchment dropdowns ---------- */
+body.pixel-hud .gallery-modal .pxl-select-trigger,
+body.pixel-hud .grammar-editor-modal .pxl-select-trigger {
   background: var(--paper-light, #f6e3bd);
   color: var(--carved-ink, #2c181e);
   border: 2px solid var(--wood-dark, #693e28);
@@ -5494,29 +5495,28 @@ body.pixel-hud .gallery-modal .pxl-select-trigger {
   line-height: 1.15;
 }
 
-body.pixel-hud .gallery-modal .pxl-select-trigger:hover:not(:disabled) {
+body.pixel-hud .grammar-editor-modal .pxl-select-trigger {
+  background: #fff9ec;
+  padding: 6px 9px;
+}
+
+body.pixel-hud .gallery-modal .pxl-select-trigger:hover:not(:disabled),
+body.pixel-hud .grammar-editor-modal .pxl-select-trigger:hover:not(:disabled) {
   background: #fff3d6;
   border-color: var(--wood-ink, #2c181e);
 }
 
-body.pixel-hud .gallery-modal .pxl-select-trigger[aria-expanded="true"] {
+body.pixel-hud .gallery-modal .pxl-select-trigger[aria-expanded="true"],
+body.pixel-hud .grammar-editor-modal .pxl-select-trigger[aria-expanded="true"] {
   background: #ffd166;
   border-color: var(--wood-ink, #2c181e);
   box-shadow: 0 2px 0 var(--wood-ink, #2c181e);
 }
 
-/* ---------- Pixel HUD: Grammar editor modal dropdown ---------- */
-body.pixel-hud .grammar-editor-modal .pxl-select-trigger {
-  padding: 6px 9px;
-  font-family: var(--pixel-body);
-  font-size: 19px;
-  font-weight: 400;
-  line-height: 1.15;
-}
-
 /* ---------- Pixel HUD: Floating parchment + wood listbox menus ---------- */
 body.pixel-hud .pxl-select-menu[data-context="hud"],
-body.pixel-hud .pxl-select-menu[data-context="gallery"] {
+body.pixel-hud .pxl-select-menu[data-context="gallery"],
+body.pixel-hud .pxl-select-menu[data-context="editor"] {
   padding: 5px;
   background: var(--paper-light, #f6e3bd);
   color: #2c181e;
@@ -5533,12 +5533,14 @@ body.pixel-hud .pxl-select-menu[data-context="gallery"] {
   scrollbar-color: #693e28 #f6e3bd;
 }
 
-body.pixel-hud .pxl-select-menu[data-context="gallery"] {
+body.pixel-hud .pxl-select-menu[data-context="gallery"],
+body.pixel-hud .pxl-select-menu[data-context="editor"] {
   font-size: 19px;
 }
 
 body.pixel-hud .pxl-select-menu[data-context="hud"] .pxl-select-option,
-body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option {
+body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option,
+body.pixel-hud .pxl-select-menu[data-context="editor"] .pxl-select-option {
   padding: 5px 8px;
   border-radius: 0;
   color: #2c181e;
@@ -5547,13 +5549,16 @@ body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option {
 body.pixel-hud .pxl-select-menu[data-context="hud"] .pxl-select-option.is-highlighted:not(.is-disabled),
 body.pixel-hud .pxl-select-menu[data-context="hud"] .pxl-select-option:hover:not(.is-disabled),
 body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option.is-highlighted:not(.is-disabled),
-body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option:hover:not(.is-disabled) {
+body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option:hover:not(.is-disabled),
+body.pixel-hud .pxl-select-menu[data-context="editor"] .pxl-select-option.is-highlighted:not(.is-disabled),
+body.pixel-hud .pxl-select-menu[data-context="editor"] .pxl-select-option:hover:not(.is-disabled) {
   background: #efd2a1;
   border-color: #693e28;
 }
 
 body.pixel-hud .pxl-select-menu[data-context="hud"] .pxl-select-option[aria-selected="true"],
-body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option[aria-selected="true"] {
+body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option[aria-selected="true"],
+body.pixel-hud .pxl-select-menu[data-context="editor"] .pxl-select-option[aria-selected="true"] {
   background: #f2c55c;
   border-color: #2c181e;
 }
@@ -5561,16 +5566,11 @@ body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option[aria-
 body.pixel-hud .pxl-select-menu[data-context="hud"] .pxl-select-option[aria-selected="true"].is-highlighted,
 body.pixel-hud .pxl-select-menu[data-context="hud"] .pxl-select-option[aria-selected="true"]:hover,
 body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option[aria-selected="true"].is-highlighted,
-body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option[aria-selected="true"]:hover {
+body.pixel-hud .pxl-select-menu[data-context="gallery"] .pxl-select-option[aria-selected="true"]:hover,
+body.pixel-hud .pxl-select-menu[data-context="editor"] .pxl-select-option[aria-selected="true"].is-highlighted,
+body.pixel-hud .pxl-select-menu[data-context="editor"] .pxl-select-option[aria-selected="true"]:hover {
   background: #ffd166;
   border-color: #2c181e;
-}
-
-body.pixel-hud .pxl-select-menu[data-context="editor"] {
-  font-family: var(--pixel-body);
-  font-size: 19px;
-  font-weight: 400;
-  line-height: 1.15;
 }
 
 @media (max-width: 767.98px) {
@@ -5592,5 +5592,263 @@ body.pixel-hud .pxl-select-menu[data-context="editor"] {
   .pxl-select-menu {
     transition: none;
     animation: none;
+  }
+}
+
+/* =========================================================================
+   Pixel HUD — Full Wood & Parchment Grammar Editor Modal Redesign
+   Matches .gallery-modal and the carved-wood/parchment HUD skin.
+   ========================================================================= */
+body.pixel-hud .grammar-editor-modal {
+  background: rgba(24, 14, 18, 0.62);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+
+body.pixel-hud .grammar-editor-modal .hud-modal-panel {
+  color: var(--carved-ink);
+  background: var(--pxl-planks);
+  border: 14px solid transparent;
+  border-radius: 0;
+  border-image: url("./assets/ui/wood_panel.png") 6 / 14px stretch;
+  box-shadow: 0 10px 0 rgba(28, 16, 18, 0.55);
+  image-rendering: pixelated;
+}
+
+body.pixel-hud .grammar-edit-header {
+  padding: 10px 14px;
+  border-bottom: 3px solid var(--wood-ink);
+  background: transparent;
+}
+
+body.pixel-hud .grammar-edit-title {
+  font: 400 28px/1 var(--pixel-sign-font);
+  color: #fff3d6;
+  letter-spacing: 0.04em;
+  text-shadow:
+    -1px 0 var(--wood-ink), 1px 0 var(--wood-ink),
+    0 -1px var(--wood-ink), 0 1px var(--wood-ink),
+    2px 2px 0 var(--wood-ink);
+}
+
+body.pixel-hud .grammar-edit-biome {
+  font: 400 18px/1 var(--pixel-font);
+  background: var(--paper-light);
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: 2px 2px 0 var(--wood-ink);
+  padding: 3px 9px;
+}
+
+body.pixel-hud .grammar-edit-close {
+  width: 36px;
+  height: 36px;
+  border-radius: 0;
+  border: 2px solid var(--wood-ink);
+  background-color: #ef6b6b;
+  box-shadow: 2px 2px 0 var(--wood-ink);
+}
+
+body.pixel-hud .grammar-edit-body {
+  margin: 8px 6px 4px;
+  padding: 14px;
+  background: var(--paper, #efd2a1);
+  border: 3px solid var(--wood-ink);
+  box-shadow: inset 3px 3px 0 rgba(105, 62, 40, 0.25);
+  scrollbar-color: var(--wood-dark) var(--paper);
+}
+
+body.pixel-hud .grammar-edit-section,
+body.pixel-hud .grammar-edit-preview-card {
+  background: var(--paper-light, #f6e3bd);
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: 3px 3px 0 rgba(44, 24, 30, 0.4);
+}
+
+body.pixel-hud .grammar-edit-section-title,
+body.pixel-hud .grammar-edit-preview-head {
+  color: var(--carved-ink);
+  border-bottom: 2px dashed rgba(105, 62, 40, 0.35);
+  padding-bottom: 5px;
+}
+
+body.pixel-hud .grammar-edit-preview-meta {
+  background: #ffd166;
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  padding: 2px 7px;
+  font: 400 17px/1 var(--pixel-font);
+}
+
+body.pixel-hud .grammar-edit-preview-stage {
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: inset 2px 2px 0 rgba(44, 24, 30, 0.16);
+}
+
+body.pixel-hud .grammar-preview-empty {
+  color: var(--carved-muted);
+}
+
+body.pixel-hud .grammar-edit-field label {
+  color: var(--carved-ink);
+}
+
+body.pixel-hud .grammar-field-hint {
+  color: var(--carved-muted);
+}
+
+body.pixel-hud .grammar-edit-field input[type="text"],
+body.pixel-hud .grammar-edit-field input[type="number"],
+body.pixel-hud .grammar-edit-field select {
+  background: #fff9ec;
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 0;
+  box-shadow: 0 2px 0 var(--wood-dark);
+}
+
+body.pixel-hud .grammar-edit-field input[type="text"]:focus,
+body.pixel-hud .grammar-edit-field input[type="number"]:focus {
+  outline: none;
+  background: #fffdf7;
+  border-color: var(--wood-ink);
+  box-shadow: 0 2px 0 var(--wood-ink);
+}
+
+body.pixel-hud .grammar-symbol-chip {
+  background: var(--paper, #efd2a1);
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+  box-shadow: 2px 2px 0 var(--wood-ink);
+}
+
+body.pixel-hud .grammar-symbol-chip:hover {
+  background: #ffd166;
+}
+
+body.pixel-hud .grammar-symbol-chip:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--wood-ink);
+}
+
+body.pixel-hud .grammar-edit-legend,
+body.pixel-hud .grammar-edit-reef-note {
+  background: var(--paper, #efd2a1);
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+body.pixel-hud .grammar-color-picker {
+  background: #fff9ec;
+  color: var(--carved-ink);
+  border: 2px solid var(--wood-dark);
+  border-radius: 0;
+  box-shadow: 0 2px 0 var(--wood-dark);
+}
+
+body.pixel-hud .grammar-color-picker input[type="color"] {
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+}
+
+body.pixel-hud .grammar-color-hex {
+  color: var(--carved-ink);
+}
+
+body.pixel-hud .grammar-edit-feedback {
+  margin: 4px 6px 0;
+  padding: 6px 12px;
+  border: 2px solid var(--wood-ink);
+  border-radius: 0;
+}
+
+body.pixel-hud .grammar-edit-feedback.ok {
+  background: #d8f3c3;
+  color: #183615;
+}
+
+body.pixel-hud .grammar-edit-feedback.error {
+  background: #fecdd3;
+  color: #450a0a;
+}
+
+body.pixel-hud .grammar-edit-actions {
+  margin: 6px 6px 2px;
+  padding: 10px 4px 4px;
+  background: transparent;
+  border-top: 3px solid var(--wood-ink);
+}
+
+body.pixel-hud .grammar-edit-actions .hud-btn {
+  min-height: 40px;
+  padding: 0 10px;
+  color: var(--paper-ink);
+  background: none;
+  border-style: solid;
+  border-width: 12px 10px;
+  border-radius: 0;
+  border-image: url("./assets/ui/button_wide_normal.png") 9 8 9 9 fill / 12px 10px stretch;
+  box-shadow: none;
+  image-rendering: pixelated;
+  font: 400 20px/1 var(--pixel-body);
+}
+
+body.pixel-hud .grammar-edit-actions .hud-btn:hover:not(:disabled) {
+  border-image-source: url("./assets/ui/button_wide_hover.png");
+}
+
+body.pixel-hud .grammar-edit-actions .hud-btn:active:not(:disabled) {
+  border-image-source: url("./assets/ui/button_wide_pressed.png");
+  color: #fff3d6;
+  text-shadow: 1px 1px 0 var(--wood-ink);
+  transform: none;
+}
+
+body.pixel-hud .grammar-edit-actions .hud-btn:disabled {
+  border-image-source: url("./assets/ui/button_wide_disabled.png");
+  color: #5b5550;
+  opacity: 1;
+}
+
+body.pixel-hud .grammar-edit-actions .hud-btn.positive {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+body.pixel-hud .grammar-edit-actions .hud-btn.positive::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect x='2' y='4' width='5' height='4' fill='%232c181e'/%3E%3Crect x='9' y='2' width='5' height='4' fill='%232c181e'/%3E%3Crect x='7' y='5' width='2' height='9' fill='%232c181e'/%3E%3Crect x='3' y='5' width='3' height='2' fill='%236cc95a'/%3E%3Crect x='10' y='3' width='3' height='2' fill='%236cc95a'/%3E%3Crect x='4' y='13' width='8' height='2' fill='%23693e28'/%3E%3C/svg%3E");
+  background-position: center;
+  background-size: contain;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+}
+
+body.pixel-hud .grammar-edit-actions .hud-btn.positive:disabled::before {
+  filter: grayscale(0.85) opacity(0.65);
+}
+
+@media (max-width: 767.98px) {
+  body.pixel-hud .grammar-editor-modal .hud-modal-panel {
+    border-width: 10px;
+    border-image-width: 10px;
+    border-radius: 0;
+  }
+
+  body.pixel-hud .grammar-edit-title {
+    font-size: 22px;
   }
 }

@@ -398,7 +398,8 @@
       const applyBtn = document.createElement('button');
       applyBtn.className = 'hud-btn positive';
       applyBtn.type = 'button';
-      applyBtn.textContent = 'Aplicar como especie';
+      applyBtn.textContent = 'Crear especie';
+      applyBtn.title = 'Guarda esta gramática como nueva especie y equipa la herramienta Semilla';
       applyBtn.addEventListener('click', () => this.applyAsSpecies());
       this.refs.applyBtn = applyBtn;
 
