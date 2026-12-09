@@ -142,14 +142,23 @@ function buildInstruction({ prompt, biomeId }) {
 async function callGemini({ prompt, biomeId }) {
   const apiKey = process.env.GEMINI_API_KEY;
   // Ordered fallback chain: fast models first, resilient models last.
-  const models = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.0-flash'];
+  // Disable thinking on 2.5+ models so short JSON generation doesn't burn the serverless timeout.
+  const models = [
+    { id: 'gemini-flash-latest', disableThinking: true },
+    { id: 'gemini-flash-lite-latest', disableThinking: true },
+    { id: 'gemini-2.0-flash', disableThinking: false }
+  ];
   // HTTP statuses that justify trying the next model in the chain.
   const RETRYABLE = new Set([404, 429, 503]);
 
   let lastErr = null;
-  for (const model of models) {
+  for (const { id: model, disableThinking } of models) {
     const url =
       'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
+    const generationConfig = { responseMimeType: 'application/json', temperature: 0.7 };
+    if (disableThinking) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
     try {
       const resp = await fetchWithTimeout(url, {
         method: 'POST',
@@ -159,7 +168,7 @@ async function callGemini({ prompt, biomeId }) {
         },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: buildInstruction({ prompt, biomeId }) }] }],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
+          generationConfig
         })
       });
       if (!resp.ok) {
@@ -209,8 +218,8 @@ async function callOpenAI({ prompt, biomeId }) {
   return parseJsonLoose(text);
 }
 
-/** Fetch wrapper with 15s timeout via AbortController. */
-async function fetchWithTimeout(url, opts, timeout = 15_000) {
+/** Fetch wrapper with 8s timeout via AbortController so fallbacks fit within Vercel maxDuration. */
+async function fetchWithTimeout(url, opts, timeout = 8_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
