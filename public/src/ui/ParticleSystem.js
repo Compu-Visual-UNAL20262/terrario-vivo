@@ -14,11 +14,41 @@
 
   const B = () => CONFIG.BIOMES;
   const T = () => CONFIG.TOOLS;
+  const PX = 2;
+
+  const BUTTERFLY_PALETTES = [
+    { O: '#1c1917', W: '#fb923c', S: '#fef08a', B: '#451a03' }, // monarch amber
+    { O: '#1e1b4b', W: '#38bdf8', S: '#f0f9ff', B: '#0f172a' }, // morpho blue
+    { O: '#422006', W: '#facc15', S: '#fef9c3', B: '#713f12' }, // meadow sulphur
+    { O: '#3b0764', W: '#f472b6', S: '#fdf2f8', B: '#500724' }  // blossom pink
+  ];
+
+  // 2-frame PX=2 pixel butterfly sprites with dark outline (open 7x5, upstroke 5x5)
+  const BUTTERFLY_FRAMES = [
+    [
+      '.OO.OO.',
+      'OWW.WWO',
+      'OWSBSWO',
+      '.OWBWO.',
+      '..O.O..'
+    ],
+    [
+      '..O..',
+      '.OWO.',
+      '.WSO.',
+      '.OBO.',
+      '..O..'
+    ]
+  ];
 
   class ParticleSystem {
     constructor() {
       /** @type {Array<object>} */
       this.particles = [];
+      /** @type {Array<object>} Ambient pixel-art butterflies (outside MAX_PARTICLES) */
+      this.butterflies = [];
+      this._lastBiome = null;
+      this._plantTargets = [];
       this.max = CONFIG.MAX_PARTICLES; // 300
     }
 
@@ -116,6 +146,16 @@
 
     /** Emits Ariadna's pruning feedback: short falling leaves or sparks. */
     emitPruneEffect(x, y, result) {
+      for (const b of this.butterflies) {
+        if (Math.hypot(b.x - x, b.y - y) < 95) {
+          b.perchTimer = 0;
+          b.vy = -38;
+          b.vx = (b.x >= x ? 1 : -1) * 45;
+          b.tx = Math.max(60, Math.min(CONFIG.CANVAS_WIDTH - 60, b.x + (b.x >= x ? 120 : -120)));
+          b.ty = Math.max(80, b.y - 70);
+          b.hasPerch = false;
+        }
+      }
       const cutSegments = Math.max(1, Number(result?.cutSegments || 1));
       const n = Math.min(18, 5 + cutSegments * 2);
       for (let i = 0; i < n; i++) {
@@ -218,7 +258,8 @@
     }
 
     /** Emits slow biome-specific ambient particles (and climate particles when active). */
-    emitAmbient(biomeId, climate = 'normal', windX = 0, windY = 0) {
+    emitAmbient(biomeId, climate = 'normal', windX = 0, windY = 0, plants = null) {
+      this._updateButterfliesPool(biomeId, climate, windX, windY, plants);
       if (this._budget() <= 0) return;
       const Bi = B();
       const W = CONFIG.CANVAS_WIDTH;
@@ -278,7 +319,87 @@
       }
     }
 
+    _updateButterfliesPool(biomeId, climate, windX, windY, plants) {
+      const Bi = B();
+      this._lastBiome = biomeId;
+      if (biomeId !== Bi.FOREST) {
+        this.butterflies.length = 0;
+        this._plantTargets.length = 0;
+        return;
+      }
+
+      // Collect fresh leaf/flower tips for butterflies to visit and perch on
+      if (Array.isArray(plants)) {
+        const targets = [];
+        for (const p of plants) {
+          if (!p || !p.alive || !Array.isArray(p.segments)) continue;
+          for (const s of p.segments) {
+            if (!s.isRoot && !s.leafDetached && s.isTerminal && s.y2 < CONFIG.CANVAS_HEIGHT - 135) {
+              targets.push({ x: s.x2, y: s.y2 });
+            }
+          }
+        }
+        this._plantTargets = targets;
+      }
+
+      const windMag = Math.hypot(windX || 0, windY || 0);
+      const calm = climate !== 'rain' && windMag < 0.55;
+      if (!calm) {
+        for (const b of this.butterflies) {
+          b.flee = true;
+          b.perchTimer = 0;
+        }
+        return;
+      }
+
+      const maxButterflies = this._plantTargets.length > 0 ? 6 : 2;
+      const needed = this.butterflies.length < 3 ? Math.min(3, maxButterflies) - this.butterflies.length : 0;
+      const spawnCount = needed > 0 ? needed : (this.butterflies.length < maxButterflies && Math.random() < 0.55 ? 1 : 0);
+      for (let s = 0; s < spawnCount; s++) {
+        const W = CONFIG.CANVAS_WIDTH;
+        const fromLeft = Math.random() < 0.5;
+        const target = this._pickButterflyTarget();
+        const inside = this.butterflies.length < 3;
+        const startX = inside
+          ? (140 + Math.random() * (W - 280))
+          : (fromLeft ? -10 : W + 10);
+        const startY = inside
+          ? (220 + Math.random() * 170)
+          : (180 + Math.random() * 220);
+        this.butterflies.push({
+          x: startX,
+          y: startY,
+          vx: 0,
+          vy: 0,
+          tx: target.x,
+          ty: target.y,
+          hasPerch: target.perch,
+          perchTimer: 0,
+          phase: Math.random() * Math.PI * 2,
+          flapTimer: Math.random() * 0.12,
+          frame: 0,
+          pal: BUTTERFLY_PALETTES[Math.floor(Math.random() * BUTTERFLY_PALETTES.length)],
+          flee: false
+        });
+      }
+    }
+
+    _pickButterflyTarget() {
+      const W = CONFIG.CANVAS_WIDTH;
+      const H = CONFIG.CANVAS_HEIGHT;
+      if (this._plantTargets.length > 0 && Math.random() < 0.72) {
+        const pt = this._plantTargets[Math.floor(Math.random() * this._plantTargets.length)];
+        return { x: pt.x + (Math.random() - 0.5) * 6, y: pt.y - 4, perch: true };
+      }
+      return {
+        x: 90 + Math.random() * (W - 180),
+        y: 150 + Math.random() * (H - 310),
+        perch: false
+      };
+    }
+
     update(dt) {
+      this._updateButterflies(dt);
       const g = CONFIG.GRAVITY_Y * 40;
       for (const p of this.particles) {
         // Lateral sinusoidal drift for pollen motes and rising bubbles.
@@ -303,6 +424,70 @@
         }
       }
       this.particles.length = w;
+    }
+
+    _updateButterflies(dt) {
+      if (!this.butterflies.length) return;
+      const W = CONFIG.CANVAS_WIDTH;
+      let keep = 0;
+      for (let i = 0; i < this.butterflies.length; i++) {
+        const b = this.butterflies[i];
+        b.phase += dt * 4.2;
+
+        if (b.flee) {
+          b.x += (b.x < W * 0.5 ? -85 : 85) * dt;
+          b.y -= 28 * dt;
+          b.flapTimer += dt;
+          if (b.flapTimer >= 0.09) { b.flapTimer = 0; b.frame ^= 1; }
+          if (b.x > -30 && b.x < W + 30 && b.y > -30) this.butterflies[keep++] = b;
+          continue;
+        }
+
+        if (b.perchTimer > 0) {
+          b.perchTimer -= dt;
+          b.flapTimer += dt;
+          if (b.flapTimer >= 0.55) { b.flapTimer = 0; b.frame ^= 1; }
+          if (b.perchTimer <= 0) {
+            const next = this._pickButterflyTarget();
+            b.tx = next.x;
+            b.ty = next.y;
+            b.hasPerch = next.perch;
+          }
+          this.butterflies[keep++] = b;
+          continue;
+        }
+
+        const dx = b.tx - b.x;
+        const dy = b.ty - b.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 8) {
+          if (b.hasPerch) {
+            b.perchTimer = 1.6 + Math.random() * 2.6;
+            b.frame = 0;
+            b.flapTimer = 0;
+          } else {
+            const next = this._pickButterflyTarget();
+            b.tx = next.x;
+            b.ty = next.y;
+            b.hasPerch = next.perch;
+          }
+        } else {
+          const speed = 34;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const bob = Math.sin(b.phase * 1.4) * 14;
+          b.x += (nx * speed + Math.cos(b.phase * 0.7) * 6) * dt;
+          b.y += (ny * speed + bob) * dt;
+        }
+
+        b.flapTimer += dt;
+        if (b.flapTimer >= 0.11) {
+          b.flapTimer = 0;
+          b.frame ^= 1;
+        }
+        this.butterflies[keep++] = b;
+      }
+      this.butterflies.length = keep;
     }
 
     draw() {
@@ -340,10 +525,49 @@
           rect(Math.round(p.x), Math.round(p.y), s, s);
         }
       }
+      this._drawButterflies();
+    }
+
+    _drawButterflies() {
+      if (!this.butterflies.length) return;
+      const dCtx = (typeof drawingContext !== 'undefined' &&
+        drawingContext &&
+        typeof drawingContext.fillRect === 'function')
+        ? drawingContext
+        : null;
+      if (!dCtx) noStroke();
+      let lastCol = null;
+
+      for (let i = 0; i < this.butterflies.length; i++) {
+        const b = this.butterflies[i];
+        const rows = BUTTERFLY_FRAMES[b.frame];
+        const w = rows[0].length;
+        const h = rows.length;
+        const ox = Math.round(b.x / PX) - (w >> 1);
+        const oy = Math.round(b.y / PX) - (h >> 1);
+        const pal = b.pal;
+
+        for (let ry = 0; ry < h; ry++) {
+          const row = rows[ry];
+          for (let rx = 0; rx < w; rx++) {
+            const ch = row[rx];
+            if (ch === '.') continue;
+            const col = pal[ch];
+            if (lastCol !== col) {
+              lastCol = col;
+              if (dCtx) dCtx.fillStyle = col; else fill(col);
+            }
+            if (dCtx) dCtx.fillRect((ox + rx) * PX, (oy + ry) * PX, PX, PX);
+            else rect((ox + rx) * PX, (oy + ry) * PX, PX, PX);
+          }
+        }
+      }
     }
 
     reset() {
       this.particles.length = 0;
+      this.butterflies.length = 0;
+      this._plantTargets.length = 0;
     }
   }
 

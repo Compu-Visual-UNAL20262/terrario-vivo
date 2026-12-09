@@ -259,7 +259,7 @@
         const weatherTick = climate !== 'normal' && (this.metrics.tickCount % 2 === 0);
         if (weatherTick || this.metrics.tickCount % 4 === 0) {
           const w = envGrid.getWindVector ? envGrid.getWindVector() : { windX: 0, windY: 0 };
-          particleSystem.emitAmbient(appState.activeBiomeId, climate, w.windX, w.windY);
+          particleSystem.emitAmbient(appState.activeBiomeId, climate, w.windX, w.windY, this.plants);
         }
       }
 
