@@ -24,11 +24,11 @@
 
   // [key, min, max, isInt, default]
   const NUM_FIELDS = [
-    ['maxDepth', 2, 7, true, 5],
+    ['maxDepth', 2, 8, true, 5],
     ['rootDepth', 0, 4, true, 2],
     ['angle', 8, 55, false, 22],
-    ['segmentLength', 5, 20, false, 12],
-    ['branchProb', 0.15, 0.65, false, 0.5],
+    ['segmentLength', 5, 34, false, 14],
+    ['branchProb', 0.15, 0.85, false, 0.55],
     ['minLight', 0.05, 0.55, false, 0.2],
     ['energyCost', 0.01, 0.05, false, 0.02],
     ['rootCost', 0.0, 0.04, false, 0.02],
@@ -119,7 +119,7 @@
   function sanitize(input, biomeId) {
     const src = input && typeof input === 'object' ? input : {};
 
-    const maxDepth = Math.round(clampNum(src.maxDepth, 2, 7, 5));
+    const maxDepth = Math.round(clampNum(src.maxDepth, 2, 8, 5));
     let rootDepth = Math.round(clampNum(src.rootDepth, 0, 4, 2));
     if (biomeId === 'CORAL_REEF') rootDepth = 0;
 

@@ -111,22 +111,33 @@ export default async function handler(req, res) {
 // ------------------------------------------------------------------
 
 const BIOME_HINTS = {
-  FOREST: 'bosque templado terrestre; crece hacia la luz; tiene raíces (rootDepth 1..4); terminal "leaf".',
-  CORAL_REEF: 'arrecife marino; sin raíces (rootDepth=0); alineado a la corriente; terminal "polyp".',
-  ARID_CAVE: 'cueva árida; planta suculenta con raíces profundas; terminal "flower".'
+  FOREST: 'bosque templado terrestre (suelo y aire ~440 px); raíces (rootDepth 1..4); terminal "leaf".',
+  CORAL_REEF: 'arrecife marino (~460 px columna de agua); sin raíces (rootDepth=0); alineado a la corriente; terminal "polyp".',
+  ARID_CAVE: 'cueva árida (~460 px altura); suculenta/cactus con raíces profundas (rootDepth 0..4); terminal "flower" o "polyp".'
 };
 
-/** Shared instruction prompt describing the expected JSON species schema. */
+/** Shared instruction prompt describing the expected JSON species schema and size tiers. */
 function buildInstruction({ prompt, biomeId }) {
   return [
-    'Eres un diseñador de L-Systems paramétricos para un simulador 2D.',
-    `Diseña UNA especie para el bioma ${biomeId} (${BIOME_HINTS[biomeId] || ''}).`,
+    'Eres un diseñador de L-Systems paramétricos para un simulador 2D (lienzo 1440x600 px).',
+    `Diseña UNA especie para el bioma ${biomeId}: ${BIOME_HINTS[biomeId] || ''}`,
     'Descripción del usuario: ' + JSON.stringify(prompt),
+    'Semántica del motor L-System:',
+    '- Cada "F" dibujado avanza segmentLength px y suma 1 a profundidad hasta maxDepth; "+"/"-" giran angle grados; "[...]" crea rama; "&" inclina hacia abajo (llorón/helecho/rastrero).',
+    '- Para ÁRBOLES (con tronco y copa): usa axiom "X", rules.F="FF" (activa elongación basal 1.42x) y rules.X terminando en "FX" (ej. "F[+X][-X]FX", "F[+&&X][-&&X]FX", "F[+X]F[-X]FX"). No pongas más de 1-2 "F" seguidos antes de "X" o agotará maxDepth pronto. maxDepth>=7 activa tronco leñoso grueso (12 px); maxDepth<=6 produce tallos delgados de arbusto/helecho.',
+    '- Para arbustos bajos/helechos/líquenes: puedes usar axiom "F" o "[+F][-F]F" y rules.F (ej. "F[+&F][-&F]F").',
+    'EL TAMAÑO DEBE CORRESPONDER AL TIPO DE PLANTA O ÁRBOL PEDIDO:',
+    '1) Árbol gigante/dosel alto (secoya, ceiba, roble grande, sauce grande, palma alta): maxDepth 8, segmentLength 27..34, branchProb 0.68..0.80, rootDepth 3..4, energyCost 0.015..0.024.',
+    '2) Árbol mediano/estándar (abedul, frutal, pino mediano, arce, ciprés): maxDepth 7, segmentLength 19..26, branchProb 0.58..0.72, rootDepth 3..4, energyCost 0.015..0.024.',
+    '3) Arbusto/helecho grande/matorral: maxDepth 4..6, segmentLength 12..18, branchProb 0.50..0.75, rootDepth 2..3.',
+    '4) Hierba baja/musgo/liquen/bonsái enano: maxDepth 2..4, segmentLength 6..11, branchProb 0.35..0.65, rootDepth 0..2.',
+    'En CORAL_REEF: coral grande/látigo alto/abanico grande -> maxDepth 7..8, segmentLength 21..28, branchProb 0.70..0.85; coral compacto -> maxDepth 4..6, segmentLength 11..18.',
+    'En ARID_CAVE: cactus columnar/árbol desértico alto -> maxDepth 7..8, segmentLength 20..27, rootDepth 4; arbusto árido -> maxDepth 5..6, segmentLength 13..18; liquen/suculenta rastrera -> maxDepth 3..4, segmentLength 8..13.',
     'Responde SOLO un objeto JSON con EXACTAMENTE estas claves:',
     'label (string), axiom (string, solo F X + - [ ] &), rules (objeto con claves F y/o X,',
-    'cada producción solo F X + - [ ] & y máx 28 chars), maxDepth (entero 2..7),',
+    'cada producción solo F X + - [ ] & y máx 28 chars), maxDepth (entero 2..8),',
     'branchDepth (= maxDepth), rootDepth (entero 0..4), angle (8..55),',
-    'segmentLength (5..20), branchProb (0.15..0.65), minLight (0.05..0.55),',
+    'segmentLength (5..34), branchProb (0.15..0.85), minLight (0.05..0.55),',
     'energyCost (0.01..0.05), rootCost (0.0..0.04), growthIntervalTicks (entero 1..3),',
     'segmentOpacity (0.08..0.55), flowAlignment ("none"|"perpendicular"|"oblique"),',
     'terminal ("leaf"|"polyp"|"flower"), colorStem, colorLeaf, colorRoot, colorTerminal',
@@ -141,9 +152,8 @@ function buildInstruction({ prompt, biomeId }) {
  * rethrow, letting the caller fall back to OpenAI or return 502. */
 async function callGemini({ prompt, biomeId }) {
   const apiKey = process.env.GEMINI_API_KEY;
-  // Ordered fallback chain: fast Flash-Lite first (minimal thinking by default),
-  // then standard Flash, then 2.0-flash.
-  const models = ['gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-2.0-flash'];
+  // Ordered fallback chain: fast models first, resilient models last.
+  const models = ['gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-2.0-flash'];
   // HTTP statuses that justify trying the next model in the chain.
   const RETRYABLE = new Set([400, 404, 429, 503]);
 
@@ -164,7 +174,7 @@ async function callGemini({ prompt, biomeId }) {
         })
       });
       if (!resp.ok) {
-        const errBody = await resp.text().catch(() => '');
+        const errBody = typeof resp.text === 'function' ? await resp.text().catch(() => '') : '';
         const err = new Error(`Gemini ${model} HTTP ${resp.status}: ${errBody.slice(0, 200)}`);
         err.status = resp.status;
         // Retryable status (unavailable / overloaded / model not found / unsupported param): try next model.

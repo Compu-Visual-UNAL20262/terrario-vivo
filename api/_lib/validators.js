@@ -111,12 +111,12 @@ export const SpeciesPresetSchema = z
       .refine((r) => Object.keys(r).every((k) => AI_RULE_KEYS.has(k)), {
         message: 'Claves de regla inválidas (solo F, X)'
       }),
-    maxDepth: z.number().int().min(2).max(7),
-    branchDepth: z.number().int().min(2).max(7),
+    maxDepth: z.number().int().min(2).max(8),
+    branchDepth: z.number().int().min(2).max(8),
     rootDepth: z.number().int().min(0).max(4),
     angle: z.number().min(8).max(55),
-    segmentLength: z.number().min(5).max(20),
-    branchProb: z.number().min(0.15).max(0.65),
+    segmentLength: z.number().min(5).max(34),
+    branchProb: z.number().min(0.15).max(0.85),
     minLight: z.number().min(0.05).max(0.55),
     energyCost: z.number().min(0.01).max(0.05),
     rootCost: z.number().min(0.0).max(0.04),
@@ -183,7 +183,7 @@ const ONE_OF = (v, allowed, def) => (allowed.includes(v) ? v : def);
  */
 export function sanitizeSpeciesPreset(raw, biomeId) {
   const src = raw && typeof raw === 'object' ? raw : {};
-  const maxDepth = clampInt(src.maxDepth, 2, 7, 4);
+  const maxDepth = clampInt(src.maxDepth, 2, 8, 5);
 
   // rootDepth: force 0 in CORAL_REEF (corals do not grow underground roots).
   let rootDepth = clampInt(src.rootDepth, 0, 4, 2);
@@ -215,8 +215,8 @@ export function sanitizeSpeciesPreset(raw, biomeId) {
     branchDepth: maxDepth, // synchronized with maxDepth
     rootDepth,
     angle: clampNum(src.angle, 8, 55, 22),
-    segmentLength: clampNum(src.segmentLength, 5, 20, 8),
-    branchProb: clampNum(src.branchProb, 0.15, 0.65, 0.5),
+    segmentLength: clampNum(src.segmentLength, 5, 34, 14),
+    branchProb: clampNum(src.branchProb, 0.15, 0.85, 0.55),
     minLight: clampNum(src.minLight, 0.05, 0.55, 0.2),
     energyCost: clampNum(src.energyCost, 0.01, 0.05, 0.02),
     rootCost: clampNum(src.rootCost, 0.0, 0.04, 0.02),

@@ -15,10 +15,10 @@
 
   const NUM_CONTROLS = [
     ['angle', 'Ángulo θ (°)', 8, 55, 1],
-    ['segmentLength', 'Longitud de paso', 5, 20, 0.5],
-    ['maxDepth', 'Profundidad máx.', 2, 7, 1],
+    ['segmentLength', 'Longitud de paso', 5, 34, 0.5],
+    ['maxDepth', 'Profundidad máx.', 2, 8, 1],
     ['rootDepth', 'Profundidad de raíz', 0, 4, 1],
-    ['branchProb', 'Prob. de rama', 0.15, 0.65, 0.01],
+    ['branchProb', 'Prob. de rama', 0.15, 0.85, 0.01],
     ['growthIntervalTicks', 'Cadencia (ticks)', 1, 3, 1],
     ['minLight', 'Luz mínima', 0.05, 0.55, 0.01],
     ['segmentOpacity', 'Opacidad (sombra)', 0.08, 0.55, 0.01]

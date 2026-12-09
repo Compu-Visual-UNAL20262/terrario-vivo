@@ -140,7 +140,10 @@ export function buildLocalMockSpecies({ prompt, biomeId }) {
   const p = String(prompt || '').toLowerCase();
   const isWeeping = /llor[oó]n|ca[ií]d|colgant|l[aá]tigo|weep/.test(p);
   const isDense = /denso|frond|abanic|arbust|bush/.test(p);
-  const isTall = /alto|gigant|column|pino|secoya/.test(p);
+  const isGiant = /gigant|secoya|ceiba|dosel|inmens|colosal/.test(p);
+  const isTree = /árbol|arbol|roble|pino|sauce|abedul|arce|cipr[eé]s|palma/.test(p);
+  const isSmall = /enano|pequeñ|miniatura|bons[aá]i|hierba|musgo|liquen|rastrer/.test(p);
+  const isTall = isGiant || /alto|column|pino|secoya/.test(p);
   const isGolden = /dorad|oro|amarill|sol/.test(p);
   const isBlue = /azul|turquesa|celest|mar/.test(p);
 
@@ -148,16 +151,18 @@ export function buildLocalMockSpecies({ prompt, biomeId }) {
   const label = labelBase.charAt(0).toUpperCase() + labelBase.slice(1);
 
   if (biomeId === 'CORAL_REEF') {
+    const depth = isTall ? 8 : (isSmall ? 4 : 6);
+    const segLen = isTall ? 25 : (isSmall ? 10 : 18);
     return {
       label: `${label} (Mock)`,
       axiom: isDense ? 'F' : 'X',
       rules: isDense ? { F: 'F[+F][-F]' } : { X: 'F[+X]F[-X]+X', F: 'FF' },
-      maxDepth: 6,
-      branchDepth: 6,
+      maxDepth: depth,
+      branchDepth: depth,
       rootDepth: 0,
       angle: isDense ? 30 : 24,
-      segmentLength: 14,
-      branchProb: 0.62,
+      segmentLength: segLen,
+      branchProb: isDense ? 0.78 : 0.70,
       minLight: 0.12,
       energyCost: 0.015,
       rootCost: 0,
@@ -173,18 +178,20 @@ export function buildLocalMockSpecies({ prompt, biomeId }) {
   }
 
   if (biomeId === 'ARID_CAVE') {
+    const depth = isTall ? 7 : (isSmall ? 4 : 5);
+    const segLen = isTall ? 22 : (isSmall ? 10 : 15);
     return {
       label: `${label} (Mock)`,
       axiom: 'X',
       rules: isTall
         ? { X: 'FF[+F][-F]FX', F: 'FF' }
         : { X: 'F[+X][-&X]F', F: 'FF' },
-      maxDepth: isTall ? 6 : 5,
-      branchDepth: isTall ? 6 : 5,
-      rootDepth: 4,
+      maxDepth: depth,
+      branchDepth: depth,
+      rootDepth: isSmall ? 1 : 4,
       angle: isTall ? 18 : 34,
-      segmentLength: 14,
-      branchProb: 0.55,
+      segmentLength: segLen,
+      branchProb: 0.62,
       minLight: 0.12,
       energyCost: 0.018,
       rootCost: 0.02,
@@ -199,18 +206,20 @@ export function buildLocalMockSpecies({ prompt, biomeId }) {
     };
   }
 
+  const forestDepth = isSmall ? 4 : (isGiant || isTree ? 8 : (isDense ? 5 : 7));
+  const forestLen = isSmall ? 10 : (isGiant ? 31 : (isTree ? 26 : (isDense ? 14 : 22)));
   return {
     label: `${label} (Mock)`,
     axiom: 'X',
     rules: isWeeping
       ? { X: 'F[+&&X][-&&X]FX', F: 'FF' }
       : { X: 'F[+X][-X]FX', F: 'FF' },
-    maxDepth: isTall ? 7 : 6,
-    branchDepth: isTall ? 7 : 6,
-    rootDepth: 3,
+    maxDepth: forestDepth,
+    branchDepth: forestDepth,
+    rootDepth: isSmall ? 2 : 3,
     angle: isWeeping ? 34 : 28,
-    segmentLength: 14,
-    branchProb: isDense ? 0.65 : 0.58,
+    segmentLength: forestLen,
+    branchProb: isDense || isTree ? 0.72 : 0.60,
     minLight: 0.16,
     energyCost: 0.02,
     rootCost: 0.018,

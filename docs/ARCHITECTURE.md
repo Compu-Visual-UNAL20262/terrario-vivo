@@ -265,7 +265,7 @@ Terrario Vivo separates simulation and geometry export from the browser UI so ex
 
 ### 5.3 Live Grammar Editor & Validator (`GrammarValidator.js`, `GrammarEditor.js`)
 
-- [`GrammarValidator.js`](../public/src/lsystem/GrammarValidator.js) mirrors [`api/_lib/validators.js`](../api/_lib/validators.js) in pure zero-dependency JS (`validateGrammar`, `sanitize`, `bracketsBalanced`, `LIMITS`) for instant browser/Node checking of alphabet `{F, X, +, -, [, ], &}`, balanced brackets, rule caps (`AXIOM_MAX = 16`, `RULE_MAX = 28`), and numeric bounds (`segmentLength: 5..20`).
+- [`GrammarValidator.js`](../public/src/lsystem/GrammarValidator.js) mirrors [`api/_lib/validators.js`](../api/_lib/validators.js) in pure zero-dependency JS (`validateGrammar`, `sanitize`, `bracketsBalanced`, `LIMITS`) for instant browser/Node checking of alphabet `{F, X, +, -, [, ], &}`, balanced brackets, rule caps (`AXIOM_MAX = 16`, `RULE_MAX = 28`), and numeric bounds (`segmentLength: 5..34`, `maxDepth: 2..8`, `branchProb: 0.15..0.85`).
 - [`GrammarEditor.js`](../public/src/ui/GrammarEditor.js) renders the modal editor cleanly decoupled from `UIManager.js`, running a scratch `40`-tick `EnvironmentGrid + LSystemEngine + SvgExport` inline vector preview and exporting tightly cropped SVG or species JSON directly.
 
 ### 5.4 CLI (`cli/terrario.mjs`)
@@ -345,11 +345,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_shared_scenes_hash ON shared_scenes (scene
 | `label` | Trimmed string `1..60` chars | `'Especie IA'` | Sliced cleanly to 60 chars. |
 | `axiom` | `1..16` chars in `/^[FX+\-\[\]&]*$/` | `'X'` or `'F'` | Invalid symbols stripped pre-validation. |
 | `rules` | `1..2` keys in `{ F, X }`; body `<= 28` chars in `/^[FX+\-\[\]&]*$/` | `{ F: 'FF+[+F-F]-[-F+F]' }` | Prevents unrecognized tokens or runaway expansion. |
-| `maxDepth` / `branchDepth` | Integer `2..7` | `4` | Synchronized (`branchDepth === maxDepth`). |
+| `maxDepth` / `branchDepth` | Integer `2..8` | `5` | Synchronized (`branchDepth === maxDepth`). |
 | `rootDepth` | Integer `0..4` | `2` (`0` in `CORAL_REEF`) | Corals force `rootDepth = 0`. |
 | `angle` | Number `8..55` degrees | `22` | Degrees per `+`/`-` turn. |
-| `segmentLength` | Number `5..20` px | `8` | Synchronized with [`GrammarValidator.js`](../public/src/lsystem/GrammarValidator.js). |
-| `branchProb` | Number `0.15..0.65` | `0.5` | Probability of lateral `[ ... ]` spawn past basal fork. |
+| `segmentLength` | Number `5..34` px | `14` | Synchronized with [`GrammarValidator.js`](../public/src/lsystem/GrammarValidator.js). |
+| `branchProb` | Number `0.15..0.85` | `0.55` | Probability of lateral `[ ... ]` spawn past basal fork. |
 | `minLight` | Number `0.05..0.55` | `0.2` | Light dormancy threshold. |
 | `energyCost` / `rootCost` | `0.01..0.05` / `0.0..0.04` | `0.02` / `0.02` | Segment growth and uptake costs. |
 | `growthIntervalTicks` | Integer `1..3` | `1` | Growth tick stride. |

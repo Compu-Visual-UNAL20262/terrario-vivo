@@ -63,8 +63,9 @@ console.log('\n[GE2] GrammarValidator: clamping / sanitize');
   const s = V.sanitize(dirty, 'FOREST');
   check(s.axiom === 'X', 'axiom is stripped to valid symbols');
   check(s.rules.X === 'F[+X]' && s.rules.F === 'FF' && !('Q' in s.rules), 'rules cleaned; foreign keys dropped');
-  check(s.angle <= 55 && s.segmentLength >= 5 && s.maxDepth <= 7 && s.rootDepth <= 4, 'numerics clamped to bounds');
-  check(s.branchProb <= 0.65 && s.minLight <= 0.55 && s.growthIntervalTicks <= 3 && s.segmentOpacity <= 0.55,
+  check(s.angle <= 55 && s.segmentLength >= 5 && s.segmentLength <= 34 && s.maxDepth <= 8 && s.rootDepth <= 4,
+    'numerics clamped to bounds');
+  check(s.branchProb <= 0.85 && s.minLight <= 0.55 && s.growthIntervalTicks <= 3 && s.segmentOpacity <= 0.55,
     'probabilistic/aesthetic fields clamped');
   check(s.branchDepth === s.maxDepth, 'branchDepth synchronized with maxDepth');
   check(s.terminal === 'leaf', 'invalid terminal falls back to a biome default');

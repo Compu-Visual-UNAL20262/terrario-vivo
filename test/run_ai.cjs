@@ -97,11 +97,12 @@ function evilRaw() {
   {
     // Direct sanitizer test: extreme values are clamped within safety bounds.
     const s = validators.sanitizeSpeciesPreset(evilRaw(), 'FOREST');
-    mark('R2', assert(s.maxDepth >= 2 && s.maxDepth <= 7, `maxDepth acotado (${s.maxDepth})`));
+    mark('R2', assert(s.maxDepth >= 2 && s.maxDepth <= 8, `maxDepth acotado (${s.maxDepth})`));
     mark('R2', assert(s.branchDepth === s.maxDepth, 'branchDepth sincronizado con maxDepth'));
     mark('R2', assert(s.rootDepth >= 0 && s.rootDepth <= 4, `rootDepth acotado (${s.rootDepth})`));
     mark('R2', assert(s.angle >= 8 && s.angle <= 55, `angle acotado (${s.angle})`));
-    mark('R2', assert(s.branchProb >= 0.15 && s.branchProb <= 0.65, `branchProb acotado (${s.branchProb})`));
+    mark('R2', assert(s.segmentLength >= 5 && s.segmentLength <= 34, `segmentLength acotado (${s.segmentLength})`));
+    mark('R2', assert(s.branchProb >= 0.15 && s.branchProb <= 0.85, `branchProb acotado (${s.branchProb})`));
     mark('R2', assert(/^#[0-9a-f]{6}$/.test(s.colorStem), 'colorStem normalizado a #RRGGBB'));
     mark('R2', assert(/^#[0-9a-f]{6}$/.test(s.colorRoot), 'colorRoot #abc -> #aabbcc'));
     mark('R2', assert(['none', 'perpendicular', 'oblique'].includes(s.flowAlignment), 'flowAlignment válido'));
@@ -124,7 +125,15 @@ function evilRaw() {
     const sp = res.json && res.json.species;
     mark('R2', assert(sp && /^custom_[A-Za-z0-9_-]{6}$/.test(sp.id), `id tipo custom_* (${sp && sp.id})`));
     mark('R2', assert(sp && sp.biomeId === 'FOREST', 'species.biomeId asignado'));
-    mark('R2', assert(sp && sp.maxDepth <= 7 && sp.branchDepth === sp.maxDepth, 'species acotada y sincronizada'));
+    mark('R2', assert(sp && sp.maxDepth <= 8 && sp.branchDepth === sp.maxDepth, 'species acotada y sincronizada'));
+
+    // Tall canopy tree preset preserves maxDepth=8, segmentLength=30, branchProb=0.75.
+    const tallTree = { ...goodRaw('FOREST'), maxDepth: 8, branchDepth: 8, segmentLength: 30, branchProb: 0.75 };
+    const tallSanitized = validators.sanitizeSpeciesPreset(tallTree, 'FOREST');
+    mark('R2', assert(
+      tallSanitized.maxDepth === 8 && tallSanitized.segmentLength === 30 && tallSanitized.branchProb === 0.75,
+      'árbol grande conserva maxDepth=8, segmentLength=30 y branchProb=0.75'
+    ));
 
     // Endpoint 200 with valid preset.
     mod.setSpeciesGeneratorForTest(async ({ biomeId }) => goodRaw(biomeId));
