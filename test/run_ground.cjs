@@ -1,0 +1,148 @@
+// Pixel-art ground regression suite (EnvironmentGrid ground texture + flora).
+//   [G1] ground texture: PX = 2 grid, cached per biome + weather, all biomes
+//   [G2] flora layout: grass + flowers (forest), dry short grass (drought), seagrass (reef)
+//   [G3] sway: wind leans the grass, the current leans the seagrass
+//   [G4] per-frame drawing: grid, skips rocks, darker at night, zero Math.random
+//   [G5] headless fallback and weather invalidation
+'use strict';
+
+const { bootSimWorld } = require('./harness.cjs');
+
+let passed = 0;
+let failed = 0;
+function check(cond, msg) {
+  if (cond) { passed++; return true; }
+  failed++;
+  console.error('  ✗ ' + msg);
+  return false;
+}
+
+const w = bootSimWorld();
+const { CONFIG } = w;
+
+// A fake DOM canvas so the texture path runs headlessly.
+function fakeCtx() {
+  return {
+    rects: [], fills: new Set(), fillStyle: '',
+    fillRect(x, y, wd, h) { this.rects.push([x, y, wd, h]); this.fills.add(this.fillStyle); },
+    drawImage() {}, save() {}, restore() {}
+  };
+}
+const realCreate = w.document.createElement;
+w.document.createElement = (tag) => {
+  if (tag !== 'canvas') return realCreate(tag);
+  const ctx = fakeCtx();
+  return { width: 0, height: 0, _ctx: ctx, getContext: () => ctx };
+};
+
+function makeEnv(biome) {
+  const env = new w.EnvironmentGrid();
+  env.reset(biome);
+  return env;
+}
+const onGrid = (rects) => rects.every(([x, y, wd, h]) => x % 2 === 0 && y % 2 === 0 && wd % 2 === 0 && h % 2 === 0);
+
+console.log('\n[G1] Ground texture');
+{
+  const env = makeEnv('FOREST');
+  const surfaceY = env._surfaceRow() * env.cell;
+  const tex = env._groundTexture();
+  check(Boolean(tex), 'the forest ground texture is built');
+  check(tex.height === CONFIG.CANVAS_HEIGHT - surfaceY + 6 && tex.width === CONFIG.CANVAS_WIDTH,
+    `texture covers the ground plus the grass lip (${tex.width}x${tex.height})`);
+  check(tex._ctx.rects.length > 100 && onGrid(tex._ctx.rects), `painted on the PX = 2 grid (${tex._ctx.rects.length} runs)`);
+  check(tex._ctx.rects.length < 30000, 'horizontal runs are merged (bounded draw calls)');
+  check(env._groundTexture() === tex, 'the texture is cached while biome and weather stay the same');
+  env.weatherProfile = 'drought';
+  const dry = env._groundTexture();
+  check(dry !== tex, 'a weather change builds a new texture');
+  check([...dry._ctx.fills].some((f) => f === 'rgb(222, 214, 128)') && ![...tex._ctx.fills].some((f) => f === 'rgb(222, 214, 128)'),
+    'drought paints the grass yellow');
+  for (const biome of ['CORAL_REEF', 'ARID_CAVE']) {
+    const t = makeEnv(biome)._groundTexture();
+    check(Boolean(t) && t._ctx.rects.length > 100 && onGrid(t._ctx.rects), `${biome} ground texture on the grid`);
+  }
+}
+
+console.log('\n[G2] Flora layout');
+{
+  const count = (env, kind) => env._floraLayout().filter((i) => i.kind === kind).length;
+  const forest = makeEnv('FOREST');
+  const blades = count(forest, 'blade');
+  check(blades > 300 && count(forest, 'flower') > 5, `forest: grass blades (${blades}) and flowers (${count(forest, 'flower')})`);
+  forest.weatherProfile = 'drought';
+  const dry = forest._floraLayout();
+  check(dry.filter((i) => i.kind === 'blade').length < blades && dry.every((i) => i.kind !== 'flower' && i.h <= 4),
+    'drought: fewer, shorter blades and no flowers');
+  forest.weatherProfile = 'rain';
+  check(count(forest, 'blade') > blades, 'rain: denser grass');
+  const reef = makeEnv('CORAL_REEF');
+  check(count(reef, 'seagrass') > 20 && count(reef, 'blade') === 0, `reef: seagrass clumps only (${count(reef, 'seagrass')})`);
+  check(makeEnv('ARID_CAVE')._floraLayout().length === 0, 'cave: bare sand, no flora');
+}
+
+console.log('\n[G3] Sway');
+{
+  const env = makeEnv('FOREST');
+  const it = env._floraLayout()[0];
+  env.windX = 0; const calm = env._floraLean(it, 1);
+  env.windX = 0.9; const east = env._floraLean(it, 1);
+  env.windX = -0.9; const west = env._floraLean(it, 1);
+  check(Math.abs(calm) <= 1, `calm air: a gentle sway (${calm.toFixed(2)})`);
+  check(east > 2 && west < -2, `wind leans the grass its way (${east.toFixed(2)} / ${west.toFixed(2)})`);
+  const reef = makeEnv('CORAL_REEF');
+  const sg = reef._floraLayout()[0];
+  reef._avgFlowX = 0.8;
+  check(reef._floraLean(sg, 1) > 1.5, 'the current leans the seagrass');
+}
+
+console.log('\n[G4] Per-frame drawing');
+{
+  const env = makeEnv('FOREST');
+  const surfRow = env._surfaceRow();
+  const cx = 70;
+  env.paintObstacle(cx, surfRow - 1, true);
+  const draw = (incident) => {
+    env.setIncidentLight(incident);
+    const ctx = fakeCtx();
+    const lum = [];
+    const b = env._makeBackend(ctx);
+    const origFill = b.fill.bind(b);
+    b.fill = (r, g, bl, a) => { lum.push(r + g + bl); origFill(r, g, bl, a); };
+    env._drawGroundFlora(b);
+    return { rects: ctx.rects, lum: lum.reduce((s, v) => s + v, 0) / Math.max(1, lum.length) };
+  };
+  const origRandom = w.Math.random;
+  let randomCalls = 0;
+  w.Math.random = () => { randomCalls += 1; return origRandom(); };
+  const day = draw(1);
+  const night = draw(CONFIG.DIURNAL.NIGHT_LIGHT_FLOOR);
+  w.Math.random = origRandom;
+  check(day.rects.length > 300 && onGrid(day.rects), `grass drawn on the grid (${day.rects.length} rects)`);
+  const x0 = cx * env.cell;
+  // Rooted pixels end one virtual pixel above the grass cap (baseY + PX).
+  const rootY = env._surfaceRow() * env.cell - 2;
+  const rooted = day.rects.filter(([, y, , h]) => y + h === rootY);
+  check(rooted.length > 300 && !rooted.some(([x]) => x >= x0 && x < x0 + env.cell), 'no grass grows out of a rock');
+  check(night.lum < day.lum * 0.75, `grass is darker at night (${night.lum.toFixed(0)} vs ${day.lum.toFixed(0)})`);
+  check(randomCalls === 0, 'zero Math.random() calls');
+}
+
+console.log('\n[G5] Fallback & invalidation');
+{
+  w.document.createElement = realCreate; // harness canvas: no 2D context
+  const env = makeEnv('FOREST');
+  check(env._groundTexture() === null, 'no canvas context: no texture');
+  let ok = true;
+  try { env._drawTerrainStatic(env._p5Backend()); } catch (e) { ok = false; console.error(e); }
+  check(ok && env._groundBlitted === false, 'plain-band fallback draws without errors');
+  env._dirtyTerrain = false;
+  env.setWeatherProfile('normal');
+  check(env._dirtyTerrain === false, 'same weather keeps the terrain cache');
+  env.setWeatherProfile('rain');
+  check(env._dirtyTerrain === true, 'a weather change invalidates the terrain cache');
+}
+
+console.log('\n============================');
+console.log(`PASS checks: ${passed}  FAIL checks: ${failed}`);
+process.exit(failed ? 1 : 0);

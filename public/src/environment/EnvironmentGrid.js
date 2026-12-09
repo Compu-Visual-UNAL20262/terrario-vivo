@@ -98,6 +98,48 @@
     return out;
   })();
 
+  // --- Pixel-art ground (forest soil + grass, reef seabed, cave sand) -------
+  // The textured ground is painted once per (biome, weather) into its own
+  // canvas and blitted into the terrain cache; grass blades, flowers and
+  // seagrass sway per frame on top of it.
+  const GROUND_LIP_PX = 6;          // texture starts this far above the surface (grass bumps)
+  const GRASS_SETS = {
+    normal: { light: [110, 231, 160], mid: [52, 179, 98], dark: [26, 127, 66], outline: [20, 83, 45] },
+    rain: { light: [86, 214, 140], mid: [34, 150, 80], dark: [20, 105, 55], outline: [15, 70, 38] },
+    drought: { light: [222, 214, 128], mid: [184, 168, 80], dark: [138, 122, 52], outline: [96, 82, 34] }
+  };
+  const FOREST_SOIL = {
+    normal: { soil: [[134, 72, 31], [118, 62, 27], [98, 50, 21]], speck: [168, 104, 48] },
+    rain: { soil: [[112, 58, 26], [96, 49, 22], [78, 39, 17]], speck: [140, 84, 40] },
+    drought: { soil: [[156, 104, 60], [138, 90, 50], [118, 76, 42]], speck: [190, 140, 86] }
+  };
+  const GROUND_STYLE = {
+    FOREST: (weather) => {
+      const w = FOREST_SOIL[weather] ? weather : 'normal';
+      return {
+        soil: FOREST_SOIL[w].soil, speck: FOREST_SOIL[w].speck,
+        stone: [[128, 120, 112], [176, 170, 160], [84, 78, 72]], root: [72, 40, 18],
+        grass: GRASS_SETS[w], flowers: w !== 'drought',
+        blades: w === 'drought' ? { density: 0.45, maxH: 4 } : { density: w === 'rain' ? 0.8 : 0.7, maxH: 7 }
+      };
+    },
+    CORAL_REEF: () => ({
+      soil: [[253, 230, 138], [240, 210, 120], [222, 186, 98]], speck: [255, 251, 235],
+      stone: [[148, 163, 184], [203, 213, 225], [100, 116, 139]], root: null,
+      top: [255, 241, 178], ripple: true, seagrass: true
+    }),
+    ARID_CAVE: () => ({
+      soil: [[230, 176, 38], [206, 146, 22], [174, 112, 10]], speck: [254, 240, 138],
+      stone: [[156, 124, 92], [200, 170, 130], [110, 84, 60]], root: null,
+      top: [244, 200, 70], strata: true
+    })
+  };
+  const FLOWER_KINDS = [
+    { petal: [250, 250, 250], center: [250, 204, 21] },   // daisy
+    { petal: [196, 181, 253], center: [250, 204, 21] },   // violet
+    { petal: [253, 224, 71], center: [234, 88, 12] }      // buttercup
+  ];
+
   class EnvironmentGrid {
     constructor() {
       this.cols = CONFIG.GRID_COLS;   // 96
@@ -362,9 +404,11 @@
 
     /** Sets the active atmospheric weather profile ('normal' | 'rain' | 'drought' | 'marine'). */
     setWeatherProfile(profile) {
-      this.weatherProfile = profile === 'rain' || profile === 'drought' || profile === 'marine'
+      const next = profile === 'rain' || profile === 'drought' || profile === 'marine'
         ? profile
         : 'normal';
+      if (next !== this.weatherProfile) this._dirtyTerrain = true; // grass / soil colours change
+      this.weatherProfile = next;
     }
 
     getWeatherProfile() {
@@ -1146,6 +1190,7 @@
           if (lastFill !== col) { lastFill = col; ctx.fillStyle = col; }
         },
         fillRect(x, y, w, h) { ctx.fillRect(x, y, w, h); },
+        blit(img, x, y) { ctx.drawImage(img, x, y); },
         rect(x, y, w, h, tl = 0, tr = tl, br = tl, bl = tl) {
           if (tl === 0 && tr === 0 && br === 0 && bl === 0) {
             ctx.fillRect(x, y, w, h);
@@ -1317,6 +1362,7 @@
       } else if (this.biomeId === B.CORAL_REEF) {
         this._drawCurrentStreaks(surfaceY, overlayB);
       }
+      this._drawGroundFlora(overlayB);
       this._drawWeatherOverlay(surfaceY, overlayB);
     }
 
@@ -1411,9 +1457,10 @@
       // without enabling the Heatmap (deterministic, flicker-free, cheap).
       this._drawAmbientShadows(b);
       this._drawFertilizerPockets(b);
-      this._drawSurfaceLine(b);
-      if (this.biomeId === B.FOREST) {
-        this._drawGrassTufts(this._surfaceRow() * this.cell, b);
+      if (!this._groundBlitted) {
+        // Plain fallback only: the textured ground has its own edge and swaying grass.
+        this._drawSurfaceLine(b);
+        if (this.biomeId === B.FOREST) this._drawGrassTufts(this._surfaceRow() * this.cell, b);
       }
     }
 
@@ -1726,18 +1773,21 @@
       this._drawForestHorizon(surfaceY, b);
       this._drawSunBeams(surfaceY, 28, b);
 
-      // Rich turf band + layered forest loam below y = 480.
-      b.noStroke();
-      b.fill(34, 166, 92);
-      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 12);
-      b.stroke(26, 26, 26, 255, 2);
-      b.line(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, surfaceY + 12);
-      b.noStroke();
-      b.fill(124, 65, 26);
-      b.fillRect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, 34);
-      b.fill(102, 52, 20);
-      b.fillRect(0, surfaceY + 46, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 46);
-      this._drawSoilDetail(b);
+      // Pixel-art grass cap + textured loam (cached texture); plain bands headless.
+      if (!this._blitGround(surfaceY, b)) {
+        // Rich turf band + layered forest loam below y = 480.
+        b.noStroke();
+        b.fill(34, 166, 92);
+        b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 12);
+        b.stroke(26, 26, 26, 255, 2);
+        b.line(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, surfaceY + 12);
+        b.noStroke();
+        b.fill(124, 65, 26);
+        b.fillRect(0, surfaceY + 12, CONFIG.CANVAS_WIDTH, 34);
+        b.fill(102, 52, 20);
+        b.fillRect(0, surfaceY + 46, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 46);
+        this._drawSoilDetail(b);
+      }
     }
 
     /**
@@ -1992,6 +2042,265 @@
       }
     }
 
+    // ------------------------------------------------------------------
+    // Pixel-art ground: textured soil / seabed / cave sand (static, cached
+    // per biome + weather) and swaying grass, flowers and seagrass (per frame).
+    // ------------------------------------------------------------------
+
+    _groundStyleKey() {
+      const B = CONFIG.BIOMES;
+      if (this.biomeId === B.CORAL_REEF) return 'CORAL_REEF';
+      if (this.biomeId === B.ARID_CAVE) return 'ARID_CAVE';
+      return 'FOREST';
+    }
+
+    _groundStyle() {
+      return GROUND_STYLE[this._groundStyleKey()](this.weatherProfile || 'normal');
+    }
+
+    /**
+     * Offscreen canvas with the ground texture for the current biome and
+     * weather, rebuilt only when those change. Null when no DOM canvas exists
+     * (headless), so callers fall back to plain bands.
+     */
+    _groundTexture() {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+      const surfaceY = this._surfaceRow() * this.cell;
+      const weather = this.weatherProfile || 'normal';
+      const key = `${this._groundStyleKey()}|${weather}|${CONFIG.CANVAS_WIDTH}|${surfaceY}`;
+      if (this._groundTex && this._groundTexKey === key) return this._groundTex;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null;
+      if (!ctx || typeof ctx.fillRect !== 'function') return null;
+      canvas.width = CONFIG.CANVAS_WIDTH;
+      canvas.height = CONFIG.CANVAS_HEIGHT - surfaceY + GROUND_LIP_PX;
+      this._paintGround(ctx, this._groundStyle(), canvas.width, canvas.height);
+      this._groundTex = canvas;
+      this._groundTexKey = key;
+      return canvas;
+    }
+
+    /**
+     * Paints the ground on the PX = 2 grid into `ctx` (texture coordinates:
+     * the surface is at y = GROUND_LIP_PX). Horizontal runs of one colour are
+     * merged into a single fillRect.
+     */
+    _paintGround(ctx, st, widthPx, heightPx) {
+      const P = SKY_PX;
+      const GW = Math.floor(widthPx / P);
+      const GH = Math.floor(heightPx / P);
+      const gs = GROUND_LIP_PX / P;                 // surface row in grid units
+      const soilTop = st.grass ? gs + 4 : gs;
+      const deepRow = soilTop + 14;
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const mixc = (a, b, t) => [0, 1, 2].map((i) => Math.round(a[i] + (b[i] - a[i]) * t));
+      const grid = new Array(GW * GH).fill(null);
+      const set = (gx, gy, c) => { if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) grid[gy * GW + gx] = c; };
+      const [cTop, cMid, cDeep] = st.soil;
+
+      // Soil / sand body: dithered transition between two layers, clustered specks.
+      for (let gy = soilTop; gy < GH; gy++) {
+        for (let gx = 0; gx < GW; gx++) {
+          let c;
+          if (gy < deepRow - 3) c = cTop;
+          else if (gy < deepRow) c = (gx + gy) % 2 === 0 ? cMid : cTop;
+          else c = gy > deepRow + 2 || (gx + gy) % 2 ? cDeep : cMid;
+          if (st.top && gy === soilTop) c = st.top;                              // sunlit sand crest
+          if (st.ripple && (gy - soilTop) % 5 === 2 && (gx + gy * 3) % 7 < 3) c = mixc(c, cDeep, 0.6);
+          if (st.strata && (gy - soilTop) % 6 === 4 && hash(gx >> 2, gy, 5) > 0.3) c = mixc(c, [120, 70, 10], 0.35);
+          if (!st.ripple && !st.strata && gy === deepRow + 9 && hash(gx, 3, 5) > 0.35) c = mixc(cDeep, [0, 0, 0], 0.18);
+          const cl = hash(gx / 3 | 0, gy >> 1, 7);
+          if (cl > 0.86 && hash(gx, gy, 9) > 0.4) c = mixc(c, st.speck, 0.55);
+          else if (cl < 0.05) c = mixc(c, [0, 0, 0], 0.15);
+          set(gx, gy, c);
+        }
+      }
+      // Stones (or shells / pebbles) with a lit top-left and shaded bottom-right.
+      const stones = Math.round(GW / 20);
+      for (let i = 0; i < stones; i++) {
+        const sx = 2 + Math.floor(hash(i, 1, 21) * (GW - 6));
+        const sy = soilTop + 3 + Math.floor(hash(i, 2, 21) * Math.max(1, GH - soilTop - 6));
+        const w = 2 + Math.floor(hash(i, 3, 21) * 2);
+        for (let yy = 0; yy < 2; yy++) {
+          for (let xx = 0; xx < w; xx++) {
+            set(sx + xx, sy + yy, xx === 0 && yy === 0 ? st.stone[1] : (yy === 1 && xx === w - 1 ? st.stone[2] : st.stone[0]));
+          }
+        }
+      }
+      // Fine roots hanging from the grass into the topsoil.
+      if (st.root) {
+        const roots = Math.round(GW / 30);
+        for (let i = 0; i < roots; i++) {
+          let rx = Math.floor(hash(i, 4, 33) * GW);
+          const len = 3 + Math.floor(hash(i, 5, 33) * 4);
+          for (let k = 0; k < len; k++) {
+            set(rx, soilTop + 1 + k, st.root);
+            if (k % 2) rx += hash(i, k, 34) > 0.5 ? 1 : -1;
+          }
+        }
+      }
+      // Grass cap: irregular top, 3 tones, a dark lip outline and drips into the soil.
+      if (st.grass) {
+        const g = st.grass;
+        for (let gx = 0; gx < GW; gx++) {
+          const bump = (hash(gx >> 1, 0, 41) > 0.55 ? 1 : 0) + (hash(gx, 0, 42) > 0.85 ? 1 : 0);
+          const top = gs - bump;
+          const drip = hash(gx / 3 | 0, 2, 44) > 0.6 ? 1 + Math.floor(hash(gx >> 1, 1, 43) * 2) : 0;
+          const bottom = soilTop + drip;
+          for (let gy = top - 1; gy < bottom; gy++) {
+            let c;
+            if (gy === top - 1) c = g.outline;
+            else if (gy === top) c = g.light;
+            else if (gy < soilTop - 1) c = (gx + gy) % 3 === 0 && gy === top + 1 ? g.light : g.mid;
+            else c = g.dark;
+            set(gx, gy, c);
+          }
+        }
+      }
+      // Emit merged horizontal runs.
+      for (let gy = 0; gy < GH; gy++) {
+        let gx = 0;
+        while (gx < GW) {
+          const c = grid[gy * GW + gx];
+          if (!c) { gx++; continue; }
+          let run = 1;
+          while (gx + run < GW) {
+            const n = grid[gy * GW + gx + run];
+            if (!n || n[0] !== c[0] || n[1] !== c[1] || n[2] !== c[2]) break;
+            run++;
+          }
+          ctx.fillStyle = `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+          ctx.fillRect(gx * P, gy * P, run * P, P);
+          gx += run;
+        }
+      }
+    }
+
+    /**
+     * Blits the cached ground texture (static pass). Returns false when it is
+     * unavailable (headless / p5 backend) so the caller draws plain bands.
+     */
+    _blitGround(surfaceY, b) {
+      const tex = b && typeof b.blit === 'function' ? this._groundTexture() : null;
+      this._groundBlitted = Boolean(tex);
+      if (tex) b.blit(tex, 0, surfaceY - GROUND_LIP_PX);
+      return this._groundBlitted;
+    }
+
+    /** Deterministic layout of grass blades, flowers and seagrass for the biome + weather. */
+    _floraLayout() {
+      const key = `${this._groundStyleKey()}|${this.weatherProfile || 'normal'}|${CONFIG.CANVAS_WIDTH}`;
+      if (this._flora && this._floraKey === key) return this._flora;
+      const st = this._groundStyle();
+      const GW = Math.floor(CONFIG.CANVAS_WIDTH / SKY_PX);
+      const hash = (x, y, s) => this._cellHash(x, y, s);
+      const items = [];
+      if (st.blades) {
+        for (let gx = 0; gx < GW; gx++) {
+          if (hash(gx, 7, 51) >= st.blades.density) continue;
+          items.push({ kind: 'blade', gx, h: 2 + Math.floor(hash(gx, 8, 51) * (st.blades.maxH - 1)), phase: hash(gx, 9, 51) * 6.283 });
+        }
+      }
+      if (st.flowers) {
+        for (let gx = 2; gx < GW - 2; gx++) {
+          if (hash(gx, 12, 61) <= 0.968) continue;
+          items.push({
+            kind: 'flower', gx, h: 3 + Math.floor(hash(gx, 13, 61) * 3), phase: hash(gx, 14, 61) * 6.283,
+            look: FLOWER_KINDS[Math.floor(hash(gx, 15, 61) * FLOWER_KINDS.length)]
+          });
+        }
+      }
+      if (st.seagrass) {
+        for (let gx = 2; gx < GW - 2; gx++) {
+          if (hash(gx, 16, 71) <= 0.955) continue;
+          for (const dx of [-1, 0, 1]) {
+            items.push({ kind: 'seagrass', gx: gx + dx * 2, h: 6 + Math.floor(hash(gx + dx, 17, 71) * 7), phase: hash(gx + dx, 18, 71) * 6.283 });
+          }
+        }
+      }
+      this._flora = items;
+      this._floraKey = key;
+      return items;
+    }
+
+    /** Horizontal lean (virtual px at the tip) from wind/current plus a gentle breeze. */
+    _floraLean(item, t) {
+      const marine = item.kind === 'seagrass';
+      const push = marine ? (this._avgFlowX || 0) : (this.windX || 0);
+      const steady = Math.max(-4, Math.min(4, push * 4));
+      return steady + Math.sin(t * (marine ? 1.2 : 1.8) + item.phase) * (marine ? 1.2 : 0.5 + Math.abs(push) * 1.2);
+    }
+
+    /** Per-frame grass blades, flowers and seagrass, shaded by local light and night. */
+    _drawGroundFlora(b = this._p5Backend()) {
+      const items = this._floraLayout();
+      if (!items.length) return;
+      const P = SKY_PX;
+      const cell = this.cell;
+      const surfRow = this._surfaceRow();
+      const surfaceY = surfRow * cell;
+      const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
+      const t = fc / 60;
+      const night = this._skyBodies().stars.alpha;
+      const g = GRASS_SETS[GRASS_SETS[this.weatherProfile] ? this.weatherProfile : 'normal'];
+      const sea = { dark: [21, 94, 74], mid: [34, 139, 100], light: [94, 200, 150] };
+      // Per-column shade (canopy shadow + night) and obstacle mask, once per frame.
+      if (!this._floraShade || this._floraShade.length !== this.cols) {
+        this._floraShade = new Float32Array(this.cols);
+      }
+      const shadeCol = this._floraShade;
+      for (let cx = 0; cx < this.cols; cx++) {
+        const above = this.cells[this._idx(cx, surfRow - 1)];
+        const soil = this.cells[this._idx(cx, surfRow)];
+        if ((above && above.isObstacle) || (soil && soil.isObstacle)) { shadeCol[cx] = -1; continue; }
+        const light = above ? above.light : 1;
+        const shade = (0.55 + 0.45 * Math.min(1, light / 0.72)) * (1 - 0.45 * night);
+        shadeCol[cx] = Math.round(shade * 8) / 8;
+      }
+      b.noStroke();
+      const baseY = surfaceY - 2 * P;
+      for (const it of items) {
+        const px = it.gx * P;
+        const lvl = shadeCol[Math.min(this.cols - 1, Math.max(0, Math.floor(px / cell)))];
+        if (lvl < 0) continue;
+        const tone = (c) => b.fill(Math.round(c[0] * lvl), Math.round(c[1] * lvl), Math.round(c[2] * lvl));
+        const lean = this._floraLean(it, t);
+        const pal = it.kind === 'seagrass' ? sea : g;
+        // Vertical runs with the same offset and colour become one rect.
+        let runStart = 0;
+        let runDx = null;
+        let runCol = null;
+        let tipX = px;
+        const flush = (endK) => {
+          if (runCol === null) return;
+          tone(runCol);
+          b.fillRect(px + runDx, baseY - (endK - 1) * P, P, (endK - runStart) * P);
+        };
+        for (let k = 0; k < it.h; k++) {
+          const dx = Math.round(lean * Math.pow((k + 1) / it.h, 1.6)) * P;
+          const col = k === it.h - 1 && it.kind !== 'flower' ? pal.light : (k === 0 ? pal.dark : pal.mid);
+          if (dx !== runDx || col !== runCol) {
+            flush(k);
+            runStart = k;
+            runDx = dx;
+            runCol = col;
+          }
+          tipX = px + dx;
+        }
+        flush(it.h);
+        if (it.kind === 'flower') {
+          const fy = baseY - it.h * P;
+          tone(it.look.petal);
+          b.fillRect(tipX, fy - P, P, P);
+          b.fillRect(tipX - P, fy, P, P);
+          b.fillRect(tipX + P, fy, P, P);
+          b.fillRect(tipX, fy + P, P, P);
+          tone(it.look.center);
+          b.fillRect(tipX, fy, P, P);
+        }
+      }
+    }
+
     _drawClouds(b = this._p5Backend()) {
       const weather = this.weatherProfile || 'normal';
       const fc = typeof frameCount !== 'undefined' ? frameCount : 0;
@@ -2066,13 +2375,16 @@
       // Distant soft reef ridge & coral head silhouettes on the horizon.
       this._drawReefHorizon(surfaceY, b);
 
-      // Layered reef seabed sand + coralline sub-layer.
-      b.noStroke();
-      b.fill(253, 230, 138);
-      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 18);
-      b.fill(234, 197, 102);
-      b.fillRect(0, surfaceY + 18, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 18);
-      this._drawReefFloorDetail(b);
+      // Rippled pixel-art seabed (cached texture); plain bands headless.
+      if (!this._blitGround(surfaceY, b)) {
+        // Layered reef seabed sand + coralline sub-layer.
+        b.noStroke();
+        b.fill(253, 230, 138);
+        b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 18);
+        b.fill(234, 197, 102);
+        b.fillRect(0, surfaceY + 18, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 18);
+        this._drawReefFloorDetail(b);
+      }
       this._reefFormations(surfaceY, b);
     }
 
@@ -2162,15 +2474,18 @@
       // framing the central overhead skylight opening (purely atmospheric).
       this._drawCaveVault(b);
 
-      // Stratified desert sand below y = 480.
-      b.noStroke();
-      b.fill(234, 179, 8);
-      b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 14);
-      b.fill(202, 138, 4);
-      b.fillRect(0, surfaceY + 14, CONFIG.CANVAS_WIDTH, 38);
-      b.fill(168, 108, 6);
-      b.fillRect(0, surfaceY + 52, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 52);
-      this._drawSandStrata(b);
+      // Stratified pixel-art cave sand (cached texture); plain bands headless.
+      if (!this._blitGround(surfaceY, b)) {
+        // Stratified desert sand below y = 480.
+        b.noStroke();
+        b.fill(234, 179, 8);
+        b.fillRect(0, surfaceY, CONFIG.CANVAS_WIDTH, 14);
+        b.fill(202, 138, 4);
+        b.fillRect(0, surfaceY + 14, CONFIG.CANVAS_WIDTH, 38);
+        b.fill(168, 108, 6);
+        b.fillRect(0, surfaceY + 52, CONFIG.CANVAS_WIDTH, CONFIG.CANVAS_HEIGHT - surfaceY - 52);
+        this._drawSandStrata(b);
+      }
     }
 
     /** Layered warm sandstone canyon ledges and desert dunes along the horizon. */
